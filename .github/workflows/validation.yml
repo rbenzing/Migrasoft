@@ -37,12 +37,22 @@ jobs:
           $vs = & $vswhere -latest -products '*' -requires Microsoft.VisualStudio.Component.VC.Tools.x86.x64 -property installationPath
           if (!$vs) { throw 'MSVC installation missing' }
           $vcvars = Join-Path $vs 'VC\Auxiliary\Build\vcvars64.bat'
-          $line = 'call "' + $vcvars + '" && powershell -NoProfile -File labs\vss\build-repository-lab.ps1'
-          cmd.exe /d /c $line
-          if ($LASTEXITCODE -ne 0) { throw 'VSS lab build failed' }
-          $line = 'call "' + $vcvars + '" && powershell -NoProfile -File labs\vss\build-broker-shadow-lab.ps1'
-          cmd.exe /d /c $line
-          if ($LASTEXITCODE -ne 0) { throw 'VSS broker shadow lab build failed' }
+          function Invoke-DevShell([string]$Command, [string]$Label) {
+            $line = 'call "' + $vcvars + '" >nul && ' + $Command
+            cmd.exe /d /c $line 2>&1 | Tee-Object -Variable output | Out-Host
+            if ($LASTEXITCODE -eq 0) { return }
+            # Repeat the first problems as annotations: they stay readable without downloading the job log.
+            $problems = @($output | ForEach-Object { "$_" } | Where-Object { $_ -match 'error|warning|fatal|failed' } | Select-Object -First 8)
+            foreach ($problem in $problems) {
+              $text = $problem.Trim().Replace('%', '%25').Replace("`r", '%0D')
+              Write-Host "::error::$Label - $($text.Substring(0, [Math]::Min(400, $text.Length)))"
+            }
+            throw "$Label failed with exit code $LASTEXITCODE"
+          }
+          # Read the variables at run time with set: cmd would expand %VAR% before vcvars has run.
+          Invoke-DevShell 'set | findstr /b /c:WindowsSDKVersion= /c:VCToolsVersion=' 'Toolchain report'
+          Invoke-DevShell 'powershell -NoProfile -File labs\vss\build-repository-lab.ps1' 'VSS repository lab build'
+          Invoke-DevShell 'powershell -NoProfile -File labs\vss\build-broker-shadow-lab.ps1' 'VSS broker shadow lab build'
       - name: Exercise the repository pipe and timestamp restore without VSS
         shell: pwsh
         run: |

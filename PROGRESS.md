@@ -28,6 +28,7 @@ First native build of 0.10.72 on a Windows 11 x64 developer machine (build 26300
 - 37 of 44 Python reference scripts pass on Windows. The other 7 depend on the environment: three need symlink privilege, two keep a SQLite file open during temporary-folder cleanup, and two are Linux-only by design. CI runs them on Linux.
 - Fixed: `labs/vss/requester.cpp` included `vsbackup.h` before `vswriter.h`, so the production VSS build failed. Two Windows repository tests were brought in line with documented behavior: complete hard-link groups are preserved since 0.10.62, and permission capture rejects `\\?\` paths.
 - Added the tag-driven release workflow (`.github/workflows/release.yml`).
+- CI status at commit `00cfd22`: every job passes except `vss-lab-build`, whose `cl.exe /W4 /WX` lab builds pass locally (MSVC 14.52, SDK 10.0.26100) but fail on the GitHub runner. The cause is not yet known. The step now prints the runner's MSVC and SDK versions and repeats the first compiler errors as annotations.
 - Done: both Cargo lockfiles and `package-lock.json` are committed, and CI builds use `--locked`. Still open: review dependency licenses and advisories.
 
 ## Increments
