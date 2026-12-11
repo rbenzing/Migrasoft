@@ -250,6 +250,20 @@ pub fn set_directory_compression_owned(path: &Path, wanted: bool, approved: &Fil
     verify(&open_metadata(path, false)?)
 }
 
+/// Clear the compression a newly created, still empty named data stream inherits from a
+/// compressed parent directory. Captured named streams are never compressed, so a restored
+/// stream must not be either. The stream attributes are read back after the change.
+pub fn clear_inherited_stream_compression(stream: &File) -> io::Result<()> {
+    const COMPRESSED: u32 = 0x800;
+    if stream.metadata()?.len() != 0 { return Err(super::invalid()); }
+    if inspect(stream)?.0.attributes & COMPRESSED == 0 { return Ok(()); }
+    write_compression(stream, false)?;
+    if inspect(stream)?.0.attributes & COMPRESSED != 0 {
+        return Err(io::Error::new(io::ErrorKind::InvalidData, "stream compression readback mismatch"));
+    }
+    Ok(())
+}
+
 fn write_compression(file: &File, wanted: bool) -> io::Result<()> {
     const FSCTL_SET_COMPRESSION: u32 = 0x0009_C040;
     let format: u16 = u16::from(wanted);
@@ -404,6 +418,21 @@ mod tests {
         let ads=dir.path().join("file.txt:extra");fs::write(&ads,b"extra").unwrap();
         fs::hard_link(&path,dir.path().join("link.txt")).unwrap();
         let file=open_metadata(&path,true).unwrap();let (id,streams)=inspect(&file).unwrap();assert_eq!(id.links,2);assert!(super::super::has_extra_streams(&streams));assert!(security_sddl(&file).unwrap().contains("D:"));
+    }
+    #[test] fn inherited_stream_compression_is_cleared_only_while_empty() {
+        use std::io::Write;
+        const COMPRESSED:u32=0x800;
+        let dir=tempfile::tempdir().unwrap();let packed=dir.path().join("packed");fs::create_dir(&packed).unwrap();
+        let approved=inspect(&open_metadata(&packed,false).unwrap()).unwrap().0;set_directory_compression_owned(&packed,true,&approved).unwrap();
+        fs::write(packed.join("file.txt"),b"base").unwrap();
+        let create=|name:&str|OpenOptions::new().read(true).write(true).create_new(true).open(packed.join(name)).unwrap();
+        let empty=create("file.txt:empty");
+        assert_ne!(inspect(&empty).unwrap().0.attributes&COMPRESSED,0,"new stream inherits directory compression");
+        clear_inherited_stream_compression(&empty).unwrap();
+        assert_eq!(inspect(&empty).unwrap().0.attributes&COMPRESSED,0);
+        let mut filled=create("file.txt:filled");filled.write_all(b"data").unwrap();
+        assert!(clear_inherited_stream_compression(&filled).is_err());
+        assert_ne!(inspect(&filled).unwrap().0.attributes&COMPRESSED,0);
     }
 }
 

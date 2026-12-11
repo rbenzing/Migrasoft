@@ -63,6 +63,8 @@ pub(super) fn restore_new(path:&Path,e:&Entry)->io::Result<()>{
             let mut f=OpenOptions::new().read(true).write(true).create_new(true).share_mode(1).custom_flags(0x00200000).open(stream_path(path,&s.name)?)?;
             let (sid,_)=migrasoft_winfs::inspect(&f)?;
             if sid.file_index!=id.file_index||sid.volume_serial!=id.volume_serial{return Err(bad("stream target identity mismatch"));}
+            // A stream created inside a compressed directory inherits compression; capture never stores one compressed.
+            migrasoft_winfs::clear_inherited_stream_compression(&f)?;
             f.write_all(&data[..])?;f.sync_all()?;
         }
     }

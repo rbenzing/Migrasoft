@@ -49,7 +49,7 @@ pub fn has_extra_streams(streams: &[Stream]) -> bool { streams.iter().any(|s| !s
 #[cfg(windows)]
 mod native;
 #[cfg(windows)]
-pub use native::{inspect, open_metadata, open_directory_guard, open_directory_list_guard, open_destination_creation_guard, open_repository_publication_guard, open_content, open_exclusive_content, security_sddl, security_descriptor, set_basic_times, set_basic_metadata, set_basic_times_with_streams, set_basic_metadata_with_streams, set_linked_basic_metadata, set_file_compression, set_file_compression_owned, set_directory_compression_owned, sparse_ranges, restore_sparse_ranges, restore_sparse_ranges_owned, publish_flushed_file, publish_owned_stage, discard_owned_stage, FileIdentity};
+pub use native::{inspect, open_metadata, open_directory_guard, open_directory_list_guard, open_destination_creation_guard, open_repository_publication_guard, open_content, open_exclusive_content, security_sddl, security_descriptor, set_basic_times, set_basic_metadata, set_basic_times_with_streams, set_basic_metadata_with_streams, set_linked_basic_metadata, set_file_compression, set_file_compression_owned, set_directory_compression_owned, clear_inherited_stream_compression, sparse_ranges, restore_sparse_ranges, restore_sparse_ranges_owned, publish_flushed_file, publish_owned_stage, discard_owned_stage, FileIdentity};
 
 #[cfg(test)]
 mod tests {

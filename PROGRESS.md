@@ -22,7 +22,8 @@ First native build of 0.10.72 on a Windows 11 x64 developer machine (build 26300
 
 - Frontend `tsc` and `vite build` pass; all 51 Playwright UI tests (mocked native IPC) pass.
 - `cargo clippy --workspace --all-targets -- -D warnings` is clean.
-- `cargo test --workspace`: every test passes except `windows_directory_compression_roundtrip_and_completed_resume_verifies`, which fails on this build with "stream identity or length changed". The cause is not yet diagnosed.
+- `cargo test --workspace` passes after the fixes below. `windows_directory_compression_roundtrip_and_completed_resume_verifies` had also failed in CI on the Windows Server runner.
+- Fixed: a named data stream created inside a compressed directory inherits compression, and compressed named streams are unsupported. Restore therefore could not recreate a backed-up uncompressed stream in a compressed folder. Restore now clears inherited compression on each new, empty stream before writing it (`migrasoft_winfs::clear_inherited_stream_compression`). The test fixture had hit the same inheritance, so it now builds its uncompressed file and stream outside the compressed directory.
 - The Tauri release build produces `Migrasoft_0.10.72_x64-setup.exe` (NSIS), and `migrasoft.exe` opens a responsive window.
 - 37 of 44 Python reference scripts pass on Windows. The other 7 depend on the environment: three need symlink privilege, two keep a SQLite file open during temporary-folder cleanup, and two are Linux-only by design. CI runs them on Linux.
 - Fixed: `labs/vss/requester.cpp` included `vsbackup.h` before `vswriter.h`, so the production VSS build failed. Two Windows repository tests were brought in line with documented behavior: complete hard-link groups are preserved since 0.10.62, and permission capture rejects `\\?\` paths.

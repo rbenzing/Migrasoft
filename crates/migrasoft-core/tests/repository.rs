@@ -458,10 +458,14 @@ fn windows_directory_compression_roundtrip_and_completed_resume_verifies() {
     let file = archive_directory.join("inherited");
     fs::write(&file, vec![b'Z'; 256 * 1024]).unwrap();
     assert!(compressed(&file));
+    // A named stream created inside a compressed directory is compressed itself, and compressed
+    // named streams are unsupported. Build the uncompressed file and stream outside, then move it in.
+    let staged = root.join("independent");
+    fs::write(&staged, b"stream base").unwrap();
+    fs::write(root.join("independent:Fixture"), b"stream content").unwrap();
     let uncompressed = archive_directory.join("independent");
-    fs::write(&uncompressed, b"stream base").unwrap();
-    migrasoft_winfs::set_file_compression(&uncompressed, false).unwrap();
-    fs::write(archive_directory.join("independent:Fixture"), b"stream content").unwrap();
+    fs::rename(&staged, &uncompressed).unwrap();
+    assert!(!compressed(&uncompressed));
     fs::write(plain_directory.join("plain.txt"), b"inside plain directory").unwrap();
 
     let (repo, _) = Repository::create(&root.join("repo"), PASSWORD, false).unwrap();
