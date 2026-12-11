@@ -51,8 +51,9 @@ jobs:
           }
           # Read the variables at run time with set: cmd would expand %VAR% before vcvars has run.
           Invoke-DevShell 'set | findstr /b /c:WindowsSDKVersion= /c:VCToolsVersion=' 'Toolchain report'
-          Invoke-DevShell 'powershell -NoProfile -File labs\vss\build-repository-lab.ps1' 'VSS repository lab build'
-          Invoke-DevShell 'powershell -NoProfile -File labs\vss\build-broker-shadow-lab.ps1' 'VSS broker shadow lab build'
+          # Run the lab scripts with pwsh: Windows PowerShell started from here inherits pwsh's PSModulePath and loses Get-FileHash.
+          Invoke-DevShell 'pwsh -NoProfile -File labs\vss\build-repository-lab.ps1' 'VSS repository lab build'
+          Invoke-DevShell 'pwsh -NoProfile -File labs\vss\build-broker-shadow-lab.ps1' 'VSS broker shadow lab build'
       - name: Exercise the repository pipe and timestamp restore without VSS
         shell: pwsh
         run: |
