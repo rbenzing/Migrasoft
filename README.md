@@ -38,7 +38,7 @@ Requires Windows 11 x64 with:
 
 - stable Rust on the **MSVC** toolchain (1.85 or newer);
 - Visual Studio or Build Tools with the **Desktop development with C++** workload and a Windows SDK;
-- Node.js 22 and the WebView2 Runtime.
+- Node.js 24 and the WebView2 Runtime.
 
 If your default Rust toolchain is GNU, run `rustup override set stable-x86_64-pc-windows-msvc` in the repository. The build needs network access for dependencies. From the repository root:
 
