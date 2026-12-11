@@ -1,0 +1,9 @@
+Migrasoft 0.10.3 validation evidence
+Reference suites: 125 passed across 23 suites, no failure or timeout (see reference-results).
+Rust tests authored (#[test] in crates): 200; not executed.
+TypeScript transpilation: TypeScript transpilation: 15 files; 0 errors. Not full type-check or runtime tests.
+Config parsing passed: {'.toml': 4, '.json': 6, '.csv': 3, '.yml': 1}
+Tracker/version check: see check-phase-tracker.py output; 25 mandatory gates remain unverified.
+Rust compiler available: None; Cargo available: None
+Native Windows tests, full frontend typecheck, visual comparisons, mutation tests, physical transport, native performance and signing: NOT RUN.
+Release status: BLOCKED; not feature-complete, not GA. Use disposable fixtures only.

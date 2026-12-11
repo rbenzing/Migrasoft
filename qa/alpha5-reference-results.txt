@@ -1,0 +1,57 @@
+test_frame_vector (__main__.Reference.test_frame_vector) ... ok
+test_lengths (__main__.Reference.test_lengths) ... ok
+test_malformed_frames (__main__.Reference.test_malformed_frames) ... ok
+test_object_vector (__main__.Reference.test_object_vector) ... ok
+test_password_vector (__main__.Reference.test_password_vector) ... ok
+test_schema (__main__.Reference.test_schema) ... ok
+test_tamper_all_bytes (__main__.Reference.test_tamper_all_bytes) ... ok
+test_wrong_key (__main__.Reference.test_wrong_key) ... ok
+
+----------------------------------------------------------------------
+Ran 8 tests in 0.330s
+
+OK
+test_bad_header (__main__.Tests.test_bad_header) ... ok
+test_empty_archive_framing (__main__.Tests.test_empty_archive_framing) ... ok
+test_header_key_wrap (__main__.Tests.test_header_key_wrap) ... ok
+test_record_bounds (__main__.Tests.test_record_bounds) ... ok
+test_wrap_tampering (__main__.Tests.test_wrap_tampering) ... ok
+test_wrong_secret (__main__.Tests.test_wrong_secret) ... ok
+
+----------------------------------------------------------------------
+Ran 6 tests in 1.660s
+
+OK
+test_bad_digest (__main__.PeerTests.test_bad_digest) ... ok
+test_disconnect (__main__.PeerTests.test_disconnect) ... ok
+test_existing_destination (__main__.PeerTests.test_existing_destination) ... ok
+test_oversize (__main__.PeerTests.test_oversize) ... ok
+test_tls13_transfer (__main__.PeerTests.test_tls13_transfer) ... ok
+test_wrong_certificate (__main__.PeerTests.test_wrong_certificate) ... ok
+test_wrong_magic (__main__.PeerTests.test_wrong_magic) ... ok
+test_wrong_token (__main__.PeerTests.test_wrong_token) ... ok
+
+----------------------------------------------------------------------
+Ran 8 tests in 0.212s
+
+OK
+test_actual_advisory_lock_released_on_close (__main__.Recovery.test_actual_advisory_lock_released_on_close) ... ok
+test_actual_no_overwrite_publication (__main__.Recovery.test_actual_no_overwrite_publication) ... ok
+test_actual_publication_survives_stage_unlink (__main__.Recovery.test_actual_publication_survives_stage_unlink) ... ok
+test_directory_and_full_selection (__main__.Recovery.test_directory_and_full_selection) ... ok
+test_file_selection_includes_ancestors_not_siblings (__main__.Recovery.test_file_selection_includes_ancestors_not_siblings) ... ok
+test_journal_authenticated_and_destination_bound (__main__.Recovery.test_journal_authenticated_and_destination_bound) ... ok
+
+----------------------------------------------------------------------
+Ran 6 tests in 0.004s
+
+OK
+test_dword_ranges (__main__.Preferences.test_dword_ranges) ... ok
+test_filetime_precision (__main__.Preferences.test_filetime_precision) ... ok
+test_malformed_encodings (__main__.Preferences.test_malformed_encodings) ... ok
+test_utf16_ranges (__main__.Preferences.test_utf16_ranges) ... ok
+
+----------------------------------------------------------------------
+Ran 4 tests in 0.001s
+
+OK

@@ -1,0 +1,9 @@
+Migrasoft v0.10.58 validation
+
+- Linux Rust workspace: 267 passed, two Git tests ignored. Real TLS loopback cases cover reconnecting a retained prefix, refusing a changed offer, replaying a committed receipt, and sender-initiated retry after the initial connection fails.
+- Python reference discovery: 293 passed.
+- Windows x64 GNU all-target/all-feature workspace Clippy and Tauri cargo check with broker-lab passed.
+- TypeScript/Vite production build passed with a prior installation matching the current dependency lock entries.
+- Phase tracker: 10 code features complete, 11 partial.
+
+Native Windows runtime, physical routes and discovery are outstanding. MPA3 receipt replay is scoped to the active invitation. No source-format changes to encrypted archives.

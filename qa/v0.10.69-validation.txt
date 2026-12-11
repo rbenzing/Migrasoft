@@ -1,0 +1,10 @@
+Migrasoft v0.10.69 validation
+
+- Linux Rust workspace: 289 passed, two Git tests ignored.
+- Python reference suite: 293 passed.
+- Windows x64 GNU workspace Clippy and Windows desktop cross-target checks passed in standard and lab configurations.
+- Windows-only source tests cover production operation framing and bounded, canonical scope encoding. They were checked during Windows cross-target linting.
+- TypeScript/Vite build and the mocked desktop journal broker workflow passed. The browser test covers approval invalidation and lossless display of a 64-bit journal ID.
+- Source tracker: 15 of 21 feature groups implemented, six partial.
+
+Native Windows 11 UAC execution and Docker runtime were not exercised. The independent acceptance register remains at 0/25 verified.

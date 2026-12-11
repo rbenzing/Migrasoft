@@ -1,0 +1,6 @@
+JSON/TOML/YAML/CSV parse: PASS
+Independent Python reference tests: 32 passed
+TypeScript transpilation: 0 errors (not type checking)
+Rust test attributes present: 55 (not executed)
+Native Rust compilation: NOT RUN (no cargo/rustc)
+Windows/USB4/visual/mutation: NOT RUN

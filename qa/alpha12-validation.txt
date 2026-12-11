@@ -1,0 +1,7 @@
+Migrasoft 0.4.0-alpha.12 — validation evidence
+Independent Python reference tests: 60 passed (5 new; including actual Linux cross-process flock and process termination). These are not tests of the Rust implementation.
+Rust test annotations: 105 (6 added), native execution NOT RUN.
+TypeScript: 7 files, 0 transpilation diagnostics; not full type checking, visual regression, or native UI execution.
+JSON/TOML/YAML/CSV parsing and living phase tracker validation passed.
+No cargo/rustc available on PATH; Windows lab and physical USB4 testing unavailable. Native compilation, integration, mutation, accessibility, signing and all 25 GA gates remain unverified.
+New source implements cooperative shared/exclusive locking and explicitly approved authenticated orphan-only cleanup. Old readers ignore lock; no mixed versions; no SMB cleanup; no retired-generation purge. Failed cleanup may delete a subset of approved unreachable objects. See docs/20-coordination-cleanup-alpha.md.

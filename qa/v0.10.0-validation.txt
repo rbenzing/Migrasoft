@@ -1,0 +1,5 @@
+v0.10.0 development evidence, 2026-12-08
+Independent Python reference checks: 107 passed across 20 suites, including 4 new scalability/capacity fixtures. See v0.10.0-reference-results.txt. Python timing compares reference algorithms only; not native Rust performance.
+Rust tests: 169 authored (5 new); no Rust compiler or Cargo found. No native compilation or tests executed. Native synthetic benchmark authored and manual CI job configured, not executed.
+TypeScript syntax transpilation: 0 errors. Full type-check, native desktop, visual, mutation, integration and hardware tests not executed.
+Structured JSON/TOML/YAML/CSV parsing and tracker/version check passed. All 25 GA gates remain unverified. Feature completeness and GA blocked. No Windows executable produced.

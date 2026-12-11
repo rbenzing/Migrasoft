@@ -1,0 +1,7 @@
+Migrasoft 0.4.0-alpha.13 — validation evidence
+Independent Python reference tests: 64 passed (4 new metadata-contract tests). These do not exercise Rust or Win32 code.
+Rust test annotations: 109; native execution NOT RUN. Four new tests include the Windows-only full/selective/archive timestamp roundtrip.
+TypeScript: 7 files, 0 transpilation errors; not full type checking, visual regression or native UI execution.
+JSON/TOML/YAML/CSV parsing and phase tracker validation passed.
+No cargo/rustc on PATH; Windows lab and physical USB4 unavailable. All 25 GA gates remain unverified.
+Added optional authenticated creation/last-write FILETIME metadata, exact readback, reverse directory ordering and legacy entry compatibility. No last access, root metadata, full NTFS preservation or live profile restoration. Incomplete recovery can reapply timestamps; completed recovery is verification-only. See docs/21-timestamps-alpha.md.

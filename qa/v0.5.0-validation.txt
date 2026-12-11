@@ -1,0 +1,7 @@
+Migrasoft 0.5.0 — validation evidence, 2026-12-08
+79 independent Python reference tests passed (5 new stream contract tests). Not native Rust execution.
+125 Rust test annotations (5 additional); Rust compiler and Cargo unavailable; native tests NOT RUN.
+8 TypeScript source/test files transpiled with 0 diagnostics (not full type checking).
+JSON/TOML/YAML/CSV parsing and phase tracker/version consistency passed. 25 GA gates unverified.
+Bounded regular-file named streams source integrated with authenticated manifests and full/selective new-directory restore. Native NTFS/ADS behavior and safety unverified. No VSS-backed capture, ACL/SID preservation, profile merge, visual or mutation execution. See docs/24-named-streams.md.
+Development version 0.5.0 is the start of the roadmap profile/NTFS workstream, not completion of previous phases or production readiness.

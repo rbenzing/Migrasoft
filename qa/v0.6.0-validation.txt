@@ -1,0 +1,6 @@
+Migrasoft 0.6.0 — validation evidence, 2026-12-08
+87 independent Python reference tests passed, including one additional canonical decimal rollback representation test. These are not Rust implementation tests.
+140 Rust test annotations (4 new). Cargo/rustc unavailable; compilation, lint, native execution NOT RUN.
+9 TypeScript files transpiled with zero errors. Full type checking, browser/visual regression and mutation testing NOT RUN.
+JSON/TOML/YAML/CSV parsing and phase tracker validation passed. 25 GA gates remain unverified; feature-group counts remain 8 implemented, 10 partial, 3 not implemented.
+Settings: 27 capture candidates, 15 experimental writable candidates. New numeric-string rollback requires canonical existing destination values. Policy guard is conservative and incomplete, not effective-policy evaluation. Native registry and effective settings verification pending. VSS, ACL application and live profile restoration remain outstanding. Round-two choices remain working defaults. Minor milestone entry does not certify earlier phases.

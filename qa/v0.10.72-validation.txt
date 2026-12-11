@@ -1,0 +1,9 @@
+Migrasoft v0.10.72 validation
+
+- Linux Rust workspace passed 291 tests with locked dependencies and all features. Two existing Git tests were ignored. Tests include catalog coverage, rule bindings, applicability, and version 1, 2 and 3 settings compatibility.
+- Python reference suite passed 293 tests.
+- TypeScript/Vite build passed. All 51 mocked desktop workflows passed, including destination coverage filters, hardware applicability, and archived settings review.
+- Windows x64 GNU workspace Clippy passed for all targets and features with warnings denied. Both standard and lab-enabled desktop cross-target checks passed.
+- The tracker and validation register passed structural checks. Windows Backup settings coverage is implemented for the approved allowlist and documented manual dispositions. Seventeen of 21 feature groups are implemented in source.
+
+Native Windows 11 capture, effective preference behavior, managed policy, hardware and rollback were not run. The independent acceptance register remains at 0 of 25 items verified.

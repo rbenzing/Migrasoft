@@ -1,0 +1,9 @@
+Migrasoft 0.4.0-alpha.6 | 2026-12-08
+Environment: Linux; Rust toolchain absent. No Windows or physical USB4 execution.
+PASS: 37 independent Python reference tests, including 5 new FILE_STREAM_INFO bounds/encoding checks. See alpha6-reference-results.txt. Not native equivalence evidence.
+PASS: TypeScript transpilation of 5 source/test files, zero diagnostics. Not full typecheck.
+PASS: JSON/TOML/YAML/CSV syntax parsing and tracker structure (17 phases, 21 features, 25 GA gates).
+72 Rust test definitions counted; 10 new tests (7 parser, 1 native inspection, 2 native repository); not executed.
+Mock browser inspection test extended, not executed.
+NOT RUN: Rust compilation/lint, Windows native ABI and fixture tests, full frontend build, visual/accessibility, mutation, physical transport, independent review.
+GA BLOCKED: no complete profile/NTFS capture, privileged broker or VSS. Source only, disposable test data only.

@@ -1,0 +1,6 @@
+Migrasoft 0.4.0-alpha.14 — validation evidence
+69 independent Python reference tests passed (5 new personal-folder planning tests). These are not native code execution; approval reference uses HMAC-SHA256, not a BLAKE3 interoperability vector.
+116 Rust test annotations (7 new; Windows-only Shell discovery/GUID test plus portable selection and repository multi-root tests). Native Rust execution NOT RUN; no Rust compiler on PATH.
+8 TypeScript files transpiled, zero errors. Not full type checking, native UI testing, or Playwright execution. Mock UI test authored.
+JSON/TOML/YAML/CSV parsed and phase tracker validation passed.
+25 GA gates remain unverified. No native Windows/USB4/visual/mutation/security certification. New current-user personal folder backup uses existing manifest format and non-overwriting restore. No VSS or live profile merge; path checks are not race-proof. See docs/22-personal-backup-alpha.md.

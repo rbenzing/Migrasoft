@@ -1,0 +1,7 @@
+# VSS synthetic byte handoff
+
+The requester verifies the four shadow entry identities and checks that both directories contain exactly the expected children. It reads each file through the same handle used for provenance and encodes the bytes only after checking the exact fixed synthetic contents. The requester launches its fixed sibling with `--snapshot-fixture-bytes` and two bounded hex values. The previous path-based child entry point has been replaced. Only these public synthetic literals are appropriate for this command line.
+
+The Rust child parses both values and checks their exact contents before creating its temporary repository. It builds the fixed two-file, one-directory generation using the existing encrypted chunk and manifest operations and verifies it before publishing. The existing verification, archive export/import, restore and temporary cleanup still run. This content round trip leaves source metadata outside the byte handoff. The requester keeps control of the snapshot and performs its writer and provenance rechecks after the child returns.
+
+Build both executables together and run the positive and controlled-failure disposable Windows acceptance cases. Test that a previously accepted source path, truncated bytes, changed bytes and unexpected arguments are refused by the rebuilt child. Native compilation and execution, production data transport and caller authorization remain open.

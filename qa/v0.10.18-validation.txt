@@ -1,0 +1,6 @@
+Migrasoft 0.10.18 validation evidence
+Independent reference suites: 205/205 tests passed across 37 suites, including six new sparse map reference checks. See v0.10.18-reference-results.txt.
+Actual Python evidence-tool tests: 10/10 passed; synthetic evidence fixtures only. Release status command shows all 25 gates open.
+Rust: 284 test attributes authored. Cargo/rustc unavailable; static.rust-lang.org and index.crates.io DNS unreachable in Linux environment. No Rust compilation, lint, native execution, VSS, hardware, mutation, visual, accessibility, signing or performance evidence. New native code remains unverified.
+TypeScript transpilation only: see v0.10.18-typescript.txt. JSON/TOML/YAML/CSV parsing and phase/version consistency passed.
+GA: BLOCKED, 0/25. No compiled binary. Original scope retained; sparse implementation remains restricted to supported ordinary files and dedicated recovery. See docs/49-ntfs-sparse.md.

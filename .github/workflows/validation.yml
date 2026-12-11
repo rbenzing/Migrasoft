@@ -1,0 +1,178 @@
+name: Technical preview validation
+on:
+  push:
+    # Tag pushes run this suite through release.yml instead.
+    branches: ['**']
+  pull_request:
+  workflow_dispatch:
+  workflow_call:
+permissions:
+  contents: read
+jobs:
+  rust:
+    strategy:
+      matrix:
+        os: [ubuntu-latest, windows-latest]
+    runs-on: ${{ matrix.os }}
+    steps:
+      - uses: actions/checkout@v4
+      - run: rustup update stable
+      - run: cargo test --locked --workspace
+      - run: cargo clippy --locked --workspace --all-targets -- -D warnings
+      - name: Exercise native Git adapter on Linux
+        if: runner.os == 'Linux'
+        env:
+          MIGRASOFT_TEST_GIT: /usr/bin/git
+        run: cargo test --locked -p migrasoft-core bundle_roundtrip -- --ignored
+  vss-lab-build:
+    runs-on: windows-latest
+    steps:
+      - uses: actions/checkout@v4
+      - run: rustup update stable
+      - run: rustup target add x86_64-pc-windows-msvc
+      - name: Compile the isolated VSS requester, repository fixture and broker shadow lab
+        shell: pwsh
+        run: |
+          $vswhere = "${env:ProgramFiles(x86)}\Microsoft Visual Studio\Installer\vswhere.exe"
+          $vs = & $vswhere -latest -products '*' -requires Microsoft.VisualStudio.Component.VC.Tools.x86.x64 -property installationPath
+          if (!$vs) { throw 'MSVC installation missing' }
+          $vcvars = Join-Path $vs 'VC\Auxiliary\Build\vcvars64.bat'
+          $line = 'call "' + $vcvars + '" && powershell -NoProfile -File labs\vss\build-repository-lab.ps1'
+          cmd.exe /d /c $line
+          if ($LASTEXITCODE -ne 0) { throw 'VSS lab build failed' }
+          $line = 'call "' + $vcvars + '" && powershell -NoProfile -File labs\vss\build-broker-shadow-lab.ps1'
+          cmd.exe /d /c $line
+          if ($LASTEXITCODE -ne 0) { throw 'VSS broker shadow lab build failed' }
+      - name: Exercise the repository pipe and timestamp restore without VSS
+        shell: pwsh
+        run: |
+          & .\labs\vss\vss-lab.exe --repository-pipe-smoke 2>&1 |
+            Tee-Object -FilePath vss-pipe-smoke.txt
+          if ($LASTEXITCODE -ne 0) { throw 'Repository pipe smoke failed' }
+          $lines = @(Get-Content -LiteralPath vss-pipe-smoke.txt)
+          $restore = 'VSS repository lab: encrypted capture, verify, export, import and restoration matched the synthetic snapshot bytes and file timestamps.'
+          if ($restore -cnotin $lines -or 'Repository pipe smoke passed. No snapshot requested.' -cnotin $lines) {
+            throw 'Repository pipe smoke did not record both completion messages'
+          }
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: vss-pipe-smoke-log
+          path: vss-pipe-smoke.txt
+  windows-preview:
+    runs-on: windows-latest
+    env:
+      CARGO_TARGET_DIR: ${{ github.workspace }}/apps/desktop/src-tauri/target
+    defaults:
+      run:
+        working-directory: apps/desktop
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+      - run: rustup update stable
+      - run: npm ci --no-audit --no-fund
+      - run: npm run build
+      - run: cargo check --locked --manifest-path src-tauri/Cargo.toml --features broker-lab
+      - run: npm run tauri -- build --no-bundle
+      - uses: actions/upload-artifact@v4
+        with:
+          name: unsigned-migrasoft-preview
+          path: apps/desktop/src-tauri/target/release/migrasoft.exe
+  mutation:
+    if: github.event_name == 'workflow_dispatch'
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - run: cargo install cargo-mutants --locked
+      - run: cargo mutants --workspace --timeout 120
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: mutation-evidence
+          path: mutants.out
+  reference:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+      - run: python scripts/check-phase-tracker.py
+      - run: python tests/release_evidence_tests.py
+      - run: pip install -r tests/requirements.txt
+      - run: python tests/reference_vectors.py
+      - run: python tests/repository_reference.py
+      - run: python tests/peer_reference.py
+      - run: python tests/recovery_reference.py
+      - run: python tests/settings_reference.py
+      - run: python tests/winfs_reference.py
+      - run: python tests/token_reference.py
+      - run: python tests/broker_reference.py
+      - run: python tests/compression_reference.py
+      - run: python tests/retention_reference.py
+      - run: python tests/maintenance_reference.py
+      - run: python tests/timestamps_reference.py
+      - run: python tests/personal_reference.py
+      - run: python tests/basic_metadata_reference.py
+      - run: python tests/named_stream_reference.py
+      - run: python tests/permissions_reference.py
+      - run: python tests/installer_reference.py
+      - run: python tests/developer_reference.py
+      - run: python tests/workflow_reference.py
+      - run: python tests/scalability_reference.py
+      - run: python tests/native_migration_reference.py
+      - run: python tests/completion_reference.py
+      - run: python tests/critical_path_reference.py
+      - run: python tests/usn_sqlite_reference.py
+      - run: python tests/manifest_repair_reference.py
+      - run: python tests/acl_restore_reference.py
+      - run: python tests/vss_fixture_reference.py
+      - run: python tests/acl_tree_reference.py
+      - run: python tests/snapshot_plan_reference.py
+      - run: python tests/git_migration_reference.py
+      - run: python tests/docker_migration_reference.py
+      - run: python tests/docker_load_reference.py
+      - run: python tests/hyperv_reference.py
+      - run: python tests/retired_purge_reference.py
+      - run: python tests/backup_review_reference.py
+      - run: python tests/ntfs_compression_reference.py
+      - run: python tests/ntfs_sparse_reference.py
+      - run: python tests/profile_provenance_reference.py
+      - run: python tests/merge_publication_reference.py
+  browser-ui:
+    runs-on: ubuntu-latest
+    defaults:
+      run:
+        working-directory: apps/desktop
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+      - run: npm ci --no-audit --no-fund
+      - run: npx playwright install --with-deps chromium
+      - run: npm run build
+      - run: npm run test:ui
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: browser-ui-evidence
+          path: |
+            apps/desktop/playwright-report
+            apps/desktop/test-results
+
+  repository-benchmark:
+    if: github.event_name == 'workflow_dispatch'
+    strategy:
+      matrix:
+        os: [ubuntu-latest, windows-latest]
+    runs-on: ${{ matrix.os }}
+    steps:
+      - uses: actions/checkout@v4
+      - run: cargo run --locked --release -p migrasoft-core --example repository_benchmark > benchmark.json
+      - uses: actions/upload-artifact@v4
+        with:
+          name: repository-benchmark-${{ matrix.os }}
+          path: benchmark.json

@@ -1,0 +1,13 @@
+test_frame_vector (__main__.Reference.test_frame_vector) ... ok
+test_lengths (__main__.Reference.test_lengths) ... ok
+test_malformed_frames (__main__.Reference.test_malformed_frames) ... ok
+test_object_vector (__main__.Reference.test_object_vector) ... ok
+test_password_vector (__main__.Reference.test_password_vector) ... ok
+test_schema (__main__.Reference.test_schema) ... ok
+test_tamper_all_bytes (__main__.Reference.test_tamper_all_bytes) ... ok
+test_wrong_key (__main__.Reference.test_wrong_key) ... ok
+
+----------------------------------------------------------------------
+Ran 8 tests in 0.154s
+
+OK

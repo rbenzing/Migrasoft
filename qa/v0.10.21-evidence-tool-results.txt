@@ -1,0 +1,15 @@
+test_artifact_tampering_blocks_review (__main__.Evidence.test_artifact_tampering_blocks_review) ... ok
+test_duplicate_gate_rejected (__main__.Evidence.test_duplicate_gate_rejected) ... ok
+test_generated_output_does_not_change_source_digest (__main__.Evidence.test_generated_output_does_not_change_source_digest) ... ok
+test_matching_synthetic_evidence_is_reviewable_not_ga (__main__.Evidence.test_matching_synthetic_evidence_is_reviewable_not_ga) ... ok
+test_missing_or_skipped_gate_blocks_review (__main__.Evidence.test_missing_or_skipped_gate_blocks_review) ... ok
+test_modified_log_blocks_review (__main__.Evidence.test_modified_log_blocks_review) ... ok
+test_newly_generated_lockfile_is_not_release_evidence (__main__.Evidence.test_newly_generated_lockfile_is_not_release_evidence) ... ok
+test_source_change_after_run_blocks_review (__main__.Evidence.test_source_change_after_run_blocks_review) ... ok
+test_source_change_during_run_blocks_seal (__main__.Evidence.test_source_change_during_run_blocks_seal) ... ok
+test_zero_tests_is_not_native_test_evidence (__main__.Evidence.test_zero_tests_is_not_native_test_evidence) ... ok
+
+----------------------------------------------------------------------
+Ran 10 tests in 0.080s
+
+OK

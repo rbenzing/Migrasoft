@@ -1,0 +1,7 @@
+Migrasoft alpha.2 evidence — 2026-12-08
+Actual execution: independent Python cryptographic/schema/framing vectors 8/8; repository reference 6/6; TLS 1.3 loopback Python/OpenSSL peer reference 8/8. Total 22/22. See alpha2-reference-results.txt. The independent tests do not compile, run or interoperate with the Rust implementation.
+TypeScript transpileModule: 4 files, zero diagnostics; not full type checking or UI execution. See alpha2-typescript.txt.
+JSON/TOML/YAML/CSV structure and version strings checked. Archive CRC checked during packaging.
+Native Rust/Tauri build/tests/Clippy: NOT RUN (no cargo/rustc; package registry DNS unavailable).
+Native loopback rustls tests: authored, NOT RUN. Browser mock UI tests: authored, NOT RUN. Visual screenshots/regression: NOT RUN. Mutation: NOT RUN. Windows native profile/NTFS/VSS, firewall, physical USB4, and external/SMB: NOT RUN.
+No lockfiles, compiled or signed executable, independent security review, or GA certification. Use synthetic data only.

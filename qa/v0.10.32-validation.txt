@@ -1,0 +1,5 @@
+0.10.32 validation
+Six targeted independent reference suites passed (45/45): broker, snapshot authorization, guarded observation, snapshot plan, VSS lifecycle and VSS fixture.
+The approval model now rejects either publication directory changing while the repository header stays the same.
+Phase tracker passed (17 phases, 21 features, 25 gates). Release evidence status: 0/25 verified.
+Rust and the Windows x64 lab were unavailable. The expanded native approval test remains uncompiled and unrun. Production writer coordination, authorization and VSS capture remain open.

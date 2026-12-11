@@ -1,0 +1,15 @@
+[package]
+name = "migrasoft-winfs"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+rust-version.workspace = true
+[features]
+broker-transport-lab = []
+vss-production = []
+
+[dev-dependencies]
+tempfile = "3"
+
+[build-dependencies]
+cc = "1"

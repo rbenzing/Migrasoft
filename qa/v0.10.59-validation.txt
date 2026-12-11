@@ -1,0 +1,9 @@
+Migrasoft v0.10.59 validation
+
+- Linux Rust workspace: 270 passed and two Git tests ignored. UDP loopback and subnet tests checked nonce validation, exact framing, deduplication, address scope, responder behavior, and cancellation.
+- Python reference suite: 293 passed.
+- Windows x64 GNU workspace Clippy and desktop Tauri cross-target check passed.
+- TypeScript/Vite build and five mocked peer browser workflows passed. The system Chromium launcher lacked its executable, so browser tests used the existing Chromium 158 build.
+- Phase tracker: 11 of 21 feature groups complete in source, 10 partial.
+
+Native Windows multicast and physical route tests were not run. Discovery sends address hints only and preserves the existing private invitation and TLS transfer authorization.

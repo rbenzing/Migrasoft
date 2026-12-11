@@ -1,0 +1,5 @@
+0.10.41 validation
+Six targeted reference suites passed (58/58): broker, snapshot authorization, guarded observation, snapshot plan, VSS lifecycle and VSS fixture.
+The extracted requester frame encoder passed C++17 checks built with g++ -Wall -Wextra -Werror, including precise endian order and size boundaries.
+Phase tracker passed (17 phases, 21 features, 25 gates). Release evidence status: 0/25 verified.
+Rust, Windows SDK and the Windows x64 VSS lab were unavailable. Native frame transport and timestamp restore/readback remain unverified.

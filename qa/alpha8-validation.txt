@@ -1,0 +1,8 @@
+Migrasoft 0.4.0-alpha.8 — validation evidence
+Independent Python reference suite: 45 passed (41 prior + 4 wire/instance reference checks; see alpha8-reference-results.txt). These do not execute the new Rust broker or Windows UAC/IPC.
+Rust test annotations: 79; authored, NOT RUN.
+TypeScript transpilation: 5 files, 0 errors; not full type checking.
+JSON, TOML, YAML and CSV parse/shape checks: passed.
+Phase tracker: 17 phases, 21 features, 25 gates; structural validation passed.
+Rust and MSVC/Windows SDK toolchains unavailable in this Linux runtime. Native broker compilation and execution, UAC consent/cancellation, alternate account, named-pipe DACL/impersonation verification, VSS, visual, mutation, physical and independent security tests NOT RUN.
+No compiled binaries; no GA certification. Broker is opt-in and only permits fixed read-only diagnostics. No privileged backup/restore authorization, executable identity verification or signature binding.

@@ -1,0 +1,7 @@
+0.10.25 validation
+Targeted broker reference: 7/7 passed (3 new).
+Cumulative reference attempt: 13/42 suites exited successfully, 74 tests reported; 29 timed out under a six-second per-suite budget. No cumulative pass claimed. Targeted broker suite separately passed.
+One new Rust policy test authored; not executed.
+Phase tracker/version consistency passed (17 phases, 21 features, 25 gates).
+Frontend functionality unchanged; version only. No frontend build claimed.
+Native Rust compiler and Windows lab unavailable. GA gates verified: 0/25.

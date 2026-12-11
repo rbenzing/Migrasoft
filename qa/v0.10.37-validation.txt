@@ -1,0 +1,5 @@
+0.10.37 validation
+Six targeted reference suites passed (55/55): broker, snapshot authorization, guarded observation, snapshot plan, VSS lifecycle and VSS fixture.
+The added approval model case covers new, removed and replaced source entries.
+Phase tracker passed (17 phases, 21 features, 25 gates). Release evidence status: 0/25 verified.
+Rust and Windows x64 execution were unavailable. Native source ACL and changed-tree approval tests were authored but not compiled or run. Snapshot-time access enforcement and production VSS capture remain open.

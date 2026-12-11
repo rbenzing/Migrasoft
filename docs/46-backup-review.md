@@ -1,0 +1,18 @@
+# 0.10.15 — Ordinary backup compatibility and generation review
+
+## Requirements and boundaries
+
+Advances source compatibility inventory, safe backup of unsupported Windows filesystem entries, change tracking and user previews. It does not complete NTFS fidelity, VSS capture, profile merging, or USN acceleration. No format change and no new dependencies.
+
+`repository::inspect_source` walks a trusted, quiescent existing absolute directory without reading file payloads or opening repository credentials. It checks path components, case collisions, links, unsafe attributes, Windows file identity/link count and named-stream listing, and counts observed logical bytes and approximate fixed-size chunk references. Source root counts toward the 20,000-entry scan bound. Maximum depth is 32, issue display capped at 100, and traversal truncation/skipped entries are reported. No cloud hydration, ACL capture, content audit, exact manifest sizing, disk free space guarantee, snapshot consistency, or race-proof ancestor traversal. Native metadata access may fail even if a file could otherwise be read. A clean scan is merely a candidate, not approval. Backup rechecks its own constraints. UI does not automatically authorize a backup based on scan.
+
+Ordinary folder and known-folder tree capture now refuse sparse or NTFS-compressed entries at metadata inspection, and check native handle attributes as applicable. These features were previously not represented in the basic metadata mask. This intentionally reduces silent fidelity loss at the cost of rejecting unsupported trees (including compressed directory roots). Prior archives remain readable and are not retroactively guaranteed to preserve these semantics. Support for sparse allocation and NTFS compression remains open.
+
+`Repository::compare_generations` authenticates and validates both active generation manifests under one shared repository lock. Compare exact component paths, classify each entry once (type, then content/size/named streams, then times/attributes/permissions), count unchanged entries, and paginate changed paths. A case-only rename appears as removal and addition; no rename inference, content object reads, manifest origin/selection equivalence guarantee, or file skipping. Compare like-for-like backup selections to interpret changes. No mutation. UI uses 100-item pages with password reentry per operation.
+
+## Acceptance procedures
+
+1. On Windows 11 x64, create a disposable uncompressed ordinary NTFS fixture and inspect it. Confirm counts, no modifications, then back it up. Compare scan estimates to capture report; root and named-stream estimates differ as documented.
+2. Add two hard links, unsupported named streams, a junction and a cloud-only placeholder fixture. Confirm no hydration or followed target; incomplete scan or explicit issue. Ordinary backup must refuse without committing a generation. Repeat with `compact /c` and a sparse test file created through a trusted lab fixture; ordinary capture must fail closed. Do not modify real user profiles.
+3. Back up a plain tree twice with added, removed, same-size modified, metadata-only and file-to-directory changed entries; inspect exact counts and stable paginated paths. Confirm no modifications to source or repository; verify object contents separately via audit. Compare unrelated selections only with explicit awareness of the differing scope.
+4. Run Rust unit/integration tests, Windows build/lint, browser and native UI tests. None are considered passed until actually executed. Full sparse/compressed preservation, VSS, ACL/profile reconstruction and USN acceleration remain mandatory GA requirements.

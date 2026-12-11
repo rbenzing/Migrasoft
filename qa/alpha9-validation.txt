@@ -1,0 +1,7 @@
+Migrasoft 0.4.0-alpha.9 — validation evidence
+Independent reference regression suite: 45 passed; no new implementation exercised by these tests.
+Rust test annotations: 86; authored, NOT RUN. Seven new Rust tests (five comparison unit and two repository integration).
+TypeScript: 6 files; 0 errors (transpile only). Two new mock UI tests authored, NOT RUN.
+JSON, TOML, YAML, CSV parsing and phase tracker checks passed.
+Native toolchain absent; no Rust compiler, Windows SDK or physical Windows environment. Full UI typecheck/build, integration, visual and mutation tests NOT RUN.
+No GA gates verified. No compiled binary, installer execution, live VS Code restoration or privileged migration.

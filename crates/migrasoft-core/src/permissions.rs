@@ -1,0 +1,158 @@
+//! Strict read-only subset of self-relative Windows security descriptors.
+//! No OS writes and no claim of effective access or verified account ownership.
+use serde::{Deserialize, Serialize};
+use std::{collections::{BTreeMap,BTreeSet},io,path::Path};
+use crate::profile_map::{ProfileChoice,valid_account_sid};
+pub(crate) const MAX_DESCRIPTOR:usize=65536;
+pub(crate) const SNAPSHOT_NAME:&str="migrasoft-permissions-v1.json";
+pub(crate) const MAX_SNAPSHOT:usize=160000;
+fn bad()->io::Error{io::Error::new(io::ErrorKind::InvalidData,"invalid or unsupported security descriptor or SID mapping")}
+fn word(b:&[u8],at:usize)->io::Result<u16>{Ok(u16::from_le_bytes(b.get(at..at+2).ok_or_else(bad)?.try_into().map_err(|_|bad())?))}
+fn dword(b:&[u8],at:usize)->io::Result<u32>{Ok(u32::from_le_bytes(b.get(at..at+4).ok_or_else(bad)?.try_into().map_err(|_|bad())?))}
+fn sid(b:&[u8])->io::Result<(String,usize)>{
+    if b.len()<8||b[0]!=1||b[1]>15{return Err(bad());}
+    let size=8+usize::from(b[1])*4;
+    if b.len()<size{return Err(bad());}
+    let authority=b[2..8].iter().fold(0u64,|n,&x|(n<<8)|u64::from(x));
+    let authority=if authority>u32::MAX as u64{format!("0x{authority:012x}")}else{authority.to_string()};
+    let mut text=format!("S-1-{authority}");
+    for at in (8..size).step_by(4){text.push_str(&format!("-{}",dword(b,at)?));}
+    Ok((text,size))
+}
+#[derive(Debug,Clone,PartialEq,Eq,Serialize)]
+pub struct Ace {pub kind:&'static str,pub flags:u8,pub mask:String,pub trustee:String}
+#[derive(Debug,Clone,PartialEq,Eq,Serialize)]
+pub struct Descriptor {pub owner:String,pub group:String,pub control:String,pub protected:bool,pub entries:Vec<Ace>}
+fn offset(b:&[u8],at:usize)->io::Result<usize>{let o=dword(b,at)? as usize;if o<20||o%4!=0||o>=b.len(){return Err(bad());}Ok(o)}
+/// Basic access-allowed/denied ACEs only. Null/absent DACL, SACL, unsupported
+/// control bits, object/callback ACEs and malformed layouts fail closed.
+/// Unused ACL capacity is permitted by the Win32 ACL layout, never interpreted.
+pub fn parse_descriptor(b:&[u8])->io::Result<Descriptor>{
+    if b.len()<20||b.len()>MAX_DESCRIPTOR||b[0]!=1||b[1]!=0{return Err(bad());}
+    let control=word(b,2)?;
+    if control&0x8004!=0x8004||control&!0x950f!=0||dword(b,12)?!=0{return Err(bad());}
+    let o=offset(b,4)?;let g=offset(b,8)?;let a=offset(b,16)?;
+    let (owner,os)=sid(&b[o..])?;let (group,gs)=sid(&b[g..])?;
+    let acl=b.get(a..).ok_or_else(bad)?;
+    if acl.len()<8||!matches!(acl[0],2|4)||acl[1]!=0||word(acl,6)?!=0{return Err(bad());}
+    let size=usize::from(word(acl,2)?);let count=usize::from(word(acl,4)?);
+    if size<8||size%4!=0||size>acl.len()||count>1024{return Err(bad());}
+    let overlap=|x:usize,xn:usize,y:usize,yn:usize|x<y+yn&&y<x+xn;
+    if overlap(o,os,a,size)||overlap(g,gs,a,size)||(overlap(o,os,g,gs)&&!(o==g&&os==gs)){return Err(bad());}
+    let acl=&acl[..size];let mut pos=8;let mut entries=Vec::with_capacity(count);
+    for _ in 0..count{
+        let ace=acl.get(pos..).ok_or_else(bad)?;if ace.len()<8{return Err(bad());}
+        let kind=match ace[0]{0=>"allow",1=>"deny",_=>return Err(bad())};
+        let flags=ace[1];if flags&!0x1f!=0{return Err(bad());}
+        let n=usize::from(word(ace,2)?);if n<16||n%4!=0||n>ace.len(){return Err(bad());}
+        let (trustee,sn)=sid(&ace[8..n])?;if sn+8!=n{return Err(bad());}
+        entries.push(Ace{kind,flags,mask:format!("0x{:08x}",dword(ace,4)?),trustee});pos+=n;
+    }
+    Ok(Descriptor{owner,group,control:format!("0x{control:04x}"),protected:control&0x1000!=0,entries})
+}
+#[derive(Debug,Clone,Serialize,Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct Snapshot {pub version:u32,pub source_path:String,pub directory:bool,pub descriptor_hex:String}
+pub(crate) fn decode_descriptor(s:&str)->io::Result<Descriptor>{
+    if s.len()>MAX_DESCRIPTOR*2||s.len()%2!=0||!s.bytes().all(|b|b.is_ascii_digit()||(b'a'..=b'f').contains(&b)){return Err(bad());}
+    parse_descriptor(&hex::decode(s).map_err(|_|bad())?)
+}
+impl Snapshot{
+    pub fn validate(&self)->io::Result<Descriptor>{
+        if self.version!=1||!crate::profile_map::valid_profile_path(&self.source_path)||self.descriptor_hex.len()>MAX_DESCRIPTOR*2||self.descriptor_hex.len()%2!=0||!self.descriptor_hex.bytes().all(|b|b.is_ascii_digit()||(b'a'..=b'f').contains(&b)){return Err(bad());}
+        decode_descriptor(&self.descriptor_hex)
+    }
+}
+#[cfg(windows)]
+pub fn capture(path:&Path)->io::Result<Snapshot>{
+    let source_path=path.to_str().ok_or_else(bad)?;
+    if !crate::profile_map::valid_profile_path(source_path)||!migrasoft_winfs::local_drive(source_path){return Err(bad());}
+    crate::repository::check_ancestors(path)?;
+    let file=migrasoft_winfs::open_metadata(path,true)?;
+    let before=migrasoft_winfs::security_descriptor(&file)?;
+    let directory=file.metadata()?.is_dir();
+    let other=migrasoft_winfs::open_metadata(path,true)?;
+    let (a,_)=migrasoft_winfs::inspect(&file)?;let (b,_)=migrasoft_winfs::inspect(&other)?;
+    if a!=b||before!=migrasoft_winfs::security_descriptor(&other)?{return Err(io::Error::other("entry or permissions changed during inspection"));}
+    let snapshot=Snapshot{version:1,source_path:source_path.into(),directory,descriptor_hex:hex::encode(before)};snapshot.validate()?;Ok(snapshot)
+}
+#[cfg(not(windows))]
+pub fn capture(_path:&Path)->io::Result<Snapshot>{Err(io::Error::new(io::ErrorKind::Unsupported,"Windows required"))}
+#[derive(Debug,Clone,Serialize,PartialEq,Eq)]
+pub struct Identity {pub source:String,pub destination:Option<String>,pub status:&'static str}
+#[derive(Debug,Clone,Serialize)]
+pub struct Preview {pub source_path:String,pub directory:bool,pub descriptor:Descriptor,pub identities:Vec<Identity>,pub unresolved:usize,pub warnings:Vec<&'static str>,pub translated:Option<Descriptor>,pub translated_hex:Option<String>}
+// Conservative list of fixed, non-machine account SIDs. This does not establish
+// equivalent group membership, and no principal is silently substituted.
+fn fixed(s:&str)->bool{matches!(s,"S-1-1-0"|"S-1-3-0"|"S-1-3-1"|"S-1-3-4"|"S-1-5-11"|"S-1-5-18"|"S-1-5-19"|"S-1-5-20"|"S-1-5-32-544"|"S-1-5-32-545"|"S-1-5-32-546")}
+pub fn preview(snapshot:&Snapshot,choices:&[ProfileChoice])->io::Result<Preview>{
+    let descriptor=snapshot.validate()?;
+    preview_descriptor(snapshot.source_path.clone(),snapshot.directory,descriptor,choices)
+}
+pub(crate) fn preview_descriptor(source_path:String,directory:bool,descriptor:Descriptor,choices:&[ProfileChoice])->io::Result<Preview>{
+    let mut principals=BTreeSet::new();principals.insert(descriptor.owner.as_str());principals.insert(descriptor.group.as_str());principals.extend(descriptor.entries.iter().map(|a|a.trustee.as_str()));
+    if choices.len()>1024{return Err(bad());}
+    let mut map=BTreeMap::new();let mut targets=BTreeSet::new();
+    for c in choices{
+        if !valid_account_sid(&c.source_sid)||!valid_account_sid(&c.destination_sid)||!principals.contains(c.source_sid.as_str())||map.insert(c.source_sid.as_str(),c.destination_sid.as_str()).is_some()||!targets.insert(c.destination_sid.as_str()){return Err(bad());}
+    }
+    let identities:Vec<_>=principals.into_iter().map(|s|{
+        let (dest,status)=if let Some(&d)=map.get(s){(Some(d.to_owned()),"explicit_unverified_mapping")}else if fixed(s){(Some(s.to_owned()),"fixed_sid_review_required")}else{(None,"unresolved")};Identity{source:s.into(),destination:dest,status}
+    }).collect();
+    let unresolved=identities.iter().filter(|i|i.destination.is_none()).count();
+    let mut warnings=vec!["Preview only. Destination identity, group membership, inherited access, privileges and effective permissions are not verified.","SACL, integrity labels and advanced ACE types are not included. No ACL write is available."];
+    if descriptor.entries.is_empty(){warnings.push("Empty DACL: do not apply; would deny ordinary access.");}
+    if descriptor.entries.iter().any(|a|a.flags&0x10!=0){warnings.push("Inherited entries require destination parent and inheritance analysis.");}
+    let (translated,translated_hex)=if unresolved==0{
+        let bytes=translated_descriptor(&descriptor,&identities)?;let checked=parse_descriptor(&bytes)?;
+        (Some(checked),Some(hex::encode(bytes)))
+    }else{(None,None)};
+    Ok(Preview{source_path,directory,descriptor,identities,unresolved,warnings,translated,translated_hex})
+}
+/// Serialize only the validated basic SID subset; use no source offsets or slack.
+fn encode_sid(text:&str)->io::Result<Vec<u8>>{
+    if !fixed(text)&&!valid_account_sid(text){return Err(bad());}
+    let mut parts=text.strip_prefix("S-1-").ok_or_else(bad)?.split('-');
+    let authority=parts.next().ok_or_else(bad)?.parse::<u64>().map_err(|_|bad())?;
+    if authority>0xffff_ffff_ffff{return Err(bad());}
+    let sub:Vec<u32>=parts.map(|p|p.parse::<u32>().map_err(|_|bad())).collect::<io::Result<_>>()?;
+    if sub.len()>15{return Err(bad());}
+    let mut out=vec![1,sub.len() as u8];out.extend(&authority.to_be_bytes()[2..]);for p in sub{out.extend(p.to_le_bytes());}Ok(out)
+}
+/// Construct a canonical self-relative owner/group/basic-DACL descriptor using
+/// explicit SID mappings. Preserve ACE order, flags, mask and control bits.
+/// This is a representation for review, NOT authorization to apply permissions.
+fn translated_descriptor(source:&Descriptor,identities:&[Identity])->io::Result<Vec<u8>>{
+    let mut map=BTreeMap::new();for i in identities{let destination=i.destination.as_deref().ok_or_else(bad)?;if map.insert(i.source.as_str(),destination).is_some(){return Err(bad());}}
+    let mapped=|sid:&str|map.get(sid).copied().ok_or_else(bad).and_then(encode_sid);
+    let owner=mapped(&source.owner)?;let group=mapped(&source.group)?;
+    let mut acl=vec![2,0,0,0,0,0,0,0];
+    let count=u16::try_from(source.entries.len()).map_err(|_|bad())?;
+    for a in &source.entries{
+        let trustee=mapped(&a.trustee)?;
+        let kind=match a.kind{"allow"=>0,"deny"=>1,_=>return Err(bad())};
+        let mask=u32::from_str_radix(a.mask.strip_prefix("0x").ok_or_else(bad)?,16).map_err(|_|bad())?;
+        let size=u16::try_from(8+trustee.len()).map_err(|_|bad())?;
+        acl.extend([kind,a.flags]);acl.extend(size.to_le_bytes());acl.extend(mask.to_le_bytes());acl.extend(trustee);
+    }
+    let size=u16::try_from(acl.len()).map_err(|_|bad())?;acl[2..4].copy_from_slice(&size.to_le_bytes());acl[4..6].copy_from_slice(&count.to_le_bytes());
+    let control=u16::from_str_radix(source.control.strip_prefix("0x").ok_or_else(bad)?,16).map_err(|_|bad())?;
+    let mut out=vec![1,0];out.extend(control.to_le_bytes());out.extend(20u32.to_le_bytes());out.extend(((20+owner.len())as u32).to_le_bytes());out.extend(0u32.to_le_bytes());out.extend(((20+owner.len()+group.len())as u32).to_le_bytes());out.extend(owner);out.extend(group);out.extend(acl);
+    parse_descriptor(&out)?;Ok(out)
+}
+#[cfg(test)]
+pub(crate) mod tests{
+    use super::*;
+    fn sid_bytes(parts:&[u32])->Vec<u8>{let mut b=vec![1,parts.len() as u8,0,0,0,0,0,5];for p in parts{b.extend(p.to_le_bytes());}b}
+    pub(crate) fn fixture()->Vec<u8>{let owner=sid_bytes(&[21,1,2,3,1001]);let group=sid_bytes(&[32,545]);let mut acl=vec![2,0,0,0,2,0,0,0];for (kind,flags,s) in [(1,0,owner.clone()),(0,0x10,group.clone())]{acl.push(kind);acl.push(flags);acl.extend(((8+s.len())as u16).to_le_bytes());acl.extend(0x00120089u32.to_le_bytes());acl.extend(s);}let n=acl.len() as u16;acl[2..4].copy_from_slice(&n.to_le_bytes());let mut b=vec![1,0,4,128];b.extend(20u32.to_le_bytes());b.extend(((20+owner.len())as u32).to_le_bytes());b.extend(0u32.to_le_bytes());b.extend(((20+owner.len()+group.len())as u32).to_le_bytes());b.extend(owner);b.extend(group);b.extend(acl);b}
+    pub(crate) fn snapshot()->Snapshot{Snapshot{version:1,source_path:r"C:\Test\example".into(),directory:false,descriptor_hex:hex::encode(fixture())}}
+    #[test]fn ordered_allow_deny(){let p=parse_descriptor(&fixture()).unwrap();assert_eq!(p.owner,"S-1-5-21-1-2-3-1001");assert_eq!(p.entries[0].kind,"deny");assert_eq!(p.entries[1].flags,16);assert_eq!(p.entries[0].mask,"0x00120089");}
+    #[test]fn every_truncated_prefix_fails(){let b=fixture();for i in 0..b.len(){assert!(parse_descriptor(&b[..i]).is_err(),"{i}");}}
+    #[test]fn null_dacl_and_sacl_fail(){for at in [12,16]{let mut b=fixture();if at==12{b[at]=20;}else{b[at..at+4].fill(0);}assert!(parse_descriptor(&b).is_err());}let mut b=fixture();b[2]=0;assert!(parse_descriptor(&b).is_err());}
+    #[test]fn rejects_overlap_and_advanced_ace(){let mut b=fixture();b[4..8].copy_from_slice(&20u32.to_le_bytes());b[16..20].copy_from_slice(&20u32.to_le_bytes());assert!(parse_descriptor(&b).is_err());let mut b=fixture();let at=dword(&b,16).unwrap() as usize;b[at+8]=5;assert!(parse_descriptor(&b).is_err());}
+    #[test]fn unresolved_and_explicit_mapping(){let s=snapshot();assert_eq!(preview(&s,&[]).unwrap().unresolved,1);let c=ProfileChoice{source_sid:"S-1-5-21-1-2-3-1001".into(),destination_sid:"S-1-5-21-7-8-9-1002".into()};let p=preview(&s,std::slice::from_ref(&c)).unwrap();assert_eq!(p.unresolved,0);assert!(p.identities.iter().any(|i|i.destination.as_deref()==Some(c.destination_sid.as_str())));assert!(preview(&s,&[c.clone(),c]).is_err());}
+    #[test]fn translation_reencodes_every_trustee_without_reordering(){let s=snapshot();let c=ProfileChoice{source_sid:"S-1-5-21-1-2-3-1001".into(),destination_sid:"S-1-5-21-7-8-9-1002".into()};let p=preview(&s,std::slice::from_ref(&c)).unwrap();let d=p.translated.unwrap();assert_eq!(d.owner,c.destination_sid);assert_eq!(d.entries[0].trustee,d.owner);assert_eq!(d.entries[0].kind,"deny");assert_eq!(d.entries[1].flags,16);assert_eq!(d.entries[1].trustee,"S-1-5-32-545");assert_eq!(decode_descriptor(&p.translated_hex.unwrap()).unwrap(),d);}
+    #[test]fn unresolved_translation_has_no_binary_output(){let p=preview(&snapshot(),&[]).unwrap();assert!(p.translated.is_none());assert!(p.translated_hex.is_none());}
+    #[test]fn reject_mapping_fixed_sid_or_unknown(){let s=snapshot();for sid in ["S-1-5-32-545","S-1-5-21-1-2-3-1002"]{assert!(preview(&s,&[ProfileChoice{source_sid:sid.into(),destination_sid:"S-1-5-21-7-8-9-1002".into()}]).is_err());}}
+    #[cfg(windows)]#[test]fn native_capture_temporary_file(){let t=tempfile::tempdir().unwrap();let path=t.path().join("test.txt");std::fs::write(&path,b"data").unwrap();let s=capture(&path).unwrap();let d=s.validate().unwrap();assert!(!d.owner.is_empty());assert_eq!(std::fs::read(path).unwrap(),b"data");}
+}

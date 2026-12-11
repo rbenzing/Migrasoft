@@ -1,0 +1,7 @@
+Migrasoft 0.10.21 validation evidence
+Independent reference suites: 218 tests passed across 39/39 suites. Targeted ACL policy suites: 15 passed (included in cumulative count). Reference models are not Rust or Windows execution.
+Release evidence Python tool: 10 tests passed; see v0.10.21-evidence-tool-results.txt.
+Rust: 293 test attributes authored including updated manual Windows ACL acceptance fixture; no cargo/rustc on PATH, no native build or Windows execution, visual tests, mutation tests, hardware or signing.
+Frontend: 17 TypeScript source/test files transpiled, 0 errors; not full typecheck/build. TOML/JSON/CSV parsing and phase tracker/version checks passed.
+Scope: restricted explicit protected ACL allow-mask preservation for owner/SYSTEM/Administrators, exact mapped ACE preview and plan, explicit directory propagation, local NTFS/storage preflight and creation-time validation. General inheritance, deny ACEs, mixed owners, arbitrary SID mappings, advanced ACLs, effective access, full rollback and native validation remain outstanding. Trusted quiescent lab only.
+GA: BLOCKED 0/25 verified. No portable executable.

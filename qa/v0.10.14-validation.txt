@@ -1,0 +1,6 @@
+Migrasoft 0.10.14 validation evidence
+Independent reference suites: 188/188 tests, 34/34 suites passed. Five new independent retired-manifest purge policy checks. These are not execution of the Rust implementation.
+Rust test attributes: 266 authored; two new repository integration tests for retired export, purge, independent archive reimport, shared reachability, stale approval, pending manifests and reader lock contention. Rust compiler/cargo unavailable. Native build, lint and tests NOT RUN.
+TypeScript: 16 files transpiled, 0 syntax diagnostics; full type checking, visual, accessibility, mutation, security and hardware tests NOT RUN. JSON/TOML parsing and phase tracker/version consistency passed.
+New source: direct retired generation export; keyed preview covering repository and generation state, explicit typed-ID manifest purge, active generation protection and newly unreachable chunk estimate. Purge never deletes chunks; fresh separate orphan cleanup required. Trusted quiescent local repositories only. Logical deletion is not secure erasure; Windows/SMB durability and native acceptance remain unverified. No new dependencies or archive format changes.
+Production VSS, general ACL/account reconstruction, remaining application adapters, USN acceleration, comprehensive native QA, USB4 and signing remain open. 0/25 GA gates verified. Not feature complete.

@@ -1,0 +1,6 @@
+Migrasoft 0.5.1 — validation evidence, 2026-12-08
+86 independent Python reference tests passed (7 new basic descriptor contract checks); not native execution.
+133 Rust test annotations (8 new); no Cargo or rustc available, so compilation/native execution NOT RUN.
+9 TypeScript source/test files transpiled with 0 errors; full type checking and two new mock browser scenarios NOT RUN. Visual, mutation, Windows integration and physical USB4 testing NOT RUN.
+JSON/TOML/YAML/CSV parsing and tracker version/shape checks passed. All 25 GA gates remain unverified. Feature group counts unchanged: 8 implemented in source, 10 partial, 3 not implemented.
+Standalone encrypted permission snapshots and lexical SID mapping preview only. No integrated tree-wide ACL fidelity, ACL writes, live identity verification, account creation, VSS capture or profile merge. See docs/25-permission-preview.md. Native ABI, security descriptor layout, authorization and crash safety require Windows validation. Round-two requirements remain working defaults.

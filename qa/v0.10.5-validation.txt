@@ -1,0 +1,9 @@
+Migrasoft 0.10.5 validation evidence
+Independent Python reference suites: 137 tests passed across 25/25 suites; no failures/timeouts. Six added reference tests exercise named-generation recovery contracts. These do not execute the Rust implementation.
+Rust tests authored (#[test] in crates): 216; execution pending. Six new native Rust test definitions and one mock Playwright scenario added for named generation recovery.
+TypeScript transpilation: 15 files, 0 errors; not full type checking, browser execution or native UI testing.
+Configuration parsing: 4 TOML, 6 JSON, 3 CSV, 1 YAML; passed.
+Phase/version guard: 17 phases, 21 features, 25 GA gates; passed.
+Rust/Cargo unavailable; Windows test system unavailable. Native build/lint/unit/integration, visual comparisons, mutation, physical USB4 transport, security review and production signing not run.
+Named generation recovery source remains experimental, requiring a matching unlocked donor and a recorded ID. No native crash/durability evidence. Existing retired manifests cannot be recovered by this path. Missing or damaged header/key recovery, general repair, VSS integration, profile reconstruction and ACL application remain incomplete. Do not run orphan cleanup while investigating missing manifests.
+All 25 GA gates unverified; not feature complete or GA.

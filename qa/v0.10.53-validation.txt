@@ -1,0 +1,13 @@
+Migrasoft v0.10.53 QA evidence
+
+Passed
+- Linux Rust workspace tests with --locked --offline --workspace --all-features: 257 passed, two ignored Git adapter tests.
+- Python unittest discovery for tests/*.py: 293 passed.
+- Windows x64 GNU workspace Clippy cross-target with locked dependencies, all targets and features, and warnings denied.
+- Windows x64 GNU Zig/MinGW native C++ companion DLL and standalone requester compiled and linked with warnings treated as errors, suppressing MSVC-only pragma diagnostics. PE inspection confirmed the VSS import and single broker export. No Windows executable was run.
+- Phase tracker and release register validation: 17 phases, 21 features and 25 GA gates. Zero GA gates verified.
+
+Pending
+- Windows 11 MSVC build and same-account UAC runtime, including approved synthetic shadow access, refusal, expiry, changed identity and cleanup inventories.
+- General caller-scoped reading of an approved real source from the shadow, durable publication and recovery integration.
+- Windows Docker Engine acceptance remains pending from the project QA pass.

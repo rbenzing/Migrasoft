@@ -1,0 +1,6 @@
+apps/desktop/src/main.tsx: 0 transpile errors
+apps/desktop/src/Peer.tsx: 0 transpile errors
+apps/desktop/src/Selective.tsx: 0 transpile errors
+apps/desktop/tests/workflows.spec.ts: 0 transpile errors
+apps/desktop/playwright.config.ts: 0 transpile errors
+Total errors: 0 (syntax/transpilation only; no dependencies or type checking)

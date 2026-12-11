@@ -1,0 +1,7 @@
+Migrasoft 0.4.0-alpha.11 — validation evidence
+Independent reference tests: 55 passed (five new retention policy/filesystem reference tests); not native Rust execution.
+Rust test annotations: 99; five new tests authored, all native tests NOT RUN.
+TypeScript: 7 files, 0 transpilation errors; not full type checking or UI tests.
+JSON, TOML, YAML, CSV and phase tracker structure checks passed.
+Rust toolchain and Windows lab unavailable. Native compilation, Windows integration, visual regression, mutation testing and all 25 GA gates remain unverified.
+Retirement is reversible manifest movement; no deletion of content chunks, no automatic GC, and no Windows/SMB power-loss guarantee. External concurrent readers are not coordinated. See docs/19-retention-alpha.md.

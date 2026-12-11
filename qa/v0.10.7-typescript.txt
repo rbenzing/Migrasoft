@@ -1,0 +1,1 @@
+TypeScript transpilation: 16 files; 0 errors. Not full type checking.

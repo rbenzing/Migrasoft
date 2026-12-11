@@ -1,0 +1,10 @@
+Migrasoft v0.10.70 validation
+
+- Linux Rust workspace with all features and locked dependencies passed 289 tests. Two Git tests were skipped.
+- Python reference suite passed 293 tests.
+- TypeScript and Vite build passed. All 49 mocked desktop browser workflows passed, including snapshot approval invalidation, secret re-entry and the published-generation response.
+- Windows x64 GNU workspace Clippy passed for all targets and features with warnings denied. The standard and lab-enabled desktop cross-target checks passed. The compiled native tests include typed VSS operation framing and shadow-device input bounds.
+- The C++ production VSS requester was cross-linked with an x64 Windows test entry point against the VSS and COM system libraries.
+- Tracker and evidence register structure passed. Single-folder VSS backup is implemented. The broader VSS group remains partial for multi-volume coordination and selected writer-component backup. The source tracker records 15 of 21 groups implemented.
+
+Native Windows 11 UAC, VSS, provider, writer and cleanup behavior and Docker runtime were not exercised. Acceptance evidence remains 0 of 25 items verified.

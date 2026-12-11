@@ -1,0 +1,7 @@
+Migrasoft 0.4.0-alpha.3 validation (2026-12-08)
+- Independent Python reference suites: 28/28 pass, including 6 new recovery checks; Linux hard-link and advisory-lock assumptions tested on actual local filesystem. See alpha3-reference-results.txt.
+- TypeScript syntax/transpilation: five source/test/config files, zero diagnostics. No type checking or frontend build (dependencies unavailable). See alpha3-typescript.txt.
+- Rust tests authored: 44 total, eight added. Not executed. Native compiler and dependency registry access unavailable; static.rust-lang.org DNS failed. Windows and physical USB4 unavailable.
+- JSON/TOML/YAML/CSV parse checks passed.
+- Native UI, Windows integration, visual regression, mutation testing, Windows power failure/durability, security review, and signing NOT RUN.
+- No release certification. Source only. See release-blockers.csv.

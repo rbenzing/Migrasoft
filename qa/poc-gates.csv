@@ -1,0 +1,13 @@
+id,gate,source_status,execution_status,remaining
+P01,Portable application,Preview shell,NOT RUN,Windows build and offline launch
+P02,Privileged worker,Opt-in UAC diagnostics and caller-token fixture verification over restricted local IPC; no privileged mutation,NOT RUN,Authenticated elevation IPC
+P03,VSS and NTFS,"Production desktop implements coordinated multi-volume VSS snapshots and selected standalone writer-component copy backups. Native Windows provider, writer, restore and cleanup evidence remains pending.",NOT RUN,Native snapshot and metadata preservation
+P04,Physical USB4,Route probe,NOT RUN,Physical transfer and recovery
+P05,Repository,Encrypted object prototype,REFERENCE ONLY,Native tests key slots repository durability
+P06,Profile restoration,Design only,NOT RUN,SID mapping and profile workflow
+P07,Application migration,Encrypted inventory comparison and VS Code capture source; no live application restoration,NOT RUN,Native semantic integration and app restoration
+P08,Incremental backup,Inventory delta prototype,NOT RUN,USN and differential filesystem tests
+P09,Windows Backup parity,"Windows 11 catalog coverage, target review, 41 capture rules and 29 approve/apply/recover rules are implemented. Native fixture and effective-value acceptance remain pending.",NOT RUN,Native verification and individual settings compatibility matrix
+P10,SMB and bridge,Design only,NOT RUN,SMB locking durability and bridge testing
+P11,Native UI,Preview shell,NOT RUN,Visual regression accessibility and offline launch
+P12,Protocol and archive,Framing and object prototype,REFERENCE ONLY,Native vector execution TLS and cryptographic review

@@ -1,0 +1,211 @@
+tests/account_provision_reference.py: exit 124
+TIMEOUT
+tests/acl_restore_reference.py: exit 124
+TIMEOUT
+tests/acl_tree_reference.py: exit 0
+test_directory_order_flags_and_protection (__main__.TreeTests.test_directory_order_flags_and_protection) ... ok
+test_explicit_directory_variants (__main__.TreeTests.test_explicit_directory_variants) ... ok
+test_inherited_file_and_limit (__main__.TreeTests.test_inherited_file_and_limit) ... ok
+test_missing_parent_duplicate_and_multiple_roots (__main__.TreeTests.test_missing_parent_duplicate_and_multiple_roots) ... ok
+test_mixed_identity_and_streams (__main__.TreeTests.test_mixed_identity_and_streams) ... ok
+test_nested_and_admin_file (__main__.TreeTests.test_nested_and_admin_file) ... ok
+test_private_tree (__main__.TreeTests.test_private_tree) ... ok
+
+----------------------------------------------------------------------
+Ran 7 tests in 0.007s
+
+OK
+
+tests/backup_review_reference.py: exit 124
+TIMEOUT
+tests/basic_metadata_reference.py: exit 124
+TIMEOUT
+tests/broker_reference.py: exit 124
+TIMEOUT
+tests/completion_reference.py: exit 124
+TIMEOUT
+tests/compression_reference.py: exit 124
+TIMEOUT
+tests/critical_path_reference.py: exit 124
+TIMEOUT
+tests/developer_reference.py: exit 124
+TIMEOUT
+tests/docker_load_reference.py: exit 124
+TIMEOUT
+tests/docker_migration_reference.py: exit 124
+TIMEOUT
+tests/git_migration_reference.py: exit 0
+test_all_refs_and_bare_mirror (__main__.GitMigration.test_all_refs_and_bare_mirror) ... ok
+test_bundle_hash_changes_on_tamper (__main__.GitMigration.test_bundle_hash_changes_on_tamper) ... ok
+test_dirty_worktree_is_not_captured_or_checked_out (__main__.GitMigration.test_dirty_worktree_is_not_captured_or_checked_out) ... ok
+test_existing_destination_not_replaced_by_git (__main__.GitMigration.test_existing_destination_not_replaced_by_git) ... ok
+test_incremental_bundle_requires_history (__main__.GitMigration.test_incremental_bundle_requires_history) ... ok
+test_nonlocal_protocol_disabled (__main__.GitMigration.test_nonlocal_protocol_disabled) ... ok
+test_sha256_bundle_roundtrip (__main__.GitMigration.test_sha256_bundle_roundtrip) ... ok
+
+----------------------------------------------------------------------
+Ran 7 tests in 1.503s
+
+OK
+
+tests/hyperv_reference.py: exit 124
+TIMEOUT
+tests/installer_reference.py: exit 0
+test_conflict_block (__main__.Tests.test_conflict_block) ... ok
+test_cycle (__main__.Tests.test_cycle) ... ok
+test_duplicate_or_invalid_dep (__main__.Tests.test_duplicate_or_invalid_dep) ... ok
+test_order (__main__.Tests.test_order) ... ok
+test_streaming_sha (__main__.Tests.test_streaming_sha) ... ok
+test_transitive_block (__main__.Tests.test_transitive_block) ... ok
+
+----------------------------------------------------------------------
+Ran 6 tests in 0.001s
+
+OK
+
+tests/maintenance_reference.py: exit 124
+TIMEOUT
+tests/manifest_repair_reference.py: exit 124
+TIMEOUT
+tests/merge_publication_reference.py: exit 0
+.....
+----------------------------------------------------------------------
+Ran 5 tests in 0.006s
+
+OK
+
+tests/named_stream_reference.py: exit 124
+TIMEOUT
+tests/native_migration_reference.py: exit 0
+test_exact_zero_only_policy (__main__.NativeMigrationReference.test_exact_zero_only_policy) ... ok
+test_hash_detects_changed_tar (__main__.NativeMigrationReference.test_hash_detects_changed_tar) ... ok
+test_new_directory_refuses_existing_data (__main__.NativeMigrationReference.test_new_directory_refuses_existing_data) ... ok
+test_restricted_distro_name (__main__.NativeMigrationReference.test_restricted_distro_name) ... ok
+test_x64_native_layout_reference (__main__.NativeMigrationReference.test_x64_native_layout_reference) ... ok
+
+----------------------------------------------------------------------
+Ran 5 tests in 0.018s
+
+OK
+
+tests/ntfs_compression_reference.py: exit 124
+TIMEOUT
+tests/ntfs_sparse_reference.py: exit 124
+TIMEOUT
+tests/peer_reference.py: exit 124
+TIMEOUT
+tests/permissions_reference.py: exit 124
+TIMEOUT
+tests/personal_reference.py: exit 0
+test_invalid_selections (__main__.Tests.test_invalid_selections) ... ok
+test_order_independent (__main__.Tests.test_order_independent) ... ok
+test_overlap (__main__.Tests.test_overlap) ... ok
+test_same_filename_distinct_namespaces (__main__.Tests.test_same_filename_distinct_namespaces) ... ok
+test_stale_approval (__main__.Tests.test_stale_approval) ... ok
+
+----------------------------------------------------------------------
+Ran 5 tests in 0.009s
+
+OK
+
+tests/profile_provenance_reference.py: exit 0
+test_approval_binds_both_sids_and_root (__main__.Tests.test_approval_binds_both_sids_and_root) ... ok
+test_exact_roots (__main__.Tests.test_exact_roots) ... ok
+test_invalid_identity (__main__.Tests.test_invalid_identity) ... ok
+test_legacy_and_generic_not_mergeable (__main__.Tests.test_legacy_and_generic_not_mergeable) ... ok
+test_selection_and_acl (__main__.Tests.test_selection_and_acl) ... ok
+
+----------------------------------------------------------------------
+Ran 5 tests in 0.001s
+
+OK
+
+tests/recovery_reference.py: exit 124
+TIMEOUT
+tests/repository_reference.py: exit 124
+TIMEOUT
+tests/retention_reference.py: exit 124
+TIMEOUT
+tests/retired_purge_reference.py: exit 124
+TIMEOUT
+tests/scalability_reference.py: exit 124
+TIMEOUT
+tests/settings_reference.py: exit 0
+test_canonical_decimal_rollback (__main__.Preferences.test_canonical_decimal_rollback) ... ok
+test_dword_ranges (__main__.Preferences.test_dword_ranges) ... ok
+test_filetime_precision (__main__.Preferences.test_filetime_precision) ... ok
+test_malformed_encodings (__main__.Preferences.test_malformed_encodings) ... ok
+test_utf16_ranges (__main__.Preferences.test_utf16_ranges) ... ok
+
+----------------------------------------------------------------------
+Ran 5 tests in 0.001s
+
+OK
+
+tests/snapshot_authorization_reference.py: exit 124
+TIMEOUT
+tests/snapshot_plan_reference.py: exit 124
+TIMEOUT
+tests/timestamps_reference.py: exit 124
+TIMEOUT
+tests/token_reference.py: exit 0
+test_duplicate (__main__.TokenRecords.test_duplicate) ... ok
+test_empty (__main__.TokenRecords.test_empty) ... ok
+test_invalid_lengths (__main__.TokenRecords.test_invalid_lengths) ... ok
+test_luid_and_flags (__main__.TokenRecords.test_luid_and_flags) ... ok
+
+----------------------------------------------------------------------
+Ran 4 tests in 0.005s
+
+OK
+
+tests/usn_sqlite_reference.py: exit 124
+TIMEOUT
+tests/vss_fixture_reference.py: exit 124
+TIMEOUT
+tests/vss_lifecycle_reference.py: exit 0
+......
+----------------------------------------------------------------------
+Ran 6 tests in 0.001s
+
+OK
+
+tests/winfs_reference.py: exit 0
+test_bad_offsets (__main__.StreamRecords.test_bad_offsets) ... ok
+test_duplicate (__main__.StreamRecords.test_duplicate) ... ok
+test_invalid_names_sizes (__main__.StreamRecords.test_invalid_names_sizes) ... ok
+test_multiple (__main__.StreamRecords.test_multiple) ... ok
+test_prefixes (__main__.StreamRecords.test_prefixes) ... ok
+
+----------------------------------------------------------------------
+Ran 5 tests in 0.001s
+
+OK
+
+tests/workflow_reference.py: exit 0
+test_abandonment_record_preserves_recovered_data (__main__.WorkflowReference.test_abandonment_record_preserves_recovered_data) ... ok
+test_encrypted_receipt_rejects_tamper_and_wrong_step (__main__.WorkflowReference.test_encrypted_receipt_rejects_tamper_and_wrong_step) ... ok
+test_missing_committed_child_is_not_pending (__main__.WorkflowReference.test_missing_committed_child_is_not_pending) ... ok
+test_new_root_refuses_existing_data (__main__.WorkflowReference.test_new_root_refuses_existing_data) ... ok
+test_order_destination_and_repository_binding (__main__.WorkflowReference.test_order_destination_and_repository_binding) ... ok
+test_separate_generation_directories_preserve_both_versions (__main__.WorkflowReference.test_separate_generation_directories_preserve_both_versions) ... ok
+
+----------------------------------------------------------------------
+Ran 6 tests in 0.008s
+
+OK
+
+tests/reference_vectors.py: exit 0
+test_frame_vector (__main__.Reference.test_frame_vector) ... ok
+test_lengths (__main__.Reference.test_lengths) ... ok
+test_malformed_frames (__main__.Reference.test_malformed_frames) ... ok
+test_object_vector (__main__.Reference.test_object_vector) ... ok
+test_password_vector (__main__.Reference.test_password_vector) ... ok
+test_schema (__main__.Reference.test_schema) ... ok
+test_tamper_all_bytes (__main__.Reference.test_tamper_all_bytes) ... ok
+test_wrong_key (__main__.Reference.test_wrong_key) ... ok
+
+----------------------------------------------------------------------
+Ran 8 tests in 0.239s
+
+OK

@@ -1,0 +1,8 @@
+Migrasoft 0.4.0-alpha.7 — validation evidence
+Independent Python reference suite: 41 passed (see alpha7-reference-results.txt).
+Rust test annotations: 75; authored, NOT RUN.
+TypeScript transpilation: 5 files, 0 errors; not full type checking.
+JSON, TOML, YAML and CSV parse/shape checks: passed.
+Phase tracker: 17 phases, 21 features, 25 gates; structural validation passed.
+Rust and MSVC/Windows SDK toolchains unavailable in this Linux runtime. Native token test, VSS lab compilation/execution, writer recovery and cleanup, visual, mutation, hardware and security validation NOT RUN.
+No compiled binaries, no GA certification. VSS lab does not capture backup data or notify successful backup.

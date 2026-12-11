@@ -1,0 +1,33 @@
+Migrasoft 0.4.0-alpha.1 — environment evidence
+Linux container; no cargo/rustc or Rust standard library installed; registry access unavailable (DNS lookup failed for static.rust-lang.org). Node 22 and global TypeScript available, but React/Tauri/Playwright npm dependencies not installed. No Windows VM, USB4 peer pair, signing certificate, or independent reviewer available. No native compilation or execution, native Windows tests, mutation tests, UI runtime tests, screenshot comparisons, or accessibility tests performed. No coverage percentages measured. All new native tests are authored only.
+test_frame_vector (__main__.Reference.test_frame_vector) ... ok
+test_lengths (__main__.Reference.test_lengths) ... ok
+test_malformed_frames (__main__.Reference.test_malformed_frames) ... ok
+test_object_vector (__main__.Reference.test_object_vector) ... ok
+test_password_vector (__main__.Reference.test_password_vector) ... ok
+test_schema (__main__.Reference.test_schema) ... ok
+test_tamper_all_bytes (__main__.Reference.test_tamper_all_bytes) ... ok
+test_wrong_key (__main__.Reference.test_wrong_key) ... ok
+
+----------------------------------------------------------------------
+Ran 8 tests in 0.334s
+
+OK
+test_bad_header (__main__.Tests.test_bad_header) ... ok
+test_empty_archive_framing (__main__.Tests.test_empty_archive_framing) ... ok
+test_header_key_wrap (__main__.Tests.test_header_key_wrap) ... ok
+test_record_bounds (__main__.Tests.test_record_bounds) ... ok
+test_wrap_tampering (__main__.Tests.test_wrap_tampering) ... ok
+test_wrong_secret (__main__.Tests.test_wrong_secret) ... ok
+
+----------------------------------------------------------------------
+Ran 6 tests in 1.580s
+
+OK
+apps/desktop/src/main.tsx: TS transpilation diagnostics=0
+apps/desktop/playwright.config.ts: TS transpilation diagnostics=0
+apps/desktop/tests/workflows.spec.ts: TS transpilation diagnostics=0
+6 json files parse successfully
+3 toml files parse successfully
+1 yml files parse successfully
+CSV structural validation passed

@@ -1,0 +1,32 @@
+{
+  "verified": 0,
+  "total": 25,
+  "open": [
+    "Portable Windows executable",
+    "Rust core",
+    "Privilege broker",
+    "USB4 and Thunderbolt",
+    "Ethernet Wi-Fi peer",
+    "USB bridge cables",
+    "SMB and external drives",
+    "VSS snapshot",
+    "NTFS preservation",
+    "Encrypted repository",
+    "Incremental backup",
+    "Archive export/import",
+    "Retention recovery",
+    "Windows inventory",
+    "Profile restoration",
+    "Windows settings",
+    "Application migration",
+    "Developer adapters",
+    "Restoration",
+    "UI",
+    "Mutation testing",
+    "Integration testing",
+    "Supply chain",
+    "Signing and brand",
+    "GA"
+  ],
+  "note": "Register status only; independent acceptance and release approval still required."
+}

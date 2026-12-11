@@ -1,0 +1,7 @@
+Migrasoft 0.10.19 validation evidence
+Independent reference suites: 210/210 passed across 38/38 suites on final per-suite outcomes. Initial aggregate run terminated without a log; eight suites timed out in the bounded rerun and were individually retried; seven succeeded on the first retry and scalability succeeded in isolation. Full retry history retained in v0.10.19-reference-results.txt. Five new reference checks model policy independently; not Rust execution.
+Actual Python evidence-tool tests: 10/10 passed on synthetic fixtures (v0.10.19-evidence-tool-results.txt).
+Rust: 289 test attributes authored; cargo/rustc not found on PATH. No native compilation, Clippy, Windows execution, visual browser, mutation, physical hardware, signing or GA acceptance tests performed.
+TypeScript: 17 source/test files transpiled, 0 errors; not a full typecheck or frontend build. Configuration parsing and tracker/version consistency passed.
+Scope: current-user personal capture source provenance and approved live mapping only. Legacy/generic dedicated restore remains supported in source; live merge requires new provenance. Production VSS, general account/ACL reconstruction, broader adapters and other release blockers remain open.
+GA: BLOCKED 0/25 verified. No portable binary.

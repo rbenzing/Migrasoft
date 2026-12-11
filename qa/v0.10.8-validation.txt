@@ -1,0 +1,7 @@
+Migrasoft 0.10.8 validation evidence
+Independent Python reference suites: 155 tests passed across 28/28 suites, including six new restricted protected-tree policy checks. All suite exit codes zero; see v0.10.8-reference-results.txt. These tests do not execute Rust or Windows ACLs.
+Rust test attributes in crates: 228 (five new tests including one ignored disposable-profile native tree round trip). All Rust tests remain unexecuted; no Rust compiler or Cargo in PATH.
+TypeScript transpilation: 15 files, zero errors; not type checking, browser execution or visual QA. Configuration parsing: 4 TOML, 6 JSON, 3 CSV, 1 YAML passed.
+Phase/version guard: 17 phases, 21 features, 25 GA gates; passed.
+New protected-tree recovery source only: whole-generation ACL and content preflight, authenticated exact plan, non-elevated creation-only ACLs, identity/ACL/content/child-set readback, basic metadata, GUI and mock browser test. One root, 1,024 entries, common owner/group and narrow explicit ACL shapes, no ADS, no existing object ACL modification, no general inheritance/SACL, no resume or rollback. Failures may leave private partial data; path-based operations not fully race-proof. Native acceptance not run. See docs/39-private-acl-tree.md.
+No production VSS change. Native Rust compilation/lint/unit/integration, Windows VSS/ACL/profile acceptance, physical USB4, visual and mutation QA, signing remain NOT RUN. No new dependency or format change. All 25 GA gates remain open; no feature freeze.

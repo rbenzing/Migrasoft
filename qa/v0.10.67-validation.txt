@@ -1,0 +1,9 @@
+Migrasoft v0.10.67 validation
+
+- Linux Rust workspace: 286 passed, two Git tests ignored. Targeted catalog suite passed on the final source. Catalog tests cover exact matching, runtime order, prior registrations, missing dependencies, duplicate/cyclic declarations, path guards, preferred originals and explicit newer replacements.
+- Python reference suite: 293 passed.
+- Windows x64 GNU workspace Clippy and desktop Tauri cross-target check passed.
+- TypeScript/Vite build and two mocked browser installer workflows passed.
+- Offline MSI catalog reconstruction is complete in source. The wider dependency/runtime adapter group remains partial. Tracker: 14 of 21 groups implemented.
+
+Native Windows 11 installation and Docker runtime were not exercised. The independent acceptance register remains at 0/25 verified.

@@ -1,0 +1,12 @@
+Migrasoft v0.10.54 QA evidence
+
+Passed
+- Linux Rust workspace tests with --locked --offline --workspace --all-features: 258 passed, two ignored Git adapter tests. The new repository fixture regression committed under an already held writer lease, verified the encrypted generation after release, and checked the stored shadow timestamps.
+- Python unittest discovery for tests/*.py: 293 passed.
+- Windows x64 GNU workspace cross-target Clippy with warnings denied. All targets and features were checked, along with separate broker-only and standalone VSS example feature checks.
+- Windows x64 GNU Zig/MinGW compiled and linked both the C++ companion DLL and standalone requester with warnings denied apart from MSVC-only pragmas. PE inspection confirmed both companion exports. No executable was run on Windows.
+- Phase tracker and release register validation passed. Zero of 25 GA gates verified.
+
+Pending
+- Windows 11 MSVC build and native UAC, VSS, cleanup, refusal and repository commit acceptance.
+- Approved real-source traversal, Windows crash durability and recovery. The integrated path uses synthetic data only.

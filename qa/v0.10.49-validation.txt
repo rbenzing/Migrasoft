@@ -1,0 +1,14 @@
+Migrasoft v0.10.49 QA evidence
+
+Passed
+- Python discovery for tests/*.py: 292 tests. Regression cases reject a missing preparation checkpoint, reordered checkpoints and changed writer counts.
+- Linux Rust workspace test with --locked --offline --workspace --all-features: 255 passed, two ignored Git adapter tests.
+- Linux C++ stub harness exercised the requester's writer census logic. Preparation accepts stable writers and refuses a writer still waiting for completion, a mismatched class, a reported failure and duplicated identity. Post-snapshot and post-capture checkpoints accept a writer waiting for completion. The harness does not invoke VSS.
+- VSS requester compiled as an x86-64 COFF object with Zig/MinGW and -Werror, suppressing the MSVC-only library pragma diagnostics. No link step or execution.
+- TypeScript/Vite production build.
+- Phase and release register validation: 17 phases, 21 features and 25 GA gates. Zero GA gates verified.
+
+Pending
+- Windows 11 MSVC build and native VSS execution, including a writer preparation failure, the synthetic round trip and the controlled post-snapshot refusal.
+- Production authorization, caller-scoped shadow access, durable publication, rollback and writer completion.
+- Windows 11 Docker Engine acceptance is still pending from the project QA pass.

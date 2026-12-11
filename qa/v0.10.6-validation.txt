@@ -1,0 +1,9 @@
+Migrasoft 0.10.6 validation evidence
+Independent Python reference suites: 143 tests passed across 26/26 suites; no failures/timeouts. Six new independent protected-file policy/create-new tests. These do not execute the Rust or Windows implementation.
+Rust tests authored (#[test] in crates): 220; execution pending. Three policy tests and one ignored manual Windows protected-file round-trip test added. One mock Playwright scenario authored, not executed.
+TypeScript transpilation: 16 files, 0 errors; not full type checking, browser execution or native UI testing.
+Configuration parsing: 4 TOML, 6 JSON, 3 CSV, 1 YAML; passed.
+Phase/version guard: 17 phases, 21 features, 25 GA gates; passed. Visible desktop version consistency added.
+Rust/Cargo unavailable; Windows test system unavailable. Native build/lint/unit/integration, visual comparisons, mutation, physical USB4 transport, security review and production signing not run.
+New restricted ACL recovery source requires verified non-elevated current-user identity, supported protected full-control allow-only file DACL, supported owner/group and trustee mapping, exact consent and a new private local profile directory. No general ACL inheritance/tree restoration, arbitrary groups, named streams, existing ACL writes or rollback. Native descriptor creation, file guards, actual effective permissions, cross-account restore and interruption behavior remain unverified. Do not use for sole-copy backups or real profile migration.
+VSS integration, general profile/account reconstruction, broader adapters, USN acceleration and all native release validation remain incomplete. All 25 GA gates unverified; not feature complete or GA.

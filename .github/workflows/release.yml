@@ -1,0 +1,114 @@
+name: Release
+
+# Push a tag named after the workspace version (for example v0.10.72) to run the
+# full validation suite, build the Windows installer and publish a GitHub release.
+on:
+  push:
+    tags: ['v*']
+
+permissions:
+  contents: read
+
+concurrency:
+  group: release-${{ github.ref }}
+  cancel-in-progress: false
+
+jobs:
+  prepare:
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    outputs:
+      version: ${{ steps.version.outputs.version }}
+      prerelease: ${{ steps.version.outputs.prerelease }}
+    steps:
+      - uses: actions/checkout@v4
+      - name: Match the tag to the workspace version
+        id: version
+        run: |
+          version=$(python3 -c 'import tomllib; print(tomllib.load(open("Cargo.toml", "rb"))["workspace"]["package"]["version"])')
+          if [ "$GITHUB_REF_NAME" != "v$version" ]; then
+            echo "::error::Tag $GITHUB_REF_NAME does not match workspace version $version; tag v$version instead."
+            exit 1
+          fi
+          # Version policy (README): 1.0.0 marks complete scoped code, so 0.x and suffixed versions are prereleases.
+          case "$version" in 0.*|*-*) prerelease=true ;; *) prerelease=false ;; esac
+          echo "version=$version" >> "$GITHUB_OUTPUT"
+          echo "prerelease=$prerelease" >> "$GITHUB_OUTPUT"
+      - name: Extract release notes from CHANGELOG.md
+        env:
+          VERSION: ${{ steps.version.outputs.version }}
+          PRERELEASE: ${{ steps.version.outputs.prerelease }}
+        run: |
+          awk -v heading="## $VERSION " 'index($0, heading) == 1 { found = 1; print; next } /^## / && found { exit } found' CHANGELOG.md > release-notes.md
+          if [ ! -s release-notes.md ]; then
+            echo "::error::CHANGELOG.md has no '## $VERSION' section."
+            exit 1
+          fi
+          {
+            echo
+            echo '---'
+            if [ "$PRERELEASE" = true ]; then
+              echo 'Pre-release build: use a disposable Windows VM and test data only (see README).'
+            fi
+            echo 'The installer is not code-signed, so Windows SmartScreen warns before it runs. Check the download against SHA256SUMS.txt.'
+          } >> release-notes.md
+      - uses: actions/upload-artifact@v4
+        with:
+          name: release-notes
+          path: release-notes.md
+          if-no-files-found: error
+          retention-days: 7
+
+  validate:
+    needs: prepare
+    uses: ./.github/workflows/validation.yml
+
+  installer:
+    needs: [prepare, validate]
+    runs-on: windows-latest
+    timeout-minutes: 60
+    env:
+      CARGO_TARGET_DIR: ${{ github.workspace }}/apps/desktop/src-tauri/target
+    defaults:
+      run:
+        working-directory: apps/desktop
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+      - run: rustup update stable
+      - run: npm ci --no-audit --no-fund
+      - name: Build the NSIS installer
+        run: npm run tauri -- build -- --locked
+      - uses: actions/upload-artifact@v4
+        with:
+          name: installer
+          path: apps/desktop/src-tauri/target/release/bundle/nsis/Migrasoft_${{ needs.prepare.outputs.version }}_x64-setup.exe
+          if-no-files-found: error
+          retention-days: 7
+
+  publish:
+    needs: [prepare, installer]
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/download-artifact@v4
+        with:
+          path: release
+          merge-multiple: true
+      - name: Write checksums
+        working-directory: release
+        run: sha256sum -- *-setup.exe > SHA256SUMS.txt
+      - name: Publish the GitHub release
+        env:
+          GH_TOKEN: ${{ github.token }}
+          GH_REPO: ${{ github.repository }}
+          VERSION: ${{ needs.prepare.outputs.version }}
+          PRERELEASE: ${{ needs.prepare.outputs.prerelease }}
+        run: |
+          flags=(--verify-tag --title "Migrasoft $VERSION" --notes-file release/release-notes.md)
+          if [ "$PRERELEASE" = true ]; then flags+=(--prerelease); fi
+          gh release create "$GITHUB_REF_NAME" release/*-setup.exe release/SHA256SUMS.txt "${flags[@]}"

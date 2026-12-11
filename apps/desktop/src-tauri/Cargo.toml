@@ -1,0 +1,15 @@
+[package]
+name = "migrasoft"
+version = "0.10.72"
+edition = "2024"
+license = "Apache-2.0"
+[build-dependencies]
+tauri-build = { version = "2", features = [] }
+[dependencies]
+tauri = { version = "2", features = [] }
+migrasoft-core = { path = "../../../crates/migrasoft-core", features = ["vss-production"] }
+serde = { version = "1", features = ["derive"] }
+zeroize = "1.8"
+
+[features]
+broker-lab = []

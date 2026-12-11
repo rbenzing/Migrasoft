@@ -1,0 +1,1 @@
+10 TypeScript files, 0 transpilation errors (not full type-check)

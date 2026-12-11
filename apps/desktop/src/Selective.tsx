@@ -1,0 +1,23 @@
+import React,{useState} from 'react';
+import {invoke} from '@tauri-apps/api/core';
+type Preview={generation:string;plan_id:string;files:number;directories:number;bytes:number;hard_link_groups:number};
+type Capacity={logical_bytes:number;available_bytes:number;enough_for_logical_data:boolean};
+type Outcome={preview:Preview;already_verified:number;newly_restored:number;pending_files:number};
+type Props={auth:{path:string;secret:string;recovery:boolean};id:string;busy:boolean;execute:(label:string,action:()=>Promise<void>)=>Promise<void>;setStatus:(s:string)=>void};
+export function Selective({auth,id,busy,execute,setStatus}:Props){
+ const [destination,setDestination]=useState(''),[selection,setSelection]=useState(''),[roots,setRoots]=useState<string[]>([]),[preview,setPreview]=useState<Preview|null>(null),[confirmed,setConfirmed]=useState(false),[resume,setResume]=useState(false),[capacity,setCapacity]=useState<Capacity|null>(null);
+ const ready=!!auth.path.trim()&&!!auth.secret&&!!id&&!busy;
+ const invalidate=()=>{setPreview(null);setConfirmed(false);setCapacity(null);};
+ const paths=()=>selection.split(/\r?\n/).filter(line=>line.length>0).map(line=>line.split('/'));
+ return <div><h2 className="spaced">Selective recovery and resume</h2><p className="hint">Recover selected files or directories into a dedicated new local NTFS folder. To resume, use exactly the same selection and destination. Existing changed file contents are never overwritten. Incomplete recovery can reapply archived creation and last-write times; completed recovery only verifies them. No live profile merging.</p>
+ <button disabled={!ready} onClick={()=>execute('Reading backup roots',async()=>{setRoots(await invoke<string[]>('list_restore_roots',{...auth,id}));setStatus('Backup roots loaded (up to 1,000).');})}>Show backup root names</button>
+ {roots.length>0&&<ul>{roots.map(root=><li key={root}>{root}</li>)}</ul>}
+ <label>Recovery selection (one relative path per line, / between components; empty = entire generation)<textarea rows={4} value={selection} disabled={busy} onChange={e=>{setSelection(e.target.value);invalidate();}} placeholder={'Documents\nPictures/holiday.jpg'}/></label>
+ <label>Dedicated recovery destination<input value={destination} disabled={busy} onChange={e=>{setDestination(e.target.value);invalidate();}} placeholder="C:\\RecoveredSelection"/></label>
+ <label className="check"><input type="checkbox" checked={resume} disabled={busy} onChange={e=>{setResume(e.target.checked);invalidate();}}/> Resume an existing journaled recovery</label>
+ <button disabled={!ready||!destination.trim()} onClick={()=>execute('Preparing restore plan',async()=>{invalidate();const p=await invoke<Preview>('preview_selective_restore',{...auth,id,destination,paths:paths()});setPreview(p);setStatus('Recovery plan prepared. Enter the repository secret again to execute.');})}>Preview selective recovery</button>
+ <button disabled={!ready||!destination.trim()||resume} onClick={()=>execute('Checking destination space',async()=>{setCapacity(null);const c=await invoke<Capacity>('restore_capacity',{...auth,id,destination,paths:paths()});setCapacity(c);setStatus(c.enough_for_logical_data?'Logical data fits current free space; filesystem overhead and concurrent changes are not included.':'Insufficient available space; select another volume.');})}>Check fresh recovery capacity</button>
+ {capacity&&<p role="status">{capacity.logical_bytes.toLocaleString()} logical bytes · {capacity.available_bytes.toLocaleString()} available. {capacity.enough_for_logical_data?'Space estimate only.':'Insufficient capacity.'}</p>}
+ {preview&&<div><p>{preview.files.toLocaleString()} files · {preview.directories.toLocaleString()} directories · {preview.bytes.toLocaleString()} bytes</p>{preview.hard_link_groups>0&&<p>{preview.hard_link_groups} hard-link {preview.hard_link_groups===1?'group':'groups'} will be preserved among selected files.</p>}<p className="hint">Plan {preview.plan_id.slice(0,12)} · {resume?'Resume existing journal':'Create a new folder'}</p><label className="check"><input type="checkbox" checked={confirmed} disabled={busy} onChange={e=>setConfirmed(e.target.checked)}/> I approve this exact recovery plan and a trusted, inactive destination.</label><button disabled={!ready||!confirmed} onClick={()=>{setConfirmed(false);void execute('Executing selective recovery',async()=>{const r=await invoke<Outcome>('execute_selective_restore',{...auth,id,destination,paths:paths(),approval:preview.plan_id,resume});setStatus(`Recovery verified: ${r.newly_restored} new files, ${r.already_verified} already verified, ${r.pending_files} pending journal files retained.`);});}}>Execute approved recovery</button></div>}
+ </div>;
+}

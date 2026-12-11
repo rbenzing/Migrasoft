@@ -1,0 +1,12 @@
+test_batch_order_and_rejection (__main__.CriticalReference.test_batch_order_and_rejection) ... ok
+test_batch_stops_at_reboot_or_uncertain_registration (__main__.CriticalReference.test_batch_stops_at_reboot_or_uncertain_registration) ... ok
+test_modified_partial_rejected (__main__.CriticalReference.test_modified_partial_rejected) ... ok
+test_repair_authenticates_donor_before_quarantine (__main__.CriticalReference.test_repair_authenticates_donor_before_quarantine) ... ok
+test_repair_rejects_foreign_repository_and_key (__main__.CriticalReference.test_repair_rejects_foreign_repository_and_key) ... ok
+test_sid_reconstruction_preserves_ace_order_and_masks (__main__.CriticalReference.test_sid_reconstruction_preserves_ace_order_and_masks) ... ok
+test_tls_fresh_invitation_resume (__main__.CriticalReference.test_tls_fresh_invitation_resume) ... ok
+
+----------------------------------------------------------------------
+Ran 7 tests in 0.040s
+
+OK

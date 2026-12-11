@@ -1,0 +1,7 @@
+0.10.22 validation
+40/40 reference suites; 223/223 tests passed, including 5 new policy/static checks.
+10/10 release evidence tool tests passed.
+Tracker/version consistency passed.
+Rust tests authored: 293; not executed.
+TypeScript transpilation check passed (syntax only).
+No Rust toolchain, PowerShell or Windows runtime. Account provisioning script not parsed or executed natively. No GA gates verified (0/25).
