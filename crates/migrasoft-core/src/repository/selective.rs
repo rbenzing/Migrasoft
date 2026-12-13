@@ -262,12 +262,11 @@ impl Repository {
                     sync_dir(p.parent().ok_or_else(|| bad("missing parent"))?)?;
                 }
                 else {
-                    if let Some(group) = group {
-                        if observed.links.create_alias(group, &p, e)? {
+                    if let Some(group) = group
+                        && observed.links.create_alias(group, &p, e)? {
                             newly_restored += 1;
                             continue;
                         }
-                    }
                     let temp = journal.join(format!("pending-{}", hex::encode(crypt(crypto::random::<16>())?)));
                     let mut f = OpenOptions::new().write(true).create_new(true).open(&temp)?;
                     self.stream_file(e, &mut f)?;

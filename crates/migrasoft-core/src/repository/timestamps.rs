@@ -88,8 +88,8 @@ pub(super) fn prepare_file_storage(path: &Path, entry: &Entry) -> io::Result<()>
         if id.attributes & 0x200 != 0 && times.sparse_ranges.is_none() {
             return Err(bad("Unexpected sparse state on new file"));
         }
-        if let Some(compressed) = times.ntfs_compressed {
-            if compressed != (id.attributes & 0x800 != 0) {
+        if let Some(compressed) = times.ntfs_compressed
+            && compressed != (id.attributes & 0x800 != 0) {
                 migrasoft_winfs::set_file_compression_owned(path, compressed, &id)?;
                 let (current, _) = migrasoft_winfs::inspect(&migrasoft_winfs::open_content(path)?)?;
                 if (current.volume_serial, current.file_index, current.links) != (id.volume_serial, id.file_index, id.links) {
@@ -97,7 +97,6 @@ pub(super) fn prepare_file_storage(path: &Path, entry: &Entry) -> io::Result<()>
                 }
                 id = current;
             }
-        }
         if let Some(ranges) = &times.sparse_ranges {
             migrasoft_winfs::restore_sparse_ranges_owned(path, entry.size, ranges, &id)?;
         }

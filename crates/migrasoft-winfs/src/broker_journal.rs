@@ -63,7 +63,7 @@ fn observe(drive: char) -> io::Result<(JournalScope, VolumeLocation, File)> {
 
 pub(crate) fn encode(journal: &Journal) -> [u8; RESULT_BYTES] {
     let mut result = [0; RESULT_BYTES];
-    for (target, value) in result.chunks_exact_mut(8).zip([
+    for (target, value) in result.as_chunks_mut::<8>().0.iter_mut().zip([
         journal.id, journal.first, journal.next, journal.lowest_valid,
         journal.maximum, journal.maximum_size, journal.allocation_delta,
     ]) {

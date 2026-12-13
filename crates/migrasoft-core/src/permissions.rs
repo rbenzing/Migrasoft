@@ -23,7 +23,7 @@ fn sid(b:&[u8])->io::Result<(String,usize)>{
 pub struct Ace {pub kind:&'static str,pub flags:u8,pub mask:String,pub trustee:String}
 #[derive(Debug,Clone,PartialEq,Eq,Serialize)]
 pub struct Descriptor {pub owner:String,pub group:String,pub control:String,pub protected:bool,pub entries:Vec<Ace>}
-fn offset(b:&[u8],at:usize)->io::Result<usize>{let o=dword(b,at)? as usize;if o<20||o%4!=0||o>=b.len(){return Err(bad());}Ok(o)}
+fn offset(b:&[u8],at:usize)->io::Result<usize>{let o=dword(b,at)? as usize;if o<20||!o.is_multiple_of(4)||o>=b.len(){return Err(bad());}Ok(o)}
 /// Basic access-allowed/denied ACEs only. Null/absent DACL, SACL, unsupported
 /// control bits, object/callback ACEs and malformed layouts fail closed.
 /// Unused ACL capacity is permitted by the Win32 ACL layout, never interpreted.
@@ -54,12 +54,12 @@ pub fn parse_descriptor(b:&[u8])->io::Result<Descriptor>{
 #[serde(deny_unknown_fields)]
 pub struct Snapshot {pub version:u32,pub source_path:String,pub directory:bool,pub descriptor_hex:String}
 pub(crate) fn decode_descriptor(s:&str)->io::Result<Descriptor>{
-    if s.len()>MAX_DESCRIPTOR*2||s.len()%2!=0||!s.bytes().all(|b|b.is_ascii_digit()||(b'a'..=b'f').contains(&b)){return Err(bad());}
+    if s.len()>MAX_DESCRIPTOR*2||!s.len().is_multiple_of(2)||!s.bytes().all(|b|b.is_ascii_digit()||(b'a'..=b'f').contains(&b)){return Err(bad());}
     parse_descriptor(&hex::decode(s).map_err(|_|bad())?)
 }
 impl Snapshot{
     pub fn validate(&self)->io::Result<Descriptor>{
-        if self.version!=1||!crate::profile_map::valid_profile_path(&self.source_path)||self.descriptor_hex.len()>MAX_DESCRIPTOR*2||self.descriptor_hex.len()%2!=0||!self.descriptor_hex.bytes().all(|b|b.is_ascii_digit()||(b'a'..=b'f').contains(&b)){return Err(bad());}
+        if self.version!=1||!crate::profile_map::valid_profile_path(&self.source_path)||self.descriptor_hex.len()>MAX_DESCRIPTOR*2||!self.descriptor_hex.len().is_multiple_of(2)||!self.descriptor_hex.bytes().all(|b|b.is_ascii_digit()||(b'a'..=b'f').contains(&b)){return Err(bad());}
         decode_descriptor(&self.descriptor_hex)
     }
 }

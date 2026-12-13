@@ -292,7 +292,7 @@ pub fn sparse_ranges(file:&File)->io::Result<Vec<[u64;2]>> {
     let input=[0i64,length as i64];let mut result=vec![[0i64;2];LIMIT];let mut returned=0u32;
     let ok=unsafe{DeviceIoControl(file.as_raw_handle(),QUERY,input.as_ptr().cast(),16,result.as_mut_ptr().cast(),(LIMIT*16) as u32,&mut returned,ptr::null_mut())};
     if ok==0{return Err(io::Error::last_os_error());} // including ERROR_MORE_DATA
-    if returned%16!=0||returned as usize>LIMIT*16{return Err(super::invalid());}
+    if !returned.is_multiple_of(16)||returned as usize>LIMIT*16{return Err(super::invalid());}
     let mut out:Vec<[u64;2]>=Vec::new();
     for [start,len] in result.into_iter().take(returned as usize/16){
         if start<0||len<=0{return Err(super::invalid());}

@@ -23,6 +23,11 @@ fn check(conn:&Connection)->io::Result<()> {
     let result:String=sql(conn.query_row("PRAGMA quick_check(1)",[],|r|r.get(0)))?;
     if result!="ok"{return Err(bad("SQLite quick_check did not report ok"));}Ok(())
 }
+/// SQLite integers are signed and rusqlite has no `u64` conversion; a negative PRAGMA value is invalid.
+fn unsigned_pragma(conn:&Connection,pragma:&str)->io::Result<u64> {
+    let value:i64=sql(conn.query_row(pragma,[],|r|r.get(0)))?;
+    u64::try_from(value).map_err(|_|bad("Unexpected negative SQLite value"))
+}
 fn hash(p:&Path)->io::Result<(u64,String)>{let mut f=File::open(p)?;let len=f.metadata()?.len();if len==0||len>MAX{return Err(bad("SQLite snapshot exceeds supported size"));}let mut remaining=len;let mut h=Sha256::new();let mut buf=[0u8;65536];while remaining>0{let n=remaining.min(buf.len() as u64) as usize;f.read_exact(&mut buf[..n])?;h.update(&buf[..n]);remaining-=n as u64;}if f.read(&mut [0])?!=0{return Err(bad("Snapshot changed during hashing"));}Ok((len,hex::encode(h.finalize())))}
 pub fn export(source:&Path,directory:&Path,approved:bool)->io::Result<SnapshotReport>{
     if !approved{return Err(bad("Explicit SQLite backup approval required"));}
@@ -34,9 +39,9 @@ pub fn export(source:&Path,directory:&Path,approved:bool)->io::Result<SnapshotRe
     fs::create_dir(directory)?;check_ancestors(directory)?;let output=directory.join("snapshot.sqlite3");
     let src=sql(Connection::open_with_flags(source,OpenFlags::SQLITE_OPEN_READ_ONLY))?;
     sql(src.busy_timeout(Duration::from_millis(250)))?;sql(src.execute_batch("PRAGMA trusted_schema=OFF; PRAGMA query_only=ON;"))?;
-    let page_size:u64=sql(src.query_row("PRAGMA page_size",[],|r|r.get(0)))?;
+    let page_size=unsigned_pragma(&src,"PRAGMA page_size")?;
     if !(512..=65536).contains(&page_size)||!page_size.is_power_of_two(){return Err(bad("Unexpected SQLite page size"));}
-    let page_count:u64=sql(src.query_row("PRAGMA page_count",[],|r|r.get(0)))?;
+    let page_count=unsigned_pragma(&src,"PRAGMA page_count")?;
     if page_count.checked_mul(page_size).is_none_or(|n|n>MAX){return Err(bad("Database exceeds snapshot limit"));}
     let mut dst=sql(Connection::open_with_flags(&output,OpenFlags::SQLITE_OPEN_READ_WRITE|OpenFlags::SQLITE_OPEN_CREATE))?;
     sql(dst.busy_timeout(Duration::from_millis(250)))?;sql(dst.execute_batch("PRAGMA trusted_schema=OFF; PRAGMA synchronous=FULL;"))?;
@@ -54,6 +59,7 @@ pub fn export(source:&Path,directory:&Path,approved:bool)->io::Result<SnapshotRe
     let(bytes,sha256)=hash(&output)?;Ok(SnapshotReport{path:output.to_str().ok_or_else(||bad("Unsupported output path encoding"))?.into(),bytes,sha256,quick_check_ok:true})
 }
 #[cfg(test)]mod tests{use super::*;
+#[test]fn unsigned_pragma_accepts_zero_and_rejects_negative_values(){let c=Connection::open_in_memory().unwrap();assert_eq!(unsigned_pragma(&c,"PRAGMA user_version").unwrap(),0);c.execute_batch("PRAGMA user_version=-5;").unwrap();assert!(unsigned_pragma(&c,"PRAGMA user_version").is_err());c.execute_batch("PRAGMA user_version=7;").unwrap();assert_eq!(unsigned_pragma(&c,"PRAGMA user_version").unwrap(),7);}
 #[test]fn committed_wal_and_new_destination(){let t=tempfile::tempdir().unwrap();let root=t.path();let db=root.join("source.sqlite3");let dest=root.join("export");let src=Connection::open(&db).unwrap();src.execute_batch("PRAGMA journal_mode=WAL; PRAGMA wal_autocheckpoint=0; CREATE TABLE records(value INTEGER); INSERT INTO records VALUES(42);").unwrap();let report=export(&db,&dest,true).unwrap();assert!(report.quick_check_ok);let r=Connection::open(&report.path).unwrap();assert_eq!(r.query_row("SELECT value FROM records",[],|x|x.get::<_,i64>(0)).unwrap(),42);assert!(export(&db,&dest,true).is_err());}
 #[test]fn refuse_unauthorized_and_bad_header(){let t=tempfile::tempdir().unwrap();let root=t.path();let db=root.join("bad.db");fs::write(&db,b"not sqlite").unwrap();let dest=root.join("export");assert!(export(&db,&dest,false).is_err());assert!(export(&db,&dest,true).is_err());assert!(!dest.exists());}}
 

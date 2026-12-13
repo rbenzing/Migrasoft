@@ -579,7 +579,7 @@ impl Repository {
                     if migrasoft_winfs::inspect(&f)?.0!=initial_identity||migrasoft_winfs::inspect(&reopened)?.0!=initial_identity{return Err(bad("source file identity changed during capture"));}
                     let initial=m.file_attributes()&0x200!=0;
                     if initial!=allocation.is_some()||initial!=(after.file_attributes()&0x200!=0)||initial!=(f.metadata()?.file_attributes()&0x200!=0){return Err(bad("source sparse state changed"));}
-                    if let Some(r)=&allocation {if migrasoft_winfs::sparse_ranges(&f)?.as_slice()!=r.as_slice(){return Err(bad("source sparse allocation changed"));}}
+                    if let Some(r)=&allocation&& migrasoft_winfs::sparse_ranges(&f)?.as_slice()!=r.as_slice(){return Err(bad("source sparse allocation changed"));}
                 }
                 if let Some(t)=&mut times{t.sparse_ranges=allocation;}
                 acl_tree::recheck(&path,Some(&f),descriptor.as_deref())?;
@@ -651,9 +651,8 @@ impl Repository {
                 continue;
             }
             let group = groups.get(e.path.as_slice()).copied();
-            if let Some(group) = group {
-                if output_links.create_alias(group, &p, e)? { continue; }
-            }
+            if let Some(group) = group
+                && output_links.create_alias(group, &p, e)? { continue; }
             let mut file = OpenOptions::new().write(true).create_new(true).open(&p)?;
             self.stream_file(e, &mut file)?;
             file.sync_all()?;

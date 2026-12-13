@@ -91,6 +91,17 @@ jobs:
         with:
           name: unsigned-migrasoft-preview
           path: apps/desktop/src-tauri/target/release/migrasoft.exe
+  dependency-policy:
+    # Licences, RustSec advisories, yanked crates and registries; policy in deny.toml.
+    # A new advisory can fail this job without any change here: update the dependency or document an ignore.
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@v7
+      - run: rustup update stable
+      - run: cargo install cargo-deny --locked --version 0.22.3
+      - run: cargo deny --manifest-path Cargo.toml --locked --config deny.toml check
+      - run: cargo deny --manifest-path apps/desktop/src-tauri/Cargo.toml --locked --config deny.toml check
   mutation:
     if: github.event_name == 'workflow_dispatch'
     runs-on: ubuntu-latest

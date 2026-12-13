@@ -50,9 +50,8 @@ fn jsonc(input: &[u8]) -> io::Result<Value> {
             continue;
         }
         if !byte.is_ascii_whitespace() {
-            if matches!(byte, b'}' | b']') {
-                if let Some(index) = comma { normalized[index] = b' '; }
-            }
+            if matches!(byte, b'}' | b']')
+                && let Some(index) = comma { normalized[index] = b' '; }
             comma = (byte == b',').then_some(normalized.len());
         }
         if byte == b'"' { string = true; }

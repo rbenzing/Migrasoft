@@ -33,7 +33,7 @@ fn parse_privileges(b:&[u8])->io::Result<Vec<(Luid,u32)>>{
     let count=u32::from_le_bytes(b.get(..4).ok_or_else(invalid)?.try_into().map_err(|_|invalid())?) as usize;
     if count>4096 || count.checked_mul(12).and_then(|v|v.checked_add(4))!=Some(b.len()){return Err(invalid());}
     let mut out=Vec::with_capacity(count);
-    for entry in b[4..].chunks_exact(12){
+    for entry in b[4..].as_chunks::<12>().0{
         let low=u32::from_le_bytes(entry[..4].try_into().map_err(|_|invalid())?);
         let high=i32::from_le_bytes(entry[4..8].try_into().map_err(|_|invalid())?);
         let flags=u32::from_le_bytes(entry[8..12].try_into().map_err(|_|invalid())?);
@@ -104,7 +104,7 @@ fn parse_user_sid(b:&[u8])->io::Result<String>{
     if b.len()<8||b[0]!=1||b[1]>15{return Err(invalid());}let n=8+usize::from(b[1])*4;
     let body=b.get(8..n).ok_or_else(invalid)?;let auth=b[2..8].iter().fold(0u64,|a,&x|(a<<8)|u64::from(x));
     let authority=if auth>u32::MAX as u64{format!("0x{auth:012x}")}else{auth.to_string()};
-    let mut text=format!("S-1-{authority}");for word in body.chunks_exact(4){text.push_str(&format!("-{}",u32::from_le_bytes(word.try_into().map_err(|_|invalid())?)));}Ok(text)
+    let mut text=format!("S-1-{authority}");for word in body.as_chunks::<4>().0{text.push_str(&format!("-{}",u32::from_le_bytes(*word)));}Ok(text)
 }
 #[cfg(test)]mod identity_tests{use super::*;
 #[test]fn sid_bounds(){let b=[1,1,0,0,0,0,0,5,18,0,0,0];assert_eq!(parse_user_sid(&b).unwrap(),"S-1-5-18");for n in 0..b.len(){assert!(parse_user_sid(&b[..n]).is_err());}}

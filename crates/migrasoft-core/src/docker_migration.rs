@@ -48,7 +48,7 @@ mod windows {
         let mut h=Sha256::new();let mut n=0u64;let mut buf=[0u8;65536];let mut prefix=Vec::with_capacity(512);
         loop {let k=r.read(&mut buf)?;if k==0{break;}n=n.checked_add(k as u64).filter(|n|*n<=MAX_TOTAL).ok_or_else(||bad("Docker archive exceeds 16 GiB limit"))?;
             if prefix.len()<512 {let count=(512-prefix.len()).min(k);prefix.extend_from_slice(&buf[..count]);}f.write_all(&buf[..k])?;h.update(&buf[..k]);}
-        if n<1024||n%512!=0||!tar_header(&prefix){return Err(bad("Docker output is not a supported uncompressed TAR stream"));}
+        if n<1024||!n.is_multiple_of(512)||!tar_header(&prefix){return Err(bad("Docker output is not a supported uncompressed TAR stream"));}
         f.sync_all()?;Ok((n,hex::encode(h.finalize())))
     }
     fn verify(p:&Path,expected:&(u64,String))->io::Result<()> {

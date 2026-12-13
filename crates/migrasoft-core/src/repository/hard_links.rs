@@ -283,11 +283,10 @@ pub(super) fn verify_storage(
     if compression != (id.attributes & 0x800 != 0) || sparse_ranges.is_some() != (id.attributes & 0x200 != 0) {
         return Err(bad("Hard-link compression or sparse state differs; leave untouched"));
     }
-    if let Some(expected) = sparse_ranges {
-        if migrasoft_winfs::sparse_ranges(file)? != expected {
+    if let Some(expected) = sparse_ranges
+        && migrasoft_winfs::sparse_ranges(file)? != expected {
             return Err(bad("Hard-link sparse allocation differs; leave untouched"));
         }
-    }
     Ok(())
 }
 

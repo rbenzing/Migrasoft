@@ -20,7 +20,7 @@ fn octal(bytes:&[u8])->io::Result<u64>{let s=std::str::from_utf8(bytes).map_err(
 fn name_ok(name:&str)->bool{!name.is_empty()&&name.len()<=255&&name.split('/').all(|x|!x.is_empty()&&x!="."&&x!=".."&&x.bytes().all(|b|b.is_ascii_alphanumeric()||matches!(b,b'_'|b'-'|b'.')))}
 fn padded(n:u64)->io::Result<u64>{n.checked_add(511).map(|x|x/512*512).ok_or_else(||bad("TAR size overflow"))}
 fn index<R:Read+Seek>(r:&mut R,len:u64)->io::Result<BTreeMap<String,Entry>>{
-    if len<1024||len%512!=0||len>crate::developer::MAX_TOTAL{return Err(bad("Unsupported TAR length"));}
+    if len<1024||!len.is_multiple_of(512)||len>crate::developer::MAX_TOTAL{return Err(bad("Unsupported TAR length"));}
     let mut map=BTreeMap::new();let mut names=BTreeSet::new();let mut pos=0;
     while pos<len {r.seek(SeekFrom::Start(pos))?;let mut h=[0u8;512];r.read_exact(&mut h)?;pos+=BLOCK;
         if h.iter().all(|&x|x==0){ // require two zero blocks and zero-only trailing padding

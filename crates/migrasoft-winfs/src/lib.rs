@@ -24,9 +24,9 @@ pub fn parse_streams(bytes: &[u8]) -> io::Result<Vec<Stream>> {
         let size = i64::from_le_bytes(b[8..16].try_into().map_err(|_| invalid())?);
         let allocated = i64::from_le_bytes(b[16..24].try_into().map_err(|_| invalid())?);
         let end = HEADER.checked_add(n).ok_or_else(invalid)?;
-        if n == 0 || n % 2 != 0 || end > b.len() || size < 0 || allocated < 0 { return Err(invalid()); }
-        if next != 0 && (next % 8 != 0 || next < end || next > b.len().saturating_sub(HEADER)) { return Err(invalid()); }
-        let utf16: Vec<_> = b[HEADER..end].chunks_exact(2).map(|p| u16::from_le_bytes([p[0],p[1]])).collect();
+        if n == 0 || !n.is_multiple_of(2) || end > b.len() || size < 0 || allocated < 0 { return Err(invalid()); }
+        if next != 0 && (!next.is_multiple_of(8) || next < end || next > b.len().saturating_sub(HEADER)) { return Err(invalid()); }
+        let utf16: Vec<_> = b[HEADER..end].as_chunks::<2>().0.iter().map(|p| u16::from_le_bytes(*p)).collect();
         let name = String::from_utf16(&utf16).map_err(|_| invalid())?;
         // FILE_STREAM_INFO names include the type suffix. Reject an unknown form rather
         // than mistaking it for the unnamed data stream. Do not use names as paths.

@@ -47,11 +47,10 @@ impl Repository {
         for summary in self.list_locked()? {
             if summary.files == 1 && summary.directories == 0 && summary.bytes <= LIMIT as u64 {
                 let generation = self.generation_locked(&summary.id)?;
-                if let Some(entry) = Self::preference_checkpoint_entry(&generation) {
-                    if self.decode_preference_checkpoint(entry)?.is_some() {
+                if let Some(entry) = Self::preference_checkpoint_entry(&generation)
+                    && self.decode_preference_checkpoint(entry)?.is_some() {
                         checkpoints.push(summary);
                     }
-                }
             }
         }
         Ok(checkpoints)

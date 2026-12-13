@@ -92,17 +92,15 @@ impl Capture {
         if journal.id == 0 { return Err(bad("NTFS journal ID unavailable")); }
         let mut baseline = std::collections::BTreeMap::new();
         let mut baseline_window = None;
-        if let Some(generation) = prior {
-            if let Some(index) = generation.usn_index {
-                if index.root == root && continuous(&journal, index.journal, index.start, index.end) {
+        if let Some(generation) = prior
+            && let Some(index) = generation.usn_index
+                && index.root == root && continuous(&journal, index.journal, index.start, index.end) {
                     baseline_window = Some((index.start, index.end));
                     for (position, marker) in index.files {
                         let entry = &generation.entries[position];
                         baseline.insert(entry.path.clone(), (entry.clone(), marker));
                     }
                 }
-            }
-        }
         Ok(Self { volume, serial: identity.volume_serial, root, journal, baseline_window, baseline,
             markers: Vec::new(), reused: 0 })
     }

@@ -2,7 +2,7 @@
 
 <div align="center">
 
-[![Rust](https://img.shields.io/badge/Rust-1.85%2B-CE422B?style=for-the-badge&logo=rust&logoColor=white)](https://www.rust-lang.org/)
+[![Rust](https://img.shields.io/badge/Rust-1.89%2B-CE422B?style=for-the-badge&logo=rust&logoColor=white)](https://www.rust-lang.org/)
 [![Tauri](https://img.shields.io/badge/Tauri-2-24C8DB?style=for-the-badge&logo=tauri&logoColor=white)](https://tauri.app/)
 [![License](https://img.shields.io/badge/License-Apache--2.0-blue?style=for-the-badge)](LICENSE)
 [![Buy Me A Coffee](https://img.shields.io/badge/Buy%20Me%20A%20Coffee-FFDD00?style=for-the-badge&logo=buymeacoffee&logoColor=black)](https://buymeacoffee.com/russellbenzing)
@@ -36,7 +36,7 @@ Migrasoft is a portable, GUI-only Windows 11 x64 application for moving users, f
 
 Requires Windows 11 x64 with:
 
-- stable Rust on the **MSVC** toolchain (1.85 or newer);
+- stable Rust on the **MSVC** toolchain (1.89 or newer);
 - Visual Studio or Build Tools with the **Desktop development with C++** workload and a Windows SDK;
 - Node.js 24 and the WebView2 Runtime.
 

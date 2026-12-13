@@ -145,9 +145,8 @@ mod native {
                             })();
                             if let Err(err)=staged {
                                 // No path-only cleanup, and never delete a published destination.
-                                if let Err(cleanup)=migrasoft_winfs::discard_owned_stage(&stage,&owned){
-                                    if cleanup.kind()!=io::ErrorKind::NotFound{return Err(io::Error::other(format!("{err}; stage cleanup failed at {}: {cleanup}",stage.display())));}
-                                }
+                                if let Err(cleanup)=migrasoft_winfs::discard_owned_stage(&stage,&owned)
+                                    && cleanup.kind()!=io::ErrorKind::NotFound{return Err(io::Error::other(format!("{err}; stage cleanup failed at {}: {cleanup}",stage.display())));}
                                 return Err(err);
                             }
                         },_=>return Err(bad("Unknown merge operation"))

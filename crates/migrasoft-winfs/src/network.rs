@@ -8,7 +8,7 @@ fn parse(words:&[u32])->io::Result<Vec<Address>> {
     let count=*words.first().ok_or_else(invalid)? as usize;
     if count>16384||count.checked_mul(6).and_then(|n|n.checked_add(1)).is_none_or(|n|n>words.len()){return Err(invalid());}
     let mut rows=Vec::with_capacity(count);
-    for row in words[1..1+count*6].chunks_exact(6){let address=Ipv4Addr::from(row[0].to_ne_bytes());let mask=Ipv4Addr::from(row[2].to_ne_bytes());if row[1]==0||address.is_unspecified(){continue;}rows.push(Address{address,mask,index:row[1]});}
+    for row in words[1..1+count*6].as_chunks::<6>().0{let address=Ipv4Addr::from(row[0].to_ne_bytes());let mask=Ipv4Addr::from(row[2].to_ne_bytes());if row[1]==0||address.is_unspecified(){continue;}rows.push(Address{address,mask,index:row[1]});}
     rows.sort_by_key(|r|(r.index,r.address,r.mask));rows.dedup();Ok(rows)
 }
 pub fn addresses()->io::Result<Vec<Address>>{

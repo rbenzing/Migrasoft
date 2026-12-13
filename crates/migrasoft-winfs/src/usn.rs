@@ -27,11 +27,11 @@ pub fn parse_page(b:&[u8],start:u64)->io::Result<Page>{
     if b.len()<8||b.len()>MAX_BUFFER{return Err(bad());}let next=usnat(b,0)?;if next<start{return Err(bad());}
     let mut at=8;let mut records=Vec::new();let mut previous=None;
     while at<b.len(){let r=&b[at..];if r.len()<60||records.len()>=16384{return Err(bad());}
-        let len=u32at(r,0)? as usize;if len<60||len%8!=0||len>r.len()||u16at(r,4)?!=2||u16at(r,6)?!=0{return Err(bad());}
+        let len=u32at(r,0)? as usize;if len<60||!len.is_multiple_of(8)||len>r.len()||u16at(r,4)?!=2||u16at(r,6)?!=0{return Err(bad());}
         let r=&r[..len];let n=u16at(r,56)? as usize;let off=u16at(r,58)? as usize;
-        if n==0||n%2!=0||off<60||off%2!=0||off.checked_add(n).ok_or_else(bad)?>len{return Err(bad());}
+        if n==0||!n.is_multiple_of(2)||off<60||!off.is_multiple_of(2)||off.checked_add(n).ok_or_else(bad)?>len{return Err(bad());}
         let usn=usnat(r,24)?;if usn<start||usn>=next||previous.is_some_and(|p|usn<=p){return Err(bad());}previous=Some(usn);
-        let words:Vec<u16>=r[off..off+n].chunks_exact(2).map(|x|u16::from_le_bytes([x[0],x[1]])).collect();
+        let words:Vec<u16>=r[off..off+n].as_chunks::<2>().0.iter().map(|x|u16::from_le_bytes(*x)).collect();
         let name=String::from_utf16(&words).map_err(|_|bad())?;if name.contains('\0'){return Err(bad());}
         records.push(Record{file_id:u64at(r,8)?,parent_id:u64at(r,16)?,usn,reason:u32at(r,40)?,attributes:u32at(r,52)?,name});at+=len;
     }Ok(Page{next,records})
@@ -42,7 +42,7 @@ pub fn parse_page(b:&[u8],start:u64)->io::Result<Page>{
 fn file_marker(bytes: &[u8]) -> io::Result<(u64, u64)> {
     if bytes.len() < 60 || bytes.len() > 1024
         || u32at(bytes, 0)? as usize != bytes.len()
-        || bytes.len() % 8 != 0 || u16at(bytes, 4)? != 2 || u16at(bytes, 6)? != 0
+        || !bytes.len().is_multiple_of(8) || u16at(bytes, 4)? != 2 || u16at(bytes, 6)? != 0
     {
         return Err(bad());
     }

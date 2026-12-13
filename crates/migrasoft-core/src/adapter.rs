@@ -4,7 +4,7 @@ pub fn valid_component(s:&str)->bool {
     if s.is_empty()||s.encode_utf16().count()>255||s.ends_with(' ')||s.ends_with('.')||s.chars().any(|c|c.is_control()||"\\/:*?\"<>|".contains(c)){return false;}
     let base=s.split('.').next().unwrap_or("").trim_end_matches(' ').to_ascii_uppercase();
     if matches!(base.as_str(),"CON"|"PRN"|"AUX"|"NUL"|"CONIN$"|"CONOUT$"){return false;}
-    for prefix in ["COM","LPT"] { if let Some(suffix)=base.strip_prefix(prefix){if matches!(suffix,"1"|"2"|"3"|"4"|"5"|"6"|"7"|"8"|"9"|"¹"|"²"|"³"){return false;}} }
+    for prefix in ["COM","LPT"] { if let Some(suffix)=base.strip_prefix(prefix)&& matches!(suffix,"1"|"2"|"3"|"4"|"5"|"6"|"7"|"8"|"9"|"¹"|"²"|"³"){return false;} }
     true
 }
 pub fn valid_relative(components:&[String])->bool{!components.is_empty()&&components.len()<=32&&components.iter().all(|c|valid_component(c))}

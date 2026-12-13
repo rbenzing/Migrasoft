@@ -112,8 +112,8 @@ pub fn decode(rule:&Rule, kind:Encoding, bytes:&[u8])->Option<u32> {
         Encoding::System=>return None,
         Encoding::Dword=>u32::from_le_bytes(bytes.try_into().ok()?),
         Encoding::DecimalString=>{
-            if bytes.len()<4 || bytes.len()>24 || bytes.len()%2!=0{return None;}
-            let mut units:Vec<u16>=bytes.chunks_exact(2).map(|b|u16::from_le_bytes([b[0],b[1]])).collect();
+            if bytes.len()<4 || bytes.len()>24 || !bytes.len().is_multiple_of(2){return None;}
+            let mut units:Vec<u16>=bytes.as_chunks::<2>().0.iter().map(|b|u16::from_le_bytes([b[0],b[1]])).collect();
             if units.pop()!=Some(0) || units.iter().any(|u|!(48..=57).contains(u)){return None;}
             String::from_utf16(&units).ok()?.parse::<u32>().ok()?
         }

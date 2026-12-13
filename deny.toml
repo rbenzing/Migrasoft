@@ -1,0 +1,41 @@
+# Dependency policy for `cargo deny`; CI runs it for both Cargo workspaces (see validation.yml).
+# Migrasoft is Apache-2.0, so only permissive licences and file-level MPL-2.0 are accepted.
+
+[graph]
+# Windows is the supported platform; Linux is built in CI for the portable core crates.
+targets = ["x86_64-pc-windows-msvc", "x86_64-unknown-linux-gnu"]
+
+[advisories]
+yanked = "deny"
+# Add an advisory id here only with a comment saying why it does not apply and when to revisit it.
+ignore = []
+
+[licenses]
+confidence-threshold = 0.9
+allow = [
+    "0BSD",
+    "Apache-2.0",
+    "Apache-2.0 WITH LLVM-exception",
+    "BSD-2-Clause",
+    "BSD-3-Clause",
+    "CC0-1.0",
+    "ISC",
+    "MIT",
+    "MIT-0",
+    "MPL-2.0",
+    "Unicode-3.0",
+    "Unlicense",
+    "Zlib",
+]
+
+[bans]
+# Duplicate versions are usually transitive and cannot be fixed here; keep them visible.
+multiple-versions = "warn"
+wildcards = "deny"
+allow-wildcard-paths = true
+
+[sources]
+unknown-registry = "deny"
+unknown-git = "deny"
+allow-registry = ["https://github.com/rust-lang/crates.io-index"]
+allow-git = []
