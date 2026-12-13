@@ -17,7 +17,7 @@ pub fn inspect()->io::Result<Report>{Err(io::Error::new(io::ErrorKind::Unsupport
 #[derive(Debug,Serialize)]pub struct BrokerReport{pub worker_pid:u32,pub session_id:u32}
 #[cfg(windows)]
 pub fn broker_diagnostic()->io::Result<BrokerReport>{
-    let mut id=[0u8;16];getrandom::getrandom(&mut id).map_err(|_|io::Error::other("secure randomness unavailable"))?;
+    let mut id=[0u8;16];getrandom::fill(&mut id).map_err(|_|io::Error::other("secure randomness unavailable"))?;
     let r=migrasoft_winfs::broker::diagnostic(&hex::encode(id))?;
     Ok(BrokerReport{worker_pid:r.worker_pid,session_id:r.session_id})
 }
@@ -69,7 +69,7 @@ pub fn query_journal(drive: &str, approval: &str, confirmed: bool) -> io::Result
         return Err(io::Error::new(io::ErrorKind::InvalidData, "The selected volume changed; preview it again"));
     }
     let mut random = [0u8; 36];
-    getrandom::getrandom(&mut random).map_err(|_| io::Error::other("Secure randomness unavailable"))?;
+    getrandom::fill(&mut random).map_err(|_| io::Error::other("Secure randomness unavailable"))?;
     let id = hex::encode(&random[..16]);
     let challenge = random[16..].try_into().map_err(|_| io::Error::other("Could not bind the broker request"))?;
     Ok(migrasoft_winfs::broker::journal_status(&id, &challenge, &scope)?.map(|journal| JournalStatus {

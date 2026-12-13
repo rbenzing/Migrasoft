@@ -62,8 +62,8 @@ mod lab {
             (Some(mode @ ("--run-scope-echo" | "--run-scope-review")), None, None, None) => {
                 let mut instance = [0; 16];
                 let mut binding = [0; 64];
-                getrandom::getrandom(&mut instance).map_err(|_| io::Error::other("Pipe ID randomness unavailable"))?;
-                getrandom::getrandom(&mut binding[..32]).map_err(|_| io::Error::other("Challenge randomness unavailable"))?;
+                getrandom::fill(&mut instance).map_err(|_| io::Error::other("Pipe ID randomness unavailable"))?;
+                getrandom::fill(&mut binding[..32]).map_err(|_| io::Error::other("Challenge randomness unavailable"))?;
                 let id = hex::encode(instance);
                 if mode == "--run-scope-review" {
                     binding[32..].copy_from_slice(review_scope().as_bytes());
