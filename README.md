@@ -71,7 +71,7 @@ The workflow then:
 - rejects a tag that differs from the workspace version;
 - runs the full validation workflow;
 - builds the NSIS installer `Migrasoft_<version>_x64-setup.exe`;
-- publishes it with `SHA256SUMS.txt`, using the changelog section as the release notes.
+- publishes it with `SHA256SUMS.txt` and two CycloneDX SBOMs (`*.cdx.json`: the Rust crates and the frontend packages that ship in the installer), using the changelog section as the release notes.
 
 Versions before `1.0.0`, and any with a suffix such as `-rc.1`, are marked as pre-releases. The installer is unsigned.
 

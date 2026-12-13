@@ -102,6 +102,34 @@ jobs:
       - run: cargo install cargo-deny --locked --version 0.22.3
       - run: cargo deny --manifest-path Cargo.toml --locked --config deny.toml check
       - run: cargo deny --manifest-path apps/desktop/src-tauri/Cargo.toml --locked --config deny.toml check
+      - uses: actions/setup-node@v7
+        with:
+          node-version: '24'
+      - run: cargo install cargo-cyclonedx --locked --version 0.5.10
+      - name: Generate the CycloneDX SBOMs for the shipped components
+        run: |
+          version=$(python3 -c 'import tomllib; print(tomllib.load(open("Cargo.toml", "rb"))["workspace"]["package"]["version"])')
+          mkdir sbom
+          # The desktop crate pulls in both library crates; only Windows runtime crates ship, so skip build-only ones.
+          cargo cyclonedx --manifest-path apps/desktop/src-tauri/Cargo.toml --format json --spec-version 1.5 --target x86_64-pc-windows-msvc --no-build-deps --override-filename sbom-rust.cdx
+          mv apps/desktop/src-tauri/sbom-rust.cdx.json "sbom/Migrasoft_${version}_rust.cdx.json"
+          # Only the production frontend packages end up in the app.
+          npm sbom --prefix apps/desktop --sbom-format cyclonedx --omit dev --package-lock-only > "sbom/Migrasoft_${version}_frontend.cdx.json"
+          python3 - <<'EOF'
+          import glob, json
+          files = sorted(glob.glob('sbom/*.cdx.json'))
+          assert len(files) == 2, f'expected two SBOMs, found {files}'
+          for path in files:
+              bom = json.load(open(path, encoding='utf-8'))
+              assert bom['bomFormat'] == 'CycloneDX' and bom['components'], f'{path} is not a usable CycloneDX SBOM'
+              print(path, len(bom['components']), 'components')
+          EOF
+      - uses: actions/upload-artifact@v7
+        with:
+          name: sbom
+          path: sbom/*.cdx.json
+          if-no-files-found: error
+          retention-days: 7
   mutation:
     if: github.event_name == 'workflow_dispatch'
     runs-on: ubuntu-latest
