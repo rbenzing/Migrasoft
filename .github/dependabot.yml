@@ -37,7 +37,7 @@ updates:
       frontend-minor-and-patch:
         update-types: [minor, patch]
     ignore:
-      # The types must match the Node.js major that CI and the build use (24); otherwise code could
+      # The types must match the Node.js major that CI and the build use (26); otherwise code could
       # type-check against APIs the runtime lacks. Raise both together when moving to a newer Node.
       - dependency-name: '@types/node'
         update-types: ['version-update:semver-major']
