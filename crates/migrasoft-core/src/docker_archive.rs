@@ -216,10 +216,10 @@ pub fn normalize<R:Read+Seek,W:Write>(r:&mut R,w:&mut W,expected_sha:&str,expect
         assert_eq!(message(header(&mut Vec::new(),"../a",0)),"Invalid canonical TAR name","a safe length is not enough");
     }
     #[test]fn metadata_size_limit_is_inclusive(){
-        let padded=|len:u64|{let mut c=serde_json::to_vec(&rootfs("layers",diff_ids(&[layer(0)]))).unwrap();c.resize(len as usize,b' ');c};
+        let four_mib=4*1024*1024;let padded=|len:usize|{let mut c=serde_json::to_vec(&rootfs("layers",diff_ids(&[layer(0)]))).unwrap();c.resize(len,b' ');c};
         let run_with=|config:Vec<u8>|run(&image_bytes(&config,&manifest("config.json",&names(1)),&[("l0.tar".into(),layer(0))]));
-        assert!(run_with(padded(MAX_JSON)).is_ok(),"4 MiB of metadata");
-        assert_eq!(message(run_with(padded(MAX_JSON+1))),"Image metadata exceeds limits");
+        assert!(run_with(padded(four_mib)).is_ok(),"4 MiB of metadata");
+        assert_eq!(message(run_with(padded(four_mib+1))),"Image metadata exceeds limits");
         assert_eq!(message(run_with(Vec::new())),"Image metadata exceeds limits","empty metadata");
     }
     #[test]fn layer_count_limit_is_inclusive(){

@@ -130,3 +130,97 @@ pub fn restore(exe:&Path,bundle:&Path,directory:&Path,expected:&str,approved:boo
         let dest=root.join("restored");let result=restore(&exe,input,&dest,&exported.sha256,true).unwrap();assert!(result.verified);assert_eq!(result.refs,exported.refs);assert!(!Path::new(&result.repository).join("demo.txt").exists());assert!(restore(&exe,input,&dest,&exported.sha256,true).is_err());
     }
 }
+
+/// Tests for the checks that run before any Git process is started, using temporary files and a
+/// placeholder executable. Git itself is covered by the ignored vendor acceptance tests above.
+#[cfg(test)]mod boundaries{
+    use super::*;
+    const BUNDLE:&[u8]=b"# v2 git bundle\nthe rest of the bundle";
+    fn msg<T>(r:io::Result<T>)->String{match r{Err(e)=>e.to_string(),Ok(_)=>panic!("accepted")}}
+    fn file(dir:&Path,name:&str,data:&[u8])->PathBuf{let p=dir.join(name);fs::write(&p,data).unwrap();p}
+    fn placeholder_git(dir:&Path)->PathBuf{file(dir,if cfg!(windows){"git.exe"}else{"git"},b"not a real git")}
+
+    #[test]fn ordinary_paths_are_absolute_plain_and_local(){
+        let t=tempfile::tempdir().unwrap();
+        ordinary(t.path()).unwrap();
+        let required="Ordinary absolute local path required";
+        assert_eq!(msg(ordinary(Path::new("relative/path"))),required,"relative");
+        assert_eq!(msg(ordinary(&t.path().join("..").join("x"))),required,"parent traversal");
+        assert_eq!(msg(ordinary(&t.path().join("a*b"))),required,"a component Windows cannot name");
+        #[cfg(windows)]assert_eq!(msg(ordinary(Path::new(r"\\server\share\x"))),"Local drive required");
+    }
+    #[test]fn hash_reports_length_and_digest_of_the_whole_file(){
+        let t=tempfile::tempdir().unwrap();
+        let content:Vec<u8>=(0..200_000u32).map(|i|(i%251) as u8).collect(); // several 64 KiB reads
+        let mut f=File::open(file(t.path(),"a.bundle",&content)).unwrap();
+        assert_eq!(hash(&mut f).unwrap(),(200_000,hex::encode(Sha256::digest(&content))));
+        assert_eq!(hash(&mut f).unwrap().0,200_000,"reads from the start whatever the position");
+        let mut empty=File::open(file(t.path(),"e.bundle",b"")).unwrap();
+        assert_eq!(msg(hash(&mut empty)),"Git bundle exceeds supported size");
+    }
+    #[test]fn bundle_must_be_an_ordinary_file_with_a_git_header(){
+        let t=tempfile::tempdir().unwrap();
+        assert!(open_bundle(&file(t.path(),"v2.bundle",BUNDLE)).is_ok());
+        assert!(open_bundle(&file(t.path(),"v3.bundle",b"# v3 git bundle\nxx")).is_ok());
+        let required="Ordinary .bundle file required";
+        assert_eq!(msg(open_bundle(&file(t.path(),"v2.txt",BUNDLE))),required,"wrong extension alone");
+        fs::create_dir(t.path().join("dir.bundle")).unwrap();
+        assert_eq!(msg(open_bundle(&t.path().join("dir.bundle"))),required,"a directory alone");
+        assert_eq!(msg(open_bundle(&file(t.path(),"fake.bundle",b"not a git bundle at all"))),"Invalid Git bundle header");
+        assert!(open_bundle(&file(t.path(),"short.bundle",b"# v2")).is_err(),"shorter than the header");
+    }
+    #[cfg(windows)]#[test]fn bundle_with_a_second_link_or_an_alternate_stream_is_refused(){
+        let t=tempfile::tempdir().unwrap();let refused="Unsupported bundle links or streams";
+        let linked=file(t.path(),"linked.bundle",BUNDLE);fs::hard_link(&linked,t.path().join("other.bundle")).unwrap();
+        assert_eq!(msg(open_bundle(&linked)),refused,"links alone");
+        let streamed=file(t.path(),"streamed.bundle",BUNDLE);fs::write(format!("{}:note",streamed.display()),b"x").unwrap();
+        assert_eq!(msg(open_bundle(&streamed)),refused,"streams alone");
+    }
+    #[test]fn paths_are_returned_as_text(){assert_eq!(plain(Path::new("a")).unwrap(),"a");}
+    #[test]fn approval_and_digest_are_refused_before_any_work(){
+        let p=Path::new("missing");
+        assert_eq!(msg(export(p,p,p,false)),"Explicit Git export approval required");
+        let required="Explicit restore approval and reviewed SHA-256 required";
+        assert_eq!(msg(restore(p,p,p,&"a".repeat(64),false)),required,"approval alone");
+        assert_eq!(msg(restore(p,p,p,"abc",true)),required,"digest alone");
+    }
+    #[test]fn restore_verifies_the_reviewed_digest_before_staging(){
+        let t=tempfile::tempdir().unwrap();let exe=placeholder_git(t.path());let bundle=file(t.path(),"in.bundle",BUNDLE);
+        assert_eq!(msg(restore(&exe,&bundle,&t.path().join("wrong"),&"a".repeat(64),true)),"Git bundle SHA-256 mismatch");
+        assert!(!t.path().join("wrong").exists(),"nothing is staged for an unreviewed bundle");
+        let right=hex::encode(Sha256::digest(BUNDLE));
+        assert!(restore(&exe,&bundle,&t.path().join("right"),&right,true).is_err(),"the placeholder cannot list heads");
+        assert!(t.path().join("right").is_dir(),"the digest was accepted and staging created before Git was run");
+    }
+    #[test]fn staging_directory_must_be_new_and_outside_the_source(){
+        let t=tempfile::tempdir().unwrap();let source=t.path().join("source");fs::create_dir(&source).unwrap();
+        let made=fresh_dir(&t.path().join("staging"),&source).unwrap();
+        assert!(made.is_dir());
+        assert_eq!(msg(fresh_dir(&source.join("inside"),&source)),"Destination parent must be outside the source");
+        assert!(!source.join("inside").exists());
+        assert!(fresh_dir(&made,&source).is_err(),"an existing directory is never reused");
+    }
+    #[test]fn export_checks_the_executable_and_repository_before_running_git(){
+        let t=tempfile::tempdir().unwrap();let exe=placeholder_git(t.path());
+        let repo=t.path().join("repo");fs::create_dir(&repo).unwrap();file(&repo,"config",b"");
+        let attempt=|dest:&str|export(&exe,&repo,&t.path().join(dest),true);
+        // HEAD must be a file, not a directory.
+        fs::create_dir(repo.join("HEAD")).unwrap();
+        assert_eq!(msg(attempt("one")),"Ordinary Git repository required");
+        assert!(!t.path().join("one").exists());
+        fs::remove_dir(repo.join("HEAD")).unwrap();file(&repo,"HEAD",b"ref: refs/heads/main\n");
+        // Alternate object stores and shallow clones are refused before staging is created.
+        file(&repo,"shallow",b"");
+        assert_eq!(msg(attempt("two")),"Shallow, alternate-object or linked Git repository unsupported");
+        assert!(!t.path().join("two").exists());
+        fs::remove_file(repo.join("shallow")).unwrap();
+        // An ordinary layout is accepted: staging is created and only then does the placeholder fail to run.
+        assert!(attempt("three").is_err());
+        assert!(t.path().join("three").is_dir(),"layout checks passed and staging was created");
+        // The executable itself must be an ordinary file.
+        let dir_exe=t.path().join("dir").join(exe.file_name().unwrap());
+        fs::create_dir_all(&dir_exe).unwrap();
+        assert_eq!(msg(export(&dir_exe,&repo,&t.path().join("four"),true)),"Explicit trusted Git executable required");
+        #[cfg(windows)]{let other=file(t.path(),"gitx.exe",b"x");assert_eq!(msg(export(&other,&repo,&t.path().join("five"),true)),"Select the trusted installed git.exe");}
+    }
+}
