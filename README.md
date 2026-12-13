@@ -75,6 +75,8 @@ The workflow then:
 
 Versions before `1.0.0`, and any with a suffix such as `-rc.1`, are marked as pre-releases. The installer is unsigned.
 
+To test the pipeline without publishing anything, run the **Release** workflow by hand from the repository's Actions tab, on any branch. It validates, builds the installer and SBOMs and writes the checksums, then uploads them as a `release-preview` artifact for download instead of creating a release.
+
 ## 🚀 Use
 
 Run Migrasoft only in a disposable Windows VM with synthetic files. A first session:
