@@ -94,7 +94,7 @@ jobs:
       - uses: actions/checkout@v7
       - uses: actions/setup-node@v7
         with:
-          node-version: '24'
+          node-version: '26'
       - run: rustup update stable
       - run: npm ci --no-audit --no-fund
       - run: npm run build
@@ -117,7 +117,7 @@ jobs:
       - run: cargo deny --manifest-path apps/desktop/src-tauri/Cargo.toml --locked --config deny.toml check
       - uses: actions/setup-node@v7
         with:
-          node-version: '24'
+          node-version: '26'
       - run: cargo install cargo-cyclonedx --locked --version 0.5.10
       - name: Generate the CycloneDX SBOMs for the shipped components
         run: |
@@ -213,7 +213,7 @@ jobs:
       - uses: actions/checkout@v7
       - uses: actions/setup-node@v7
         with:
-          node-version: '24'
+          node-version: '26'
       - run: npm ci --no-audit --no-fund
       - run: npx playwright install --with-deps chromium
       - run: npm run build
