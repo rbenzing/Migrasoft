@@ -96,7 +96,7 @@ fn canonical_value(r:&Rule,v:&winreg::RegValue)->io::Result<u32>{
     use winreg::enums::*;
     let encoding=match v.vtype {REG_DWORD=>settings::Encoding::Dword,REG_SZ=>settings::Encoding::DecimalString,_=>return Err(bad("unsupported registry type"))};
     let value=settings::decode(r,encoding,&v.bytes).ok_or_else(||bad("invalid destination value"))?;
-    if settings::encode(r,value).as_deref()!=Some(v.bytes.as_slice()){return Err(bad("noncanonical registry value; exact rollback cannot be guaranteed"));}
+    if settings::encode(r,value).as_deref()!=Some(&*v.bytes){return Err(bad("noncanonical registry value; exact rollback cannot be guaranteed"));}
     Ok(value)
 }
 /// Conservative guard: any values or child keys in these policy branches block
@@ -194,7 +194,7 @@ impl Store for Registry {
         let k = RegKey::predef(HKEY_CURRENT_USER).open_subkey_with_flags(r.key, KEY_READ | KEY_SET_VALUE)?;
         let v = k.get_raw_value(r.value)?;
         if canonical_value(r,&v)? != expected { return Err(bad("destination changed before write")); }
-        k.set_raw_value(r.value,&winreg::RegValue{bytes,vtype:v.vtype})
+        k.set_raw_value(r.value,&winreg::RegValue{bytes:bytes.into(),vtype:v.vtype})
     }
 }
 

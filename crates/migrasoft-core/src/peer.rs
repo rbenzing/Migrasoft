@@ -81,9 +81,9 @@ impl PendingReceive {
         if !allowed(address)||!local(expected)||max==0||max>MAX_BYTES{return Err(bad("Private/link-local IPv4, explicit port and 1–256 GiB limit required"));}
         crate::network::validate_route(*address.ip(),expected)?;
         let target=target_path(target)?;
-        let rcgen::CertifiedKey{cert,key_pair}=rcgen::generate_simple_self_signed(vec![NAME.to_string()]).map_err(|_|bad("Certificate generation failed"))?;
+        let rcgen::CertifiedKey{cert,signing_key}=rcgen::generate_simple_self_signed(vec![NAME.to_string()]).map_err(|_|bad("Certificate generation failed"))?;
         let cert=cert.der().clone();
-        let key=PrivatePkcs8KeyDer::from(key_pair.serialize_der());
+        let key=PrivatePkcs8KeyDer::from(signing_key.serialize_der());
         let provider=peer_provider();
         let config=ServerConfig::builder_with_provider(provider).with_protocol_versions(&[&rustls::version::TLS13]).map_err(|_|bad("TLS configuration"))?.with_no_client_auth().with_single_cert(vec![cert.clone()],key.into()).map_err(|_|bad("TLS certificate configuration"))?;
         let token=Zeroizing::new(random::<32>()?);
