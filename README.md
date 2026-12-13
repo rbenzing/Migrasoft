@@ -36,9 +36,9 @@ Migrasoft is a portable, GUI-only Windows 11 x64 application for moving users, f
 
 <div align="center">
 
-<a href="docs/screenshots/backup-light.png"><picture><source media="(prefers-color-scheme: dark)" srcset="docs/screenshots/backup-dark.png"><img src="docs/screenshots/backup-light.png" alt="Back up tab: an encrypted repository, a folder to back up and the committed result" width="640"></picture></a>
+<a href="docs/screenshots/home-light.png"><picture><source media="(prefers-color-scheme: dark)" srcset="docs/screenshots/home-dark.png"><img src="docs/screenshots/home-light.png" alt="Home: a four-step path for moving to a new PC, with the repository state in the header" width="720"></picture></a>
 
-**Back up** — point Migrasoft at a repository folder and a source folder, enter the password, and each run commits a new verified generation. The password is cleared after every operation.
+**One task at a time** — a sidebar of tasks, a four-step path for moving to a new PC, and the repository's lock state always in view. Nothing scrolls the window: every task fits it.
 
 </div>
 
@@ -46,30 +46,30 @@ Migrasoft is a portable, GUI-only Windows 11 x64 application for moving users, f
 <tr>
 <td width="50%" valign="top">
 
-<a href="docs/screenshots/recovery-light.png"><picture><source media="(prefers-color-scheme: dark)" srcset="docs/screenshots/recovery-dark.png"><img src="docs/screenshots/recovery-light.png" alt="Restore tab: choose a generation, preview a selective recovery and approve the exact plan" width="440"></picture></a>
+<a href="docs/screenshots/backup-light.png"><picture><source media="(prefers-color-scheme: dark)" srcset="docs/screenshots/backup-dark.png"><img src="docs/screenshots/backup-light.png" alt="Back up: a folder, the open repository and the committed result in the status bar" width="440"></picture></a>
 
-**Recover** — verify a generation, restore it to a new folder, or preview a selective recovery and approve the exact plan before anything is written.
+**Back up** — save a folder as a new verified generation; the result always appears in the status bar, next to what you just did.
 
 </td>
 <td width="50%" valign="top">
 
-<a href="docs/screenshots/settings-light.png"><picture><source media="(prefers-color-scheme: dark)" srcset="docs/screenshots/settings-dark.png"><img src="docs/screenshots/settings-light.png" alt="Windows settings coverage review for the selected backup" width="440"></picture></a>
+<a href="docs/screenshots/recovery-light.png"><picture><source media="(prefers-color-scheme: dark)" srcset="docs/screenshots/recovery-dark.png"><img src="docs/screenshots/recovery-light.png" alt="Restore: choose a generation, preview a selective recovery and approve the exact plan" width="440"></picture></a>
 
-**Review settings** — see which Windows settings a backup captured, which can be restored and which need another workflow, before anything changes.
+**Recover** — pick a generation, then restore it whole or preview a selective recovery and approve the exact plan before anything is written.
 
 </td>
 </tr>
 <tr>
 <td width="50%" valign="top">
 
-<a href="docs/screenshots/applications-light.png"><picture><source media="(prefers-color-scheme: dark)" srcset="docs/screenshots/applications-dark.png"><img src="docs/screenshots/applications-light.png" alt="Installed applications inventory" width="440"></picture></a>
+<a href="docs/screenshots/settings-light.png"><picture><source media="(prefers-color-scheme: dark)" srcset="docs/screenshots/settings-dark.png"><img src="docs/screenshots/settings-light.png" alt="Windows settings coverage review for the selected backup" width="440"></picture></a>
 
-**Inventory applications** — a read-only list of what is installed, to plan the move to a new PC.
+**Review settings** — see which Windows settings a backup captured, which can be restored and which need another workflow.
 
 </td>
 <td width="50%" valign="top">
 
-<a href="docs/screenshots/peer-light.png"><picture><source media="(prefers-color-scheme: dark)" srcset="docs/screenshots/peer-dark.png"><img src="docs/screenshots/peer-light.png" alt="Peer transfer tab: receive an encrypted archive from a sender on the local network" width="440"></picture></a>
+<a href="docs/screenshots/peer-light.png"><picture><source media="(prefers-color-scheme: dark)" srcset="docs/screenshots/peer-dark.png"><img src="docs/screenshots/peer-light.png" alt="Peer transfer: receive an encrypted archive from a sender on the local network" width="440"></picture></a>
 
 **Transfer directly** — send an encrypted archive from one PC to another over a private, one-time invitation.
 
@@ -77,7 +77,7 @@ Migrasoft is a portable, GUI-only Windows 11 x64 application for moving users, f
 </tr>
 </table>
 
-<sub>The pictures are the real interface with mocked native commands and sample data, in your system's light or dark theme; no backup, restore or transfer is performed. Each links to the full-size image. Regenerate them with `npm run screenshots` in `apps/desktop`.</sub>
+<sub>The pictures are the real application window at its default size (1280×800) with mocked native commands and sample data, in your system's light or dark theme; no backup, restore or transfer is performed. Each links to the full-size image. Regenerate them with `npm run screenshots` in `apps/desktop`.</sub>
 
 ## 🏗️ Build
 

@@ -14,10 +14,10 @@
       {
         "label": "main",
         "title": "Migrasoft \u2014 Development preview",
-        "width": 1000,
-        "height": 740,
-        "minWidth": 480,
-        "minHeight": 520
+        "width": 1280,
+        "height": 800,
+        "minWidth": 1120,
+        "minHeight": 720
       }
     ],
     "security": {

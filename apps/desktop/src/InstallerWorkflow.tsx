@@ -40,7 +40,7 @@ function OfflineCatalogWorkflow({auth, id, busy, execute, setStatus}: Props) {
       reset();
       const plan = await invoke<CatalogPreview>('preview_offline_catalog', {...auth, id, root, catalog: declarations()});
       setPreview(plan);
-      setStatus(plan.packages.length ? 'Review the install order. Enter the repository secret again to proceed.' : 'No eligible MSI packages in this plan.');
+      setStatus(plan.packages.length ? 'Review the install order, then approve it to proceed.' : 'No eligible MSI packages in this plan.');
     })}>Preview offline catalog</button>
     {preview && <>
       {preview.plan.warnings.map((warning, index) => <p key={index}>{warning}</p>)}
@@ -49,7 +49,7 @@ function OfflineCatalogWorkflow({auth, id, busy, execute, setStatus}: Props) {
         <li key={row.source_index}>{row.application.name} · {row.action.replaceAll('_', ' ')}</li>)}</ul>
       {preview.approval && <>
         <label className="check"><input type="checkbox" checked={confirmed} disabled={busy || !!report} onChange={event => setConfirmed(event.target.checked)} /> I approve installing these exact packages in the displayed order.</label>
-        <button disabled={!ready || !confirmed || !!report} onClick={() => execute('Installing approved packages', async () => {
+        <button className="primary" disabled={!ready || !confirmed || !!report} onClick={() => execute('Installing approved packages', async () => {
           setConfirmed(false);
           const result = await invoke<CatalogReport>('install_offline_catalog', {...auth, id, root, catalog: declarations(), approval: preview.approval, confirmed: true});
           setReport(result);
@@ -83,7 +83,7 @@ export function InstallerWorkflow({mode,auth,id,busy,execute,setStatus}:Props){
  {bundle&&<p>{bundle.application.name} {bundle.application.version} — {bundle.filename}, {bundle.size} bytes. Archived identity is a claim until native MSI inspection after staging.</p>}
  <label>New staging directory<input value={destination} disabled={busy} onChange={e=>{setDestination(e.target.value);setApproved(false);}}/></label></>}
  <label className="check"><input type="checkbox" disabled={busy} checked={approved} onChange={e=>setApproved(e.target.checked)}/> {mode==='backup'?'I obtained the hash independently and have permission to copy this installer.':'I authorize staging this verified package in the selected new directory for manual review.'}</label>
- {mode==='backup'?<button disabled={!ready||!selected||!source||!hashOk||!approved} onClick={()=>{setApproved(false);void execute('Collecting MSI',async()=>{const r=await invoke<{generation:{id:string}}>('capture_installer',{...auth,id:generation,index:Number(index),source,expectedSha256:sha,approved:true});setStatus('Encrypted installer bundle: '+r.generation.id);});}}>Back up selected MSI</button>:<button disabled={!ready||!bundle||!destination||!approved} onClick={()=>{setApproved(false);void execute('Staging verified MSI',async()=>{await invoke('stage_installer',{...auth,id,expectedSha256:sha,destination,approved:true});setStatus('Staged and checked package. Review signature, prerequisites and vendor guidance before manual installation.');});}}>Stage MSI for manual review</button>}
+ {mode==='backup'?<button className="primary" disabled={!ready||!selected||!source||!hashOk||!approved} onClick={()=>{setApproved(false);void execute('Collecting MSI',async()=>{const r=await invoke<{generation:{id:string}}>('capture_installer',{...auth,id:generation,index:Number(index),source,expectedSha256:sha,approved:true});setStatus('Encrypted installer bundle: '+r.generation.id);});}}>Back up selected MSI</button>:<button className="primary" disabled={!ready||!bundle||!destination||!approved} onClick={()=>{setApproved(false);void execute('Staging verified MSI',async()=>{await invoke('stage_installer',{...auth,id,expectedSha256:sha,destination,approved:true});setStatus('Staged and checked package. Review signature, prerequisites and vendor guidance before manual installation.');});}}>Stage MSI for manual review</button>}
   {mode==='restore'&&<OfflineCatalogWorkflow mode={mode} auth={auth} id={id} busy={busy} execute={execute} setStatus={setStatus}/>}
  </section>;
 }
