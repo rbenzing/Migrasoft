@@ -285,8 +285,9 @@ fn write_compression(file: &File, wanted: bool) -> io::Result<()> {
 pub fn sparse_ranges(file:&File)->io::Result<Vec<[u64;2]>> {
     const QUERY:u32=0x0009_40CF;
     const LIMIT:usize=4096;
-    let (id,listed)=inspect(file)?;let m=file.metadata()?;
-    if !m.is_file()||id.attributes&0x200==0||id.attributes&0x800!=0||super::has_extra_streams(&listed)||m.len()>i64::MAX as u64{return Err(super::invalid());}
+    // The query covers only the unnamed data stream of this handle, so named streams cannot affect it.
+    let (id,_)=inspect(file)?;let m=file.metadata()?;
+    if !m.is_file()||id.attributes&0x200==0||id.attributes&0x800!=0||m.len()>i64::MAX as u64{return Err(super::invalid());}
     let length=m.len();if length==0{return Ok(vec![]);}
     // FILE_ALLOCATED_RANGE_BUFFER: signed 64-bit offset, length, native alignment.
     let input=[0i64,length as i64];let mut result=vec![[0i64;2];LIMIT];let mut returned=0u32;
@@ -317,6 +318,11 @@ pub fn restore_sparse_ranges_owned(path:&Path, length:u64,ranges:&[[u64;2]], own
     restore_sparse_ranges_checked(path, length, ranges, Some(owned))
 }
 
+/// Name and size of every stream except the unnamed data stream, for before/after comparison.
+fn named_stream_signature(streams:&[Stream])->Vec<(String,u64)>{
+    let mut out:Vec<_>=streams.iter().filter(|s|!s.name.eq_ignore_ascii_case("::$DATA")).map(|s|(s.name.to_uppercase(),s.size)).collect();out.sort();out
+}
+
 fn restore_sparse_ranges_checked(path:&Path, length:u64,ranges:&[[u64;2]], owned:Option<&FileIdentity>)->io::Result<()> {
     use std::io::{Read,Seek,SeekFrom};
     const SET_SPARSE:u32=0x0009_00C4;
@@ -326,7 +332,7 @@ fn restore_sparse_ranges_checked(path:&Path, length:u64,ranges:&[[u64;2]], owned
     for &[start,end] in ranges{if start>=end||end>length||previous.is_some_and(|v|v>=start){return Err(super::invalid());}previous=Some(end);}
     let mut f=OpenOptions::new().read(true).write(true).share_mode(0).custom_flags(OPEN_REPARSE_POINT).open(path)?;
     let (id,listed)=inspect(&f)?;
-    if !f.metadata()?.is_file()||f.metadata()?.len()!=length||id.links!=1||owned.is_some_and(|expected| *expected != id)||id.attributes&0x800!=0||super::has_extra_streams(&listed){return Err(super::invalid());}
+    if !f.metadata()?.is_file()||f.metadata()?.len()!=length||id.links!=1||owned.is_some_and(|expected| *expected != id)||id.attributes&0x800!=0{return Err(super::invalid());}
     let mut holes=Vec::new();let mut cursor=0u64;
     for &[start,end] in ranges{if cursor<start{holes.push([cursor,start]);}cursor=end;}
     if cursor<length{holes.push([cursor,length]);}
@@ -341,8 +347,9 @@ fn restore_sparse_ranges_checked(path:&Path, length:u64,ranges:&[[u64;2]], owned
     }
     for [start,end] in holes{let input=[start as i64,end as i64];if unsafe{DeviceIoControl(f.as_raw_handle(),ZERO_DATA,input.as_ptr().cast(),16,ptr::null_mut(),0,&mut returned,ptr::null_mut())}==0{return Err(io::Error::last_os_error());}}
     f.sync_all()?;
-    let after=inspect(&f)?.0;
-    if after.volume_serial!=id.volume_serial||after.file_index!=id.file_index||f.metadata()?.len()!=length||sparse_ranges(&f)?.as_slice()!=ranges{return Err(io::Error::new(io::ErrorKind::InvalidData,"sparse allocation readback differs (destination allocation granularity may differ)"));}
+    let (after,after_streams)=inspect(&f)?;
+    // Only the unnamed stream may change; every named stream must keep its name and size.
+    if after.volume_serial!=id.volume_serial||after.file_index!=id.file_index||f.metadata()?.len()!=length||named_stream_signature(&after_streams)!=named_stream_signature(&listed)||sparse_ranges(&f)?.as_slice()!=ranges{return Err(io::Error::new(io::ErrorKind::InvalidData,"sparse allocation readback differs (destination allocation granularity may differ)"));}
     Ok(())
 }
 

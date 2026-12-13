@@ -8,6 +8,8 @@ Apache-2.0, Rust, Tauri v2/React/TypeScript, Windows 11 x64 portable EXE, no clo
 
 ## Current source
 
+Ordinary folder backup now accepts files whose unnamed stream is compressed or sparse and which also have named streams such as Zone.Identifier. Restore applies the layout first, then creates the streams, and checks that they are unchanged. Named streams that are themselves compressed or sparse (for example inherited from a compressed folder) are refused by the scan and by backup with an explicit message. General ACLs, per-stream layouts, live merge and native Windows 11 execution remain open. See `docs/103-named-streams-with-storage.md`.
+
 Windows Backup settings coverage maps 281 catalog items to automatic, capture-only, manual or provider workflows. The desktop reviews applicability on the destination and can compare archived values. The encrypted, profile-bound checkpoint covers 29 writable settings out of 41 capturable settings. Seventeen of 21 source feature groups are implemented. Native Windows 11 effective behavior and policy verification remain independent. See `docs/102-windows-settings-coverage.md`.
 
 The standard desktop now captures approved folders spanning multiple fixed local NTFS volumes in one VSS set. Eligible independent VSS writer components can be explicitly selected for copy backup with verified complete data coverage, writer completion and encrypted metadata preservation. Native VSS runtime acceptance and crash-cleanup evidence remain separate. See `docs/101-vss-snapshot-sets.md`.

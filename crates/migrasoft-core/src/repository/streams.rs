@@ -36,6 +36,17 @@ fn stream_path(base:&Path,name:&str)->io::Result<std::path::PathBuf>{
     if !valid_name(name){return Err(bad("unsafe stream name"));}
     let mut p=base.as_os_str().to_os_string();p.push(format!(":{name}:$DATA"));Ok(p.into())
 }
+/// The manifest records no storage layout for a named stream, so a compressed or sparse one (for example
+/// inherited from a compressed folder) could not be restored as it was.
+#[cfg(windows)]
+fn check_layout(attributes:u32)->io::Result<()>{
+    if attributes&(0x200|0x800)!=0{return Err(bad("compressed or sparse named stream unsupported; no generation committed"));}Ok(())
+}
+/// Read-only check of the named streams listed for `path`, used by the compatibility scan.
+#[cfg(windows)]
+pub(super) fn check_layouts(path:&Path,names:&[(String,u64)])->io::Result<()>{
+    for (name,_) in names{let f=migrasoft_winfs::open_content(&stream_path(path,name)?)?;check_layout(migrasoft_winfs::inspect(&f)?.0.attributes)?;}Ok(())
+}
 #[cfg(windows)]
 pub(super) fn capture(path:&Path,base:&std::fs::File)->io::Result<Vec<NamedStream>>{
     use std::io::Read;
@@ -44,7 +55,8 @@ pub(super) fn capture(path:&Path,base:&std::fs::File)->io::Result<Vec<NamedStrea
     for (name,size) in &names{
         let mut f=migrasoft_winfs::open_content(&stream_path(path,name)?)?;
         let (sid,_)=migrasoft_winfs::inspect(&f)?;
-        if sid.volume_serial!=id.volume_serial||sid.file_index!=id.file_index||sid.attributes&(0x200|0x800)!=0||f.metadata()?.len()!=*size{return Err(bad("stream identity or length changed"));}
+        if sid.volume_serial!=id.volume_serial||sid.file_index!=id.file_index||f.metadata()?.len()!=*size{return Err(bad("stream identity or length changed"));}
+        check_layout(sid.attributes)?;
         let mut data=zeroize::Zeroizing::new(vec![0u8;*size as usize]);f.read_exact(&mut data[..])?;
         let mut extra=[0u8;1];if f.read(&mut extra)?!=0{return Err(bad("stream grew"));}
         out.push(NamedStream{name:name.clone(),data_hex:hex::encode(&data[..])});held.push(f);

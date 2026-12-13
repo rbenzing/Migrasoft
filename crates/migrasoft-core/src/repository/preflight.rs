@@ -39,8 +39,8 @@ impl Scan {
                     Ok(0)
                 } else {
                     let names=streams::check_listing(&listing)?;
+                    streams::check_layouts(path,&names)?;
                     self.links.record(hard_links::identity(&f)?, relative.clone())?;
-                    if identity.attributes & 0xa00 != 0 && !names.is_empty() { return Err(bad("compressed or sparse file with named streams unsupported")); }
                     if identity.attributes&0x200!=0 {let content=migrasoft_winfs::open_content(path)?;if migrasoft_winfs::inspect(&content)?.0!=identity{return Err(bad("sparse file identity changed"));}let ranges=migrasoft_winfs::sparse_ranges(&content)?;sparse::validate(&ranges,m.len())?;}
                     Ok(names.iter().map(|(_,size)|*size).sum())
                 }

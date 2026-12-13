@@ -12,11 +12,10 @@ impl BasicTimes {
         if ![self.created,self.modified].iter().all(|t| *t>0 && *t<=i64::MAX as u64){return Err(bad("invalid Windows FILETIME"));}
         if self.attributes.is_some_and(|a|a & !BASIC_ATTRIBUTE_MASK !=0){return Err(bad("invalid Windows basic attributes"));}Ok(())
     }
-    pub(super) fn validate_for(&self,directory:bool,named_streams:bool)->io::Result<()> {
+    pub(super) fn validate_for(&self,directory:bool)->io::Result<()> {
         self.validate()?;
         if self.ntfs_compressed.is_some() && self.attributes.is_none() { return Err(bad("invalid compression metadata")); }
-        if self.ntfs_compressed==Some(true) && named_streams { return Err(bad("compressed file with named streams unsupported")); }
-        if self.sparse_ranges.is_some() && (directory || named_streams || self.attributes.is_none() || self.ntfs_compressed!=Some(false)) {return Err(bad("invalid sparse metadata combination"));}
+        if self.sparse_ranges.is_some() && (directory || self.attributes.is_none() || self.ntfs_compressed!=Some(false)) {return Err(bad("invalid sparse metadata combination"));}
         Ok(())
     }
 }
@@ -32,7 +31,7 @@ pub(super) fn capture(_m:&Metadata)->io::Result<Option<BasicTimes>> {Ok(None)}
 pub(super) fn preflight<'a>(entries:impl Iterator<Item=&'a Entry>)->io::Result<()> {
     for e in entries { if e.permissions.is_some(){return Err(bad("ACL-bearing backup: permission-preserving restoration is not available yet"));}
         if !e.named_streams.is_empty() && !cfg!(windows){return Err(bad("named stream restoration requires Windows"));}
-        if let Some(t)=&e.times {t.validate_for(e.directory,!e.named_streams.is_empty())?; if !cfg!(windows){return Err(bad("Windows timestamp restoration requires Windows"));} } } Ok(())
+        if let Some(t)=&e.times {t.validate_for(e.directory)?; if !cfg!(windows){return Err(bad("Windows timestamp restoration requires Windows"));} } } Ok(())
 }
 /// Check actual destination volume capabilities before fresh recovery or resume.
 /// This is a read-only compatibility observation, not a reservation or a proof
@@ -121,7 +120,7 @@ pub(super) fn finish_with_links<'a>(
     outputs: &super::hard_links::OutputLinks,
 ) -> io::Result<()> {
     for e in entries.rev() {
-        let Some(t)=&e.times else{continue};t.validate_for(e.directory,!e.named_streams.is_empty())?;
+        let Some(t)=&e.times else{continue};t.validate_for(e.directory)?;
         #[cfg(windows)] {
             let mut p=root.to_path_buf();for component in &e.path{p.push(component);}
             super::check_ancestors(&p)?;
@@ -195,12 +194,12 @@ pub(super) fn finish_with_links<'a>(
     #[test]fn attribute_allowlist(){for a in [0,1,2,4,0x20,0x2000,0x2027]{assert!(BasicTimes{created:1,modified:2,attributes:Some(a),ntfs_compressed:None,sparse_ranges:None}.validate().is_ok());}for a in [0x10,0x80,0x400,0x800,0x4000,u32::MAX]{assert!(BasicTimes{created:1,modified:2,attributes:Some(a),ntfs_compressed:None,sparse_ranges:None}.validate().is_err());}}
     #[test]fn compression_metadata_is_explicit_and_file_only(){
         let raw=r#"{"created":1,"modified":2,"attributes":0,"ntfs_compressed":true}"#;
-        let mut t:BasicTimes=serde_json::from_str(raw).unwrap();assert_eq!(t.ntfs_compressed,Some(true));assert!(t.validate_for(false,false).is_ok());assert!(t.validate_for(true,false).is_ok());assert!(t.validate_for(false,true).is_err());assert_eq!(serde_json::to_string(&t).unwrap(),raw);
-        t.ntfs_compressed=Some(false);assert!(t.validate_for(false,true).is_ok());t.attributes=None;assert!(t.validate_for(false,false).is_err());
+        let mut t:BasicTimes=serde_json::from_str(raw).unwrap();assert_eq!(t.ntfs_compressed,Some(true));assert!(t.validate_for(false).is_ok());assert!(t.validate_for(true).is_ok());assert_eq!(serde_json::to_string(&t).unwrap(),raw);
+        t.ntfs_compressed=Some(false);assert!(t.validate_for(false).is_ok());t.attributes=None;assert!(t.validate_for(false).is_err());
     }
     #[test]fn sparse_metadata_is_explicit_file_only_and_uncompressed(){
         let raw=r#"{"created":1,"modified":2,"attributes":0,"ntfs_compressed":false,"sparse_ranges":[]}"#;
-        let mut t:BasicTimes=serde_json::from_str(raw).unwrap();assert_eq!(serde_json::to_string(&t).unwrap(),raw);assert!(t.validate_for(false,false).is_ok());assert!(t.validate_for(true,false).is_err());assert!(t.validate_for(false,true).is_err());t.ntfs_compressed=Some(true);assert!(t.validate_for(false,false).is_err());
+        let mut t:BasicTimes=serde_json::from_str(raw).unwrap();assert_eq!(serde_json::to_string(&t).unwrap(),raw);assert!(t.validate_for(false).is_ok());assert!(t.validate_for(true).is_err());t.ntfs_compressed=Some(true);assert!(t.validate_for(false).is_err());
     }
     #[test]fn exact_integer_roundtrip(){let t=BasicTimes{created:133_900_000_000_000_001,modified:133_900_000_000_000_009,attributes:Some(0x2027),ntfs_compressed:None,sparse_ranges:None};assert_eq!(serde_json::from_str::<BasicTimes>(&serde_json::to_string(&t).unwrap()).unwrap(),t);}
 }

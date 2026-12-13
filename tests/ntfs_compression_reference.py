@@ -4,7 +4,7 @@ import unittest
 
 MASK = 0x2027
 
-def validate(meta, directory=False, streams=False):
+def validate(meta, directory=False):
     if not set(meta) <= {'created', 'modified', 'attributes', 'ntfs_compressed'}:
         raise ValueError('unknown metadata')
     if any(type(meta.get(k)) is not int or not 0 < meta[k] < 2**63 for k in ('created', 'modified')):
@@ -13,7 +13,7 @@ def validate(meta, directory=False, streams=False):
         raise ValueError('attributes')
     if 'ntfs_compressed' in meta:
         flag = meta['ntfs_compressed']
-        if type(flag) is not bool or directory or 'attributes' not in meta or (flag and streams):
+        if type(flag) is not bool or directory or 'attributes' not in meta:
             raise ValueError('compression')
 
 def recovery_action(flag, observed, verify_only=False, streams=False):
@@ -34,8 +34,7 @@ class Tests(unittest.TestCase):
             with self.assertRaises(ValueError): validate(dict(created=1,modified=2,attributes=0,ntfs_compressed=flag))
     def test_reject_unsupported_combinations(self):
         m=dict(created=1,modified=2,attributes=0,ntfs_compressed=True)
-        for kwargs in ({'directory':True},{'streams':True}):
-            with self.assertRaises(ValueError): validate(m,**kwargs)
+        with self.assertRaises(ValueError): validate(m,directory=True)
         m.pop('attributes')
         with self.assertRaises(ValueError): validate(m)
     def test_explicit_storage_transition(self):
@@ -46,6 +45,10 @@ class Tests(unittest.TestCase):
         for flag,observed in ((True,False),(False,True),(None,True)):
             with self.assertRaises(ValueError): recovery_action(flag,observed,verify_only=True)
         self.assertEqual(recovery_action(None,False,True),'keep')
+    def test_named_streams_do_not_affect_metadata_validity(self):
+        # Compression applies to the unnamed stream; named streams are checked and restored separately.
+        validate(dict(created=1,modified=2,attributes=0,ntfs_compressed=True))
+        self.assertEqual(recovery_action(True,True,streams=True),'keep')
     def test_streams_block_storage_change(self):
         with self.assertRaises(ValueError): recovery_action(False,True,streams=True)
         self.assertEqual(recovery_action(False,False,streams=True),'keep')

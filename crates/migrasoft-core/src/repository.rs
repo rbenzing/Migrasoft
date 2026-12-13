@@ -199,7 +199,7 @@ impl Generation {
         let acl_mode=self.entries.iter().any(|e|e.permissions.is_some());
         let mut seen = HashSet::new(); let mut directories: HashSet<Vec<String>> = HashSet::new(); let mut total=0u64; let mut refs=0u64;
         for e in &self.entries {
-            if let Some(t)=&e.times { t.validate_for(e.directory, !e.named_streams.is_empty())?; if let Some(r)=&t.sparse_ranges{sparse::validate(r,e.size)?;} }
+            if let Some(t)=&e.times { t.validate_for(e.directory)?; if let Some(r)=&t.sparse_ranges{sparse::validate(r,e.size)?;} }
             if acl_mode && e.permissions.is_none(){return Err(bad("incomplete permissions-bearing generation"));}
             if acl_mode && e.directory && e.times.as_ref().is_some_and(|t| t.ntfs_compressed == Some(true)) {
                 return Err(bad("Compressed directories with archived ACLs are unsupported"));
@@ -525,7 +525,6 @@ impl Repository {
                     {
                         return Err(bad("Hard links are supported by ordinary folder backup only"));
                     }
-                    if identity.attributes & 0xa00 != 0 && migrasoft_winfs::has_extra_streams(&streams) { return Err(bad("compressed or sparse file with named streams unsupported")); }
                     let observed=handle.metadata()?;
                     if observed.len()!=m.len()||observed.modified()?!=m.modified()?{return Err(bad("source changed before open"));}
                     (handle, exclusive)

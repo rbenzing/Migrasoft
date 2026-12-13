@@ -420,6 +420,88 @@ fn windows_sparse_file_archive_full_and_selective_roundtrip() {
     assert_eq!(restored.links, 2);
     assert_eq!(restored.attributes & 0x200, 0);
 }
+/// Back up one file whose unnamed stream has a special NTFS layout and which also has a named stream,
+/// then check export/import, full recovery, selective recovery and verification of a completed recovery.
+/// `prepare` applies the layout before the stream exists; `layout_kept` must hold again on every output.
+#[cfg(windows)]
+fn stream_layout_roundtrip(data: Vec<u8>, prepare: impl Fn(&std::path::Path, &[u8]), layout_kept: impl Fn(&std::path::Path) -> bool) {
+    let t = tempfile::tempdir().unwrap();
+    let root = t.path().canonicalize().unwrap();
+    let src = root.join("source");
+    fs::create_dir(&src).unwrap();
+    let file = src.join("file.bin");
+    fs::write(&file, &data).unwrap();
+    prepare(&file, &data);
+    fs::write(src.join("file.bin:Fixture"), b"stream content").unwrap();
+    assert!(layout_kept(&file), "fixture lost its layout");
+    assert!(migrasoft_core::repository::inspect_source(&src).unwrap().candidate, "the scan must accept this combination");
+    let (r, _) = Repository::create(&root.join("repo"), PASSWORD, false).unwrap();
+    let id = r.backup(&src).unwrap().generation.id;
+    assert_eq!(r.generation(&id).unwrap().entries[0].named_streams.len(), 1);
+    r.verify(&id).unwrap();
+    let archive = root.join("portable.migra");
+    r.export(&id, &archive).unwrap();
+    let imported = root.join("imported");
+    Repository::import(&archive, &imported, PASSWORD, false).unwrap();
+    let r = Repository::open(&imported, PASSWORD, false).unwrap();
+    let full = root.join("full");
+    r.restore_new(&id, &full).unwrap();
+    let selected = root.join("selected");
+    let paths = vec![vec!["file.bin".into()]];
+    let plan = r.preview_restore(&id, &selected, &paths).unwrap();
+    r.restore_selected(&id, &selected, &paths, &plan.plan_id, false).unwrap();
+    for output in [&full, &selected] {
+        let restored = output.join("file.bin");
+        assert_eq!(fs::read(&restored).unwrap(), data);
+        assert_eq!(fs::read(output.join("file.bin:Fixture")).unwrap(), b"stream content");
+        assert!(layout_kept(&restored), "restore lost the layout");
+    }
+    r.restore_selected(&id, &selected, &paths, &plan.plan_id, true).unwrap();
+}
+#[cfg(windows)]
+#[test]
+fn windows_compressed_named_stream_blocks_generation_and_scan() {
+    let t = tempfile::tempdir().unwrap();
+    let root = t.path().canonicalize().unwrap();
+    let source = root.join("source");
+    let packed = source.join("packed");
+    fs::create_dir_all(&packed).unwrap();
+    let identity = migrasoft_winfs::inspect(&migrasoft_winfs::open_metadata(&packed, false).unwrap()).unwrap().0;
+    migrasoft_winfs::set_directory_compression_owned(&packed, true, &identity).unwrap();
+    fs::write(packed.join("file.txt"), b"base").unwrap();
+    // A stream created in a compressed folder inherits compression, which the manifest cannot record.
+    fs::write(packed.join("file.txt:Fixture"), b"stream content").unwrap();
+    let scan = migrasoft_core::repository::inspect_source(&source).unwrap();
+    assert!(!scan.candidate, "the compatibility scan must flag the compressed stream");
+    let (r, _) = Repository::create(&root.join("repo"), PASSWORD, false).unwrap();
+    let error = r.backup(&source).unwrap_err();
+    assert!(error.to_string().contains("compressed or sparse named stream"), "{error}");
+    assert!(r.list().unwrap().is_empty());
+}
+#[cfg(windows)]
+#[test]
+fn windows_compressed_file_with_named_stream_roundtrips() {
+    use std::os::windows::fs::MetadataExt;
+    stream_layout_roundtrip(
+        vec![b'Z'; 256 * 1024],
+        |file, _| migrasoft_winfs::set_file_compression(file, true).unwrap(),
+        |file| fs::metadata(file).unwrap().file_attributes() & 0x800 != 0,
+    );
+}
+#[cfg(windows)]
+#[test]
+fn windows_sparse_file_with_named_stream_roundtrips() {
+    let mb = 1024usize * 1024;
+    let mut data = vec![0u8; 4 * mb];
+    data[..mb].fill(42);
+    data[3 * mb..].fill(99);
+    let ranges = [[0, mb as u64], [(3 * mb) as u64, (4 * mb) as u64]];
+    stream_layout_roundtrip(
+        data,
+        move |file, bytes| migrasoft_winfs::restore_sparse_ranges(file, bytes.len() as u64, &ranges).unwrap(),
+        move |file| migrasoft_winfs::sparse_ranges(&migrasoft_winfs::open_content(file).unwrap()).is_ok_and(|found| found.as_slice() == ranges.as_slice()),
+    );
+}
 #[cfg(windows)]
 #[test]
 fn windows_sparse_refuses_nonzero_hole_before_mutation(){
