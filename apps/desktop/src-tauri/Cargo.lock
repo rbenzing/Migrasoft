@@ -2044,7 +2044,7 @@ dependencies = [
 
 [[package]]
 name = "migrasoft"
-version = "0.10.72"
+version = "0.10.73"
 dependencies = [
  "migrasoft-core",
  "serde",
@@ -2055,7 +2055,7 @@ dependencies = [
 
 [[package]]
 name = "migrasoft-core"
-version = "0.10.72"
+version = "0.10.73"
 dependencies = [
  "aes-gcm",
  "argon2",
@@ -2081,7 +2081,7 @@ dependencies = [
 
 [[package]]
 name = "migrasoft-winfs"
-version = "0.10.72"
+version = "0.10.73"
 dependencies = [
  "cc",
 ]

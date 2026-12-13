@@ -109,8 +109,8 @@ This produces an **unsigned** executable at `apps/desktop/src-tauri/target/relea
 3. Push a matching tag:
 
 ```powershell
-git tag v0.10.72
-git push origin v0.10.72
+git tag v0.10.73
+git push origin v0.10.73
 ```
 
 The workflow then:

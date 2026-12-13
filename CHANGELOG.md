@@ -1,3 +1,12 @@
+## 0.10.73 — Sidebar interface, dependency upgrades and a versioned installer
+
+- Rebuild the desktop interface as a sidebar application that never scrolls the window: one view per task with in-view tabs, a header showing the repository's lock state and the back up or restore direction, and an always-visible status bar. The window defaults to 1280×800 with a 1120×720 minimum. Experimental and laboratory features sit in a collapsed Advanced group.
+- Add design tokens for type, spacing, radii and color in light and dark, a button hierarchy (committing actions, previews, destructive actions), and a focus ring that is not the warning color. Retention is split into tabs.
+- Keep the repository password in memory for the session, with a Lock button and a 10-minute idle lock, instead of wiping it after every operation. This changes the previous behavior.
+- Upgrade the RustCrypto family (aes-gcm, sha2, hkdf, argon2), getrandom, zstd, rusqlite and time. The stored known-answer tests for object encryption and key derivation pass unchanged, so existing repositories stay readable. This fixes RUSTSEC-2026-0459 and RUSTSEC-2026-0009. Upgrade Vite to 8, TypeScript to 7 and Node.js to 26.
+- Build a versioned NSIS installer with CycloneDX SBOMs and a checksum file from a release tag, with a manual dry run. CI also runs cargo-deny, accessibility checks in both themes, and boundary tests found by mutation testing of the byte parsers.
+- Keep named data streams on compressed and sparse files; refuse compressed or sparse named streams, which the manifest cannot yet describe.
+
 ## 0.10.72 — Windows Backup settings coverage
 
 - Review 281 Windows settings and their automatic, manual, provider or policy disposition on the destination.

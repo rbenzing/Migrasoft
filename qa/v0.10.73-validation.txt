@@ -1,0 +1,8 @@
+Migrasoft v0.10.73 validation
+
+- Windows x64 (MSVC) workspace passed 376 tests with locked dependencies: 262 in migrasoft-core, 44, 11 and 59 in the other test binaries. Fourteen core tests and one other were ignored; they need a trusted Git executable, a disposable Windows VM or a Windows privilege that this run did not have. Clippy passed for all targets with warnings denied, and the Tauri crate checked with locked dependencies.
+- Continuous integration passed on commit 03661a8 on Windows and Ubuntu: the Rust workspace, the Windows preview build, the isolated VSS lab build, cargo-deny and SBOM generation for both lockfiles, the Python reference suite and the browser UI suite.
+- The desktop interface was rebuilt. The browser suite ran 174 Playwright tests against mocked native commands: every workflow, and an accessibility check (WCAG 2.1 A and AA, axe) of every view, tab and direction in light and dark at 1280x800. The design scanner reported no findings. At the default 1280x800 window no view overflows in its empty state; at the 1120x720 minimum one view overflows by 13 px. The accessibility suite does not run at the minimum size.
+- The stored known-answer vectors for object encryption and key derivation passed unchanged after upgrading aes-gcm, sha2, hkdf, argon2, getrandom and zstd, so existing repositories stay readable.
+
+Not run: native Windows 11 behavior on real hardware, the interface as a running Tauri window, keyboard and screen-reader review, and the release workflow end to end (its dry run failed on an earlier commit; see PROGRESS.md). The independent acceptance register remains at 0 of 25 items verified.

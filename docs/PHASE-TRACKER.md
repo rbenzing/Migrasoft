@@ -1,6 +1,6 @@
 # Migrasoft — living development phase tracker
 
-Baseline: 0.10.72 | Updated: 2026-12-11 | Code completion: **INCOMPLETE**
+Baseline: 0.10.73 | Updated: 2026-12-13 | Code completion: **INCOMPLETE**
 
 This is the canonical phase-level progress document. Update it in the same change as code, tests, documentation, and release version. Do not infer completion from a version number. Round-one scope is approved; round-two options are working defaults pending explicit confirmation at feature freeze.
 
@@ -74,6 +74,8 @@ Version `1.0.0` means all in-scope product features are implemented in release s
 Native execution, hardware runs, recorded logs, independent review, signed binaries, and distribution approval go in the validation register. Those items can remain open at `1.0.0`. Build scripts and product security behavior remain in code scope where required. Keep the approved feature scope and publish validation status alongside the code version.
 
 ## Latest increment
+
+- 0.10.73 (UI): The desktop interface is rebuilt as a sidebar application that never scrolls the window, with design tokens, a button hierarchy and a session-long repository unlock; dependencies are upgraded and the release pipeline builds a versioned installer with SBOMs. No source feature group changes status. See `PROGRESS.md`.
 
 - 0.10.72 (WIN): Windows Backup settings coverage closes the approved source scope with 281 catalog items, 41 capture rules, 29 conditional restore rules and destination review. Four of 21 source feature groups remain. See `docs/102-windows-settings-coverage.md`.
 

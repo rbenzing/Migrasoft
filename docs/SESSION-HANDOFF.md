@@ -1,6 +1,6 @@
 # Migrasoft — compact continuation state
 
-**Baseline:** 0.10.72, code incomplete. **Validation:** 0/25 acceptance items verified. Source package `Migrasoft-v0.10.72-source.zip`. This is a compact state snapshot, not a substitute for the canonical tracker or test evidence.
+**Baseline:** 0.10.73, code incomplete. **Validation:** 0/25 acceptance items verified. Source package `Migrasoft-v0.10.73-source.zip`. This is a compact state snapshot, not a substitute for the canonical tracker or test evidence.
 
 ## Scope and decisions
 

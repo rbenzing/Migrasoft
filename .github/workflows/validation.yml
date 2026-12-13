@@ -144,7 +144,9 @@ jobs:
           if-no-files-found: error
           retention-days: 7
   mutation:
-    if: github.event_name == 'workflow_dispatch'
+    # Only when this workflow is dispatched directly: a workflow called from release.yml sees the caller's event name,
+    # and github.workflow then names the caller, so a release dry run does not start these slow jobs.
+    if: github.event_name == 'workflow_dispatch' && github.workflow == 'Technical preview validation'
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v7
@@ -227,7 +229,9 @@ jobs:
             apps/desktop/test-results
 
   repository-benchmark:
-    if: github.event_name == 'workflow_dispatch'
+    # Only when this workflow is dispatched directly: a workflow called from release.yml sees the caller's event name,
+    # and github.workflow then names the caller, so a release dry run does not start these slow jobs.
+    if: github.event_name == 'workflow_dispatch' && github.workflow == 'Technical preview validation'
     strategy:
       matrix:
         os: [ubuntu-latest, windows-latest]

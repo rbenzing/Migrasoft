@@ -83,7 +83,7 @@ function App() {
   return (
     <div className="app">
       <aside className="sidebar">
-        <div className="brand"><strong>Migrasoft</strong><span>v0.10.72</span></div>
+        <div className="brand"><strong>Migrasoft</strong><span>v0.10.73</span></div>
         <nav className="nav" aria-label="Main">
           {groups.map(group => {
             const items = views.filter(v => v.group === group);
