@@ -71,6 +71,19 @@ pub fn inspect_current_token()->io::Result<TokenReport>{
     use super::*;
     #[test]fn token_query_is_read_only(){let a=inspect_current_token().unwrap();let b=inspect_current_token().unwrap();assert_eq!(a,b);assert_eq!(a.privileges.len(),4);assert!(a.privileges.iter().all(|p|!p.enabled||p.present));}
     #[test]fn malformed_privileges(){assert!(parse_privileges(&[]).is_err());assert!(parse_privileges(&1u32.to_le_bytes()).is_err());assert!(parse_privileges(&u32::MAX.to_le_bytes()).is_err());let mut b=2u32.to_le_bytes().to_vec();b.extend([0u8;24]);assert!(parse_privileges(&b).is_err());}
+    #[test]fn arbitrary_and_mutated_token_buffers_never_panic(){
+        let mut rng=crate::fuzz::Rng::new(0x70c3);
+        let mut privilege=1u32.to_le_bytes().to_vec();privilege.extend(7u32.to_le_bytes());privilege.extend((-1i32).to_le_bytes());privilege.extend(2u32.to_le_bytes());
+        let sid=[1u8,2,0,0,0,0,0,5,32,0,0,0,32,2,0,0];
+        let (mut privileges,mut sids)=(0,0);
+        for i in 0..40_000{
+            let input=if i%5==0{let n=rng.below(60);rng.bytes(n)}else{rng.mutate(&privilege)};
+            if let Ok(list)=parse_privileges(&input){privileges+=1;for (k,(id,_)) in list.iter().enumerate(){assert!(!list[..k].iter().any(|(other,_)|other==id),"duplicate privilege accepted");}}
+            let input=if i%5==0{let n=rng.below(40);rng.bytes(n)}else{rng.mutate(&sid)};
+            if let Ok(text)=parse_user_sid(&input){sids+=1;assert!(text.starts_with("S-1-"));}
+        }
+        assert!(privileges>100&&sids>100,"accepted {privileges} privilege lists and {sids} SIDs");
+    }
     #[test]fn privilege_record(){let mut b=1u32.to_le_bytes().to_vec();b.extend(7u32.to_le_bytes());b.extend((-1i32).to_le_bytes());b.extend(2u32.to_le_bytes());let p=parse_privileges(&b).unwrap();assert_eq!(p[0].0.low,7);assert_eq!(p[0].0.high,-1);assert_eq!(p[0].1,2);}
 }
 

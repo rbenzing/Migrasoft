@@ -51,6 +51,38 @@ mod native;
 #[cfg(windows)]
 pub use native::{inspect, open_metadata, open_directory_guard, open_directory_list_guard, open_destination_creation_guard, open_repository_publication_guard, open_content, open_exclusive_content, security_sddl, security_descriptor, set_basic_times, set_basic_metadata, set_basic_times_with_streams, set_basic_metadata_with_streams, set_linked_basic_metadata, set_file_compression, set_file_compression_owned, set_directory_compression_owned, clear_inherited_stream_compression, sparse_ranges, restore_sparse_ranges, restore_sparse_ranges_owned, publish_flushed_file, publish_owned_stage, discard_owned_stage, FileIdentity};
 
+/// Deterministic generator for the parser robustness tests: no dependency, and the same inputs on every run.
+#[cfg(test)]
+pub(crate) mod fuzz {
+    pub(crate) struct Rng(u64);
+    impl Rng {
+        pub(crate) fn new(seed: u64) -> Self { Rng(seed | 1) }
+        pub(crate) fn next(&mut self) -> u64 { let mut x = self.0; x ^= x << 13; x ^= x >> 7; x ^= x << 17; self.0 = x; x }
+        pub(crate) fn below(&mut self, n: usize) -> usize { (self.next() % n as u64) as usize }
+        pub(crate) fn bytes(&mut self, len: usize) -> Vec<u8> { (0..len).map(|_| self.next() as u8).collect() }
+        /// A few random edits of a valid input: bit flip, overwrite, insert, delete, truncate or an extreme 32-bit field.
+        pub(crate) fn mutate(&mut self, valid: &[u8]) -> Vec<u8> {
+            let mut v = valid.to_vec();
+            for _ in 0..=self.below(4) {
+                if v.is_empty() { v.push(self.next() as u8); continue; }
+                let at = self.below(v.len());
+                match self.below(6) {
+                    0 => v[at] ^= 1u8 << self.below(8),
+                    1 => v[at] = self.next() as u8,
+                    2 => v.insert(at, self.next() as u8),
+                    3 => { v.remove(at); }
+                    4 => v.truncate(at),
+                    _ => {
+                        let word = [0u32, 1, 7, 8, 0xffff, i32::MAX as u32, u32::MAX][self.below(7)].to_le_bytes();
+                        for (k, byte) in word.iter().enumerate() { if let Some(slot) = v.get_mut(at + k) { *slot = *byte; } }
+                    }
+                }
+            }
+            v
+        }
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -66,6 +98,30 @@ mod tests {
     #[test] fn invalid_offsets() { for next in [1u32,24,32,48,0xfffffff8] { let mut b=record("::$DATA",0,3); b[..4].copy_from_slice(&next.to_le_bytes()); assert!(parse_streams(&b).is_err()); } }
     #[test] fn malformed_names_and_sizes() { for n in ["", "x", ":a\0b:$DATA"] { assert!(parse_streams(&record(n,0,1)).is_err()); } assert!(parse_streams(&record("::$DATA",0,-1)).is_err()); let mut b=record("::$DATA",0,1); b[4..8].copy_from_slice(&3u32.to_le_bytes()); assert!(parse_streams(&b).is_err()); }
     #[test] fn duplicate_names() { let mut b=record("::$DATA",40,1); b.extend(record("::$data",0,1)); assert!(parse_streams(&b).is_err()); }
+    #[test] fn arbitrary_and_mutated_stream_buffers_never_panic() {
+        let mut multi = record("::$DATA", 40, 12);
+        multi.extend(record(":Zone.Identifier:$DATA", 0, 7));
+        let seeds = [record("::$DATA", 0, 12), multi];
+        let mut rng = crate::fuzz::Rng::new(0x5eed);
+        let (mut accepted, mut rejected) = (0, 0);
+        for i in 0..40_000 {
+            let input = if i % 5 == 0 { let n = rng.below(120); rng.bytes(n) } else { rng.mutate(&seeds[i % seeds.len()]) };
+            match parse_streams(&input) {
+                Ok(streams) => {
+                    accepted += 1;
+                    assert!(!streams.is_empty() && streams.len() <= 4096);
+                    let mut seen = std::collections::HashSet::new();
+                    for s in &streams {
+                        assert!(s.name.starts_with(':') && !s.name.contains('\0'));
+                        assert!(seen.insert(s.name.to_uppercase()), "duplicate stream name accepted");
+                    }
+                }
+                Err(_) => rejected += 1,
+            }
+        }
+        // A run that never reaches both outcomes would not test anything.
+        assert!(accepted > 100 && rejected > 100, "accepted {accepted}, rejected {rejected}");
+    }
     #[test] fn every_truncated_prefix() { let b=record(":file:$DATA",0,2); for i in 0..b.len() { assert!(parse_streams(&b[..i]).is_err()); } }
 }
 

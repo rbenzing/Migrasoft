@@ -119,6 +119,20 @@ fn file_marker(bytes: &[u8]) -> io::Result<(u64, u64)> {
     #[test]fn query_uses_both_lower_bounds(){let j=parse_query(&query_bytes()).unwrap();assert!(!j.contains(19));assert!(j.contains(20));assert!(j.contains(100));assert!(!j.contains(101));}
     #[test]fn invalid_query_bounds(){let mut b=query_bytes();b[24..32].copy_from_slice(&101u64.to_le_bytes());assert!(parse_query(&b).is_err());assert!(parse_query(&b[..55]).is_err());}
     #[test]fn record_page(){let p=parse_page(&page(),10).unwrap();assert_eq!(p.next,30);assert_eq!(p.records[0].name,"A");assert_eq!(p.records[0].file_id,42);}
+    #[test]fn arbitrary_and_mutated_usn_buffers_never_panic(){
+        let mut rng=crate::fuzz::Rng::new(0x75c0);let (mut pages,mut queries)=(0,0);
+        for i in 0..40_000{
+            let start=if i%7==0{rng.next()}else{10};
+            let input=if i%5==0{let n=rng.below(160);rng.bytes(n)}else{rng.mutate(&page())};
+            if let Ok(p)=parse_page(&input,start){
+                pages+=1;assert!(p.next>=start);let mut previous=None;
+                for r in &p.records{assert!(r.usn>=start&&r.usn<p.next);assert!(previous.is_none_or(|v|r.usn>v));assert!(!r.name.contains('\0'));previous=Some(r.usn);}
+            }
+            let input=if i%5==0{let n=48+rng.below(40);rng.bytes(n)}else{rng.mutate(&query_bytes())};
+            if let Ok(j)=parse_query(&input){queries+=1;assert!(j.first<=j.next&&j.lowest_valid<=j.next&&j.next<=j.maximum&&j.maximum_size>0&&j.allocation_delta>0);}
+        }
+        assert!(pages>100&&queries>100,"accepted {pages} pages and {queries} queries");
+    }
     #[test]fn reject_truncated_record(){let b=page();for n in 9..b.len(){assert!(parse_page(&b[..n],10).is_err());}}
     #[test]fn reject_unknown_version_and_offset(){let mut b=page();b[12]=3;assert!(parse_page(&b,10).is_err());let mut b=page();b[66]=62;b[64]=8;assert!(parse_page(&b,10).is_err());}
     #[test]fn cursor_and_utf16_guards(){assert!(parse_page(&page(),21).is_err());let mut b=page();b[68..70].copy_from_slice(&0xd800u16.to_le_bytes());assert!(parse_page(&b,10).is_err());assert!(parse_page(&30u64.to_le_bytes(),31).is_err());}

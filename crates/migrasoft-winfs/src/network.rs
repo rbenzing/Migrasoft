@@ -29,5 +29,14 @@ fn select(rows:&[Address],source:Ipv4Addr,best:u32)->io::Result<u32>{
 pub fn route_index(source:Ipv4Addr,peer:Ipv4Addr)->io::Result<u32>{let mut best=0u32;let rc=unsafe{GetBestInterface(u32::from_ne_bytes(peer.octets()),&mut best)};if rc!=0{return Err(io::Error::from_raw_os_error(rc as i32));}select(&addresses()?,source,best)}
 #[cfg(test)]mod tests{use super::*;
 #[test]fn ipv4_row_and_route(){let row=[1,u32::from_ne_bytes([169,254,1,2]),7,u32::from_ne_bytes([255,255,0,0]),0,0,0];let r=parse(&row).unwrap();assert_eq!(r[0].address,Ipv4Addr::new(169,254,1,2));assert_eq!(select(&r,r[0].address,7).unwrap(),7);assert!(select(&r,r[0].address,8).is_err());for n in 0..row.len(){assert!(parse(&row[..n]).is_err());}}
+#[test]fn arbitrary_and_mutated_ipv4_tables_never_panic(){
+    let mut rng=crate::fuzz::Rng::new(0x1b4);let valid:Vec<u8>=[1u32,u32::from_ne_bytes([169,254,1,2]),7,u32::from_ne_bytes([255,255,0,0]),0,0,0].iter().flat_map(|w|w.to_ne_bytes()).collect();let mut accepted=0;
+    for i in 0..40_000{
+        let bytes=if i%5==0{let n=rng.below(100);rng.bytes(n)}else{rng.mutate(&valid)};
+        let words:Vec<u32>=bytes.as_chunks::<4>().0.iter().map(|w|u32::from_ne_bytes(*w)).collect();
+        if let Ok(rows)=parse(&words){accepted+=1;assert!(rows.iter().all(|r|r.index!=0&&!r.address.is_unspecified()));assert!(rows.windows(2).all(|w|(w[0].index,w[0].address,w[0].mask)<(w[1].index,w[1].address,w[1].mask)));}
+    }
+    assert!(accepted>100,"accepted {accepted} tables");
+}
 #[test]fn duplicate_address_rejected(){let a=Address{address:Ipv4Addr::LOCALHOST,mask:Ipv4Addr::new(255,0,0,0),index:1};let mut b=a.clone();b.index=2;assert!(select(&[a,b],Ipv4Addr::LOCALHOST,1).is_err());}
 #[test]fn actual_loopback_lookup(){let rows=addresses().unwrap();assert!(rows.iter().any(|r|r.address==Ipv4Addr::LOCALHOST));assert!(route_index(Ipv4Addr::LOCALHOST,Ipv4Addr::LOCALHOST).is_ok());}}
