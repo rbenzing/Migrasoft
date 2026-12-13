@@ -5,6 +5,10 @@ on:
     branches: ['**']
   pull_request:
   workflow_dispatch:
+    inputs:
+      mutation_scope:
+        description: 'cargo-mutants arguments for the mutation job. A whole-workspace run is about 7,000 mutants and takes days, so choose a file or a name pattern.'
+        default: '--file crates/migrasoft-core/src/docker_archive.rs'
   workflow_call:
 permissions:
   contents: read
@@ -153,9 +157,16 @@ jobs:
       - run: cargo install cargo-mutants --locked
       - name: Run mutation testing and report the result
         shell: bash
+        env:
+          # Passed through the environment, not interpolated into the script, so the input cannot inject shell.
+          SCOPE: ${{ inputs.mutation_scope }}
         run: |
+          : "${SCOPE:?mutation_scope is empty; a whole-workspace run takes days}"
+          read -r -a scope <<< "$SCOPE"
           set +e
-          cargo mutants --workspace --timeout 120
+          # No --timeout: an explicit value also limits the baseline run, which takes minutes on a hosted runner and failed at 120 s.
+          # Without it cargo-mutants sets each mutant's limit from the measured baseline time.
+          cargo mutants --workspace "${scope[@]}"
           code=$?
           set -e
           count() { if [ -f "mutants.out/$1" ]; then wc -l < "mutants.out/$1"; else echo 0; fi; }
@@ -177,9 +188,12 @@ jobs:
           } >> "$GITHUB_STEP_SUMMARY"
           # 0: all caught. 2: some missed. 3: some timed out. These are results to read, so they do not fail the job.
           # Anything else (a usage error, or baseline tests that fail or hang before any mutation) means there is no valid result.
-          case "$code" in
-            0|2|3) exit 0 ;;
-          esac
+          # A usage error can also exit 2, so a result needs the outcomes file that only a campaign writes.
+          if [ -f mutants.out/outcomes.json ]; then
+            case "$code" in
+              0|2|3) exit 0 ;;
+            esac
+          fi
           echo "::error::cargo mutants exited with code $code and produced no valid result."
           if [ "$code" -eq 4 ]; then
             # Repeat the end of the baseline log as annotations: they stay readable without downloading the job log.
