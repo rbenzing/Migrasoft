@@ -17,7 +17,20 @@ jobs:
     steps:
       - uses: actions/checkout@v7
       - run: rustup update stable
-      - run: cargo test --locked --workspace
+      - name: Test the workspace
+        shell: bash
+        run: |
+          set +e
+          cargo test --locked --workspace 2>&1 | tee test.log
+          status=${PIPESTATUS[0]}
+          if [ "$status" -ne 0 ]; then
+            # Repeat each failure as an annotation: they stay readable without downloading the job log.
+            grep -E '^test .* FAILED$|panicked at|^error(\[|:)' test.log | head -12 | while IFS= read -r line; do
+              line=${line//%/%25}
+              echo "::error::${line:0:400}"
+            done
+          fi
+          exit "$status"
       - run: cargo clippy --locked --workspace --all-targets -- -D warnings
       - name: Exercise native Git adapter on Linux
         if: runner.os == 'Linux'

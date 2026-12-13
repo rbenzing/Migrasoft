@@ -138,6 +138,16 @@ pub fn restore(exe:&Path,bundle:&Path,directory:&Path,expected:&str,approved:boo
     const BUNDLE:&[u8]=b"# v2 git bundle\nthe rest of the bundle";
     fn msg<T>(r:io::Result<T>)->String{match r{Err(e)=>e.to_string(),Ok(_)=>panic!("accepted")}}
     fn file(dir:&Path,name:&str,data:&[u8])->PathBuf{let p=dir.join(name);fs::write(&p,data).unwrap();p}
+    #[cfg(windows)]fn elevated()->bool{migrasoft_winfs::inspect_current_token().unwrap().elevated}
+    #[cfg(not(windows))]fn elevated()->bool{false}
+    /// Git operations refuse an elevated token before anything else, and CI runs elevated. Tests that go
+    /// past that check can therefore only run unelevated; elevated, they assert the refusal instead.
+    fn refused_when_elevated(exe:&Path,source:&Path,dest:&Path)->bool{
+        if !elevated(){return false;}
+        assert_eq!(msg(export(exe,source,dest,true)),"Reopen without elevation for Git operations");
+        assert_eq!(msg(restore(exe,source,dest,&"a".repeat(64),true)),"Reopen without elevation for Git operations");
+        assert!(!dest.exists(),"nothing is staged for an elevated token");true
+    }
     fn placeholder_git(dir:&Path)->PathBuf{file(dir,if cfg!(windows){"git.exe"}else{"git"},b"not a real git")}
 
     #[test]fn ordinary_paths_are_absolute_plain_and_local(){
@@ -186,6 +196,7 @@ pub fn restore(exe:&Path,bundle:&Path,directory:&Path,expected:&str,approved:boo
     }
     #[test]fn restore_verifies_the_reviewed_digest_before_staging(){
         let t=tempfile::tempdir().unwrap();let exe=placeholder_git(t.path());let bundle=file(t.path(),"in.bundle",BUNDLE);
+        if refused_when_elevated(&exe,&bundle,&t.path().join("wrong")){return;}
         assert_eq!(msg(restore(&exe,&bundle,&t.path().join("wrong"),&"a".repeat(64),true)),"Git bundle SHA-256 mismatch");
         assert!(!t.path().join("wrong").exists(),"nothing is staged for an unreviewed bundle");
         let right=hex::encode(Sha256::digest(BUNDLE));
@@ -203,6 +214,7 @@ pub fn restore(exe:&Path,bundle:&Path,directory:&Path,expected:&str,approved:boo
     #[test]fn export_checks_the_executable_and_repository_before_running_git(){
         let t=tempfile::tempdir().unwrap();let exe=placeholder_git(t.path());
         let repo=t.path().join("repo");fs::create_dir(&repo).unwrap();file(&repo,"config",b"");
+        if refused_when_elevated(&exe,&repo,&t.path().join("one")){return;}
         let attempt=|dest:&str|export(&exe,&repo,&t.path().join(dest),true);
         // HEAD must be a file, not a directory.
         fs::create_dir(repo.join("HEAD")).unwrap();
