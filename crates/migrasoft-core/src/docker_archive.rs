@@ -62,14 +62,20 @@ fn plan<R:Read+Seek>(r:&mut R,expected_sha:&str,expected_id:&str)->io::Result<Pl
 fn header(w:&mut impl Write,name:&str,size:u64)->io::Result<()> {if name.len()>100||!name_ok(name){return Err(bad("Invalid canonical TAR name"));}let mut h=[0u8;512];h[..name.len()].copy_from_slice(name.as_bytes());h[100..108].copy_from_slice(b"0000600\0");h[108..116].copy_from_slice(b"0000000\0");h[116..124].copy_from_slice(b"0000000\0");let s=format!("{size:011o}\0");if s.len()!=12{return Err(bad("Canonical TAR member exceeds USTAR size"));}h[124..136].copy_from_slice(s.as_bytes());h[136..148].copy_from_slice(b"00000000000\0");h[148..156].fill(b' ');h[156]=b'0';h[257..263].copy_from_slice(b"ustar\0");h[263..265].copy_from_slice(b"00");let sum:u32=h.iter().map(|&x|x as u32).sum();h[148..156].copy_from_slice(format!("{sum:06o}\0 ").as_bytes());w.write_all(&h)}
 fn pad(w:&mut impl Write,size:u64)->io::Result<()>{w.write_all(&[0;512][..(padded(size)?-size) as usize])}
 fn member(w:&mut impl Write,name:&str,b:&[u8])->io::Result<()>{header(w,name,b.len() as u64)?;w.write_all(b)?;pad(w,b.len() as u64)}
+/// Length of the canonical archive for a config, manifest and layers of the given sizes. Refuses a total
+/// over the limit and any layer too large for the 11 octal digits of a USTAR size field.
+fn canonical_len(config:u64,manifest:u64,layers:&[u64])->io::Result<u64>{
+    let total=layers.iter().try_fold(1024+512+padded(config)?+512+padded(manifest)?,|sum,&size|sum.checked_add(512+padded(size)?).ok_or_else(||bad("Canonical TAR size overflow")))?;
+    if total>crate::developer::MAX_TOTAL||layers.iter().any(|&size|size>0o77777777777){return Err(bad("Canonical archive exceeds size limit"));}
+    Ok(total)
+}
 /// Validate the entire approved source and every uncompressed layer, then write a
 /// new single-image legacy archive with no tags, OCI index, repositories or legacy metadata.
 /// The caller must hold a stable read handle and use a new private staging file.
 pub fn normalize<R:Read+Seek,W:Write>(r:&mut R,w:&mut W,expected_sha:&str,expected_id:&str)->io::Result<Review>{
     let p=plan(r,expected_sha,expected_id)?;let config_name=format!("{}.json",&expected_id[7..]);let layer_names:Vec<_>=(0..p.layers.len()).map(|i|format!("layer-{i:04}.tar")).collect();
     let m=serde_json::to_vec(&serde_json::json!([{"Config":config_name,"RepoTags":[],"Layers":layer_names}])).map_err(io::Error::other)?;
-    let total=p.layers.iter().try_fold(1024+512+padded(p.config.len() as u64)?+512+padded(m.len() as u64)?,|sum,(e,_)|sum.checked_add(512+padded(e.size)?).ok_or_else(||bad("Canonical TAR size overflow")))?;
-    if total>crate::developer::MAX_TOTAL||p.layers.iter().any(|(e,_)|e.size>0o77777777777){return Err(bad("Canonical archive exceeds size limit"));}
+    canonical_len(p.config.len() as u64,m.len() as u64,&p.layers.iter().map(|(e,_)|e.size).collect::<Vec<_>>())?;
     member(w,&config_name,&p.config)?;for ((e,digest),name) in p.layers.iter().zip(&layer_names){header(w,name,e.size)?;r.seek(SeekFrom::Start(e.offset))?;if &copy_hash(r,w,e.size)?!=digest{return Err(bad("Layer changed during staging"));}pad(w,e.size)?;}
     member(w,"manifest.json",&m)?;w.write_all(&[0;1024])?;Ok(p.review)
 }
@@ -178,9 +184,10 @@ pub fn normalize<R:Read+Seek,W:Write>(r:&mut R,w:&mut W,expected_sha:&str,expect
     fn diff_ids(layers:&[Vec<u8>])->Vec<String>{layers.iter().map(|l|format!("sha256:{}",digest(l))).collect()}
     fn manifest(config:&str,layers:&[String])->serde_json::Value{serde_json::json!([{"Config":config,"RepoTags":[],"Layers":layers}])}
     /// An archive from explicit pieces: the config JSON, manifest JSON and layer members, as (name, bytes).
-    fn image(config:&serde_json::Value,manifest:&serde_json::Value,layers:&[(String,Vec<u8>)])->(Vec<u8>,String,String){
-        let config=serde_json::to_vec(config).unwrap();let id=format!("sha256:{}",digest(&config));
-        let mut a=Vec::new();member(&mut a,"config.json",&config).unwrap();for (name,bytes) in layers{member(&mut a,name,bytes).unwrap();}
+    fn image(config:&serde_json::Value,manifest:&serde_json::Value,layers:&[(String,Vec<u8>)])->(Vec<u8>,String,String){image_bytes(&serde_json::to_vec(config).unwrap(),manifest,layers)}
+    fn image_bytes(config:&[u8],manifest:&serde_json::Value,layers:&[(String,Vec<u8>)])->(Vec<u8>,String,String){
+        let id=format!("sha256:{}",digest(config));
+        let mut a=Vec::new();member(&mut a,"config.json",config).unwrap();for (name,bytes) in layers{member(&mut a,name,bytes).unwrap();}
         member(&mut a,"manifest.json",&serde_json::to_vec(manifest).unwrap()).unwrap();a.extend([0;1024]);let sha=digest(&a);(a,sha,id)
     }
     fn names(n:usize)->Vec<String>{(0..n).map(|i|format!("l{i}.tar")).collect()}
@@ -191,6 +198,30 @@ pub fn normalize<R:Read+Seek,W:Write>(r:&mut R,w:&mut W,expected_sha:&str,expect
     fn run(archive:&(Vec<u8>,String,String))->io::Result<Review>{normalize(&mut Cursor::new(&archive.0),&mut Vec::new(),&archive.1,&archive.2)}
     fn one_layer(config:serde_json::Value,manifest:serde_json::Value)->(Vec<u8>,String,String){image(&config,&manifest,&[("l0.tar".into(),layer(0))])}
 
+    #[test]fn canonical_length_counts_every_block_and_enforces_its_limits(){
+        // Two metadata members of 512 bytes, the end blocks, and one 1024-byte layer, each with its header.
+        assert_eq!(canonical_len(10,10,&[1024]).unwrap(),1024+(512+512)+(512+512)+(512+1024));
+        assert_eq!(canonical_len(0,0,&[]).unwrap(),1024+512+512,"empty config and manifest still occupy one header each");
+        let limit="Canonical archive exceeds size limit";let max=crate::developer::MAX_TOTAL;
+        let (a,b)=(0o77777777000,max-4096-0o77777777000);
+        assert_eq!(canonical_len(10,10,&[a,b]).unwrap(),max,"exactly the limit");
+        assert_eq!(message(canonical_len(10,10,&[a,b+512])),limit,"one block over");
+        assert!(canonical_len(10,10,&[0o77777777777]).is_ok(),"the largest size a USTAR header can state");
+        assert_eq!(message(canonical_len(10,10,&[0o77777777777+1])),limit,"one byte more");
+        assert_eq!(message(canonical_len(10,10,&[u64::MAX])),"TAR size overflow");
+    }
+    #[test]fn canonical_member_names_are_limited_to_the_header_field(){
+        assert!(header(&mut Vec::new(),&"a".repeat(100),0).is_ok());
+        assert_eq!(message(header(&mut Vec::new(),&"a".repeat(101),0)),"Invalid canonical TAR name");
+        assert_eq!(message(header(&mut Vec::new(),"../a",0)),"Invalid canonical TAR name","a safe length is not enough");
+    }
+    #[test]fn metadata_size_limit_is_inclusive(){
+        let padded=|len:u64|{let mut c=serde_json::to_vec(&rootfs("layers",diff_ids(&[layer(0)]))).unwrap();c.resize(len as usize,b' ');c};
+        let run_with=|config:Vec<u8>|run(&image_bytes(&config,&manifest("config.json",&names(1)),&[("l0.tar".into(),layer(0))]));
+        assert!(run_with(padded(MAX_JSON)).is_ok(),"4 MiB of metadata");
+        assert_eq!(message(run_with(padded(MAX_JSON+1))),"Image metadata exceeds limits");
+        assert_eq!(message(run_with(Vec::new())),"Image metadata exceeds limits","empty metadata");
+    }
     #[test]fn layer_count_limit_is_inclusive(){
         assert_eq!(run(&valid(MAX_LAYERS)).unwrap().layers,MAX_LAYERS);
         assert_eq!(message(run(&valid(MAX_LAYERS+1))),"Unsupported Docker image layout");

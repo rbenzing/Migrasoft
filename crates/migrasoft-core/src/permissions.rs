@@ -59,7 +59,7 @@ pub(crate) fn decode_descriptor(s:&str)->io::Result<Descriptor>{
 }
 impl Snapshot{
     pub fn validate(&self)->io::Result<Descriptor>{
-        if self.version!=1||!crate::profile_map::valid_profile_path(&self.source_path)||self.descriptor_hex.len()>MAX_DESCRIPTOR*2||!self.descriptor_hex.len().is_multiple_of(2)||!self.descriptor_hex.bytes().all(|b|b.is_ascii_digit()||(b'a'..=b'f').contains(&b)){return Err(bad());}
+        if self.version!=1||!crate::profile_map::valid_profile_path(&self.source_path){return Err(bad());}
         decode_descriptor(&self.descriptor_hex)
     }
 }
@@ -260,5 +260,31 @@ mod boundaries{
         // Owner at 20 and group at 24 are both twelve bytes long but share eight of them.
         let skewed:Vec<u8>=[1,1,0,0,1,1,0,5,1,0,0,0,2,0,0,0].into_iter().chain(acl(2,&[])).collect();
         assert!(parse_descriptor(&raw(CONTROL,20,24,36,&skewed)).is_err(),"equal-sized but shifted owner and group");
+    }
+    fn snapshot_with(version:u32,path:&str,descriptor_hex:&str)->Snapshot{Snapshot{version,source_path:path.into(),directory:false,descriptor_hex:descriptor_hex.into()}}
+    #[test]fn snapshot_validation_checks_version_path_and_descriptor_each(){
+        let hex=hex::encode(packed(CONTROL,&system(),&system(),&one_ace_acl()));let path=r"C:\Test\example";
+        assert!(snapshot_with(1,path,&hex).validate().is_ok());
+        assert!(snapshot_with(2,path,&hex).validate().is_err(),"version alone");
+        assert!(snapshot_with(1,"relative",&hex).validate().is_err(),"path alone");
+        assert!(snapshot_with(1,path,"zz").validate().is_err(),"descriptor alone");
+    }
+    fn account(base:&str,i:usize)->String{format!("S-1-5-21-{base}-{}",1000+i)}
+    /// An owner, a group and `entries` further distinct trustees, all ordinary account SIDs.
+    fn crowded(entries:usize)->Descriptor{
+        Descriptor{owner:account("1-2-3",0),group:account("1-2-3",1),control:"0x8004".into(),protected:false,
+            entries:(0..entries).map(|i|Ace{kind:"allow",flags:0,mask:"0x001f01ff".into(),trustee:account("1-2-3",2+i)}).collect()}
+    }
+    fn choices(n:usize)->Vec<ProfileChoice>{(0..n).map(|i|ProfileChoice{source_sid:account("1-2-3",i),destination_sid:account("7-8-9",i)}).collect()}
+    #[test]fn identity_choice_limit_is_inclusive(){
+        let preview=|n|preview_descriptor(r"C:\x".into(),false,crowded(1024),&choices(n));
+        assert_eq!(preview(1024).unwrap().unresolved,2,"1026 principals, 1024 mapped");
+        assert!(preview(1025).is_err());
+    }
+    #[test]fn inherited_entries_are_flagged_only_when_present(){
+        let warning="Inherited entries require destination parent and inheritance analysis.";
+        let flagged=|flags:u8|{let mut d=crowded(1);d.entries[0].flags=flags;preview_descriptor(r"C:\x".into(),false,d,&[]).unwrap().warnings.contains(&warning)};
+        assert!(flagged(0x10));assert!(flagged(0x13));
+        assert!(!flagged(0));assert!(!flagged(0x01));
     }
 }
