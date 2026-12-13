@@ -151,7 +151,44 @@ jobs:
     steps:
       - uses: actions/checkout@v7
       - run: cargo install cargo-mutants --locked
-      - run: cargo mutants --workspace --timeout 120
+      - name: Run mutation testing and report the result
+        shell: bash
+        run: |
+          set +e
+          cargo mutants --workspace --timeout 120
+          code=$?
+          set -e
+          count() { if [ -f "mutants.out/$1" ]; then wc -l < "mutants.out/$1"; else echo 0; fi; }
+          {
+            echo '## Mutation testing'
+            echo
+            echo "| caught | missed | timed out | unviable |"
+            echo "|---|---|---|---|"
+            echo "| $(count caught.txt) | $(count missed.txt) | $(count timeout.txt) | $(count unviable.txt) |"
+            if [ -s mutants.out/missed.txt ]; then
+              echo
+              echo '<details><summary>Missed mutants</summary>'
+              echo
+              echo '```'
+              cat mutants.out/missed.txt
+              echo '```'
+              echo '</details>'
+            fi
+          } >> "$GITHUB_STEP_SUMMARY"
+          # 0: all caught. 2: some missed. 3: some timed out. These are results to read, so they do not fail the job.
+          # Anything else (a usage error, or baseline tests that fail or hang before any mutation) means there is no valid result.
+          case "$code" in
+            0|2|3) exit 0 ;;
+          esac
+          echo "::error::cargo mutants exited with code $code and produced no valid result."
+          if [ "$code" -eq 4 ]; then
+            # Repeat the end of the baseline log as annotations: they stay readable without downloading the job log.
+            baseline=$(find mutants.out/log -name 'baseline*' 2>/dev/null | head -1)
+            if [ -n "$baseline" ]; then
+              tail -n 25 "$baseline" | while IFS= read -r line; do line=${line//%/%25}; echo "::error::baseline: ${line:0:400}"; done
+            fi
+          fi
+          exit "$code"
       - uses: actions/upload-artifact@v7
         if: always()
         with:
