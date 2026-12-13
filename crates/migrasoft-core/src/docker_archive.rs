@@ -95,3 +95,135 @@ pub fn normalize<R:Read+Seek,W:Write>(r:&mut R,w:&mut W,expected_sha:&str,expect
     #[test]fn trailing_data_and_bad_layer_rejected(){let (mut a,_,id)=fixture(serde_json::Value::Null);let map=index(&mut Cursor::new(&a),a.len() as u64).unwrap();a[map["original/layer.tar"].offset as usize]=1;let sha=hex::encode(Sha256::digest(&a));assert!(normalize(&mut Cursor::new(&a),&mut Vec::new(),&sha,&id).is_err());let (mut a,_,id)=fixture(serde_json::Value::Null);*a.last_mut().unwrap()=1;let sha=hex::encode(Sha256::digest(&a));assert!(normalize(&mut Cursor::new(&a),&mut Vec::new(),&sha,&id).is_err());}
     #[test]fn unsafe_names_rejected(){for n in ["../bad","a//b","/a","a\\b","C:bad","a/./b"]{assert!(!name_ok(n));}assert!(name_ok("blobs/sha256/abc"));}
 }
+
+/// Boundary tests: every size limit, header field and manifest check is hit from both sides,
+/// and each rejection is identified by its message so that one check cannot stand in for another.
+#[cfg(test)]mod boundaries{
+    use super::*;use std::io::Cursor;
+    fn digest(b:&[u8])->String{hex::encode(Sha256::digest(b))}
+    fn seal(h:&mut [u8;512]){h[148..156].fill(b' ');let sum:u32=h.iter().map(|&x|u32::from(x)).sum();h[148..156].copy_from_slice(format!("{sum:06o}\0 ").as_bytes());}
+    /// One member header with any name, type and size, carrying a correct checksum.
+    fn raw_header(name:&[u8],kind:u8,size:u64)->[u8;512]{
+        let mut h=[0u8;512];h[..name.len()].copy_from_slice(name);h[100..108].copy_from_slice(b"0000600\0");h[124..136].copy_from_slice(format!("{size:011o}\0").as_bytes());
+        h[156]=kind;h[257..263].copy_from_slice(b"ustar\0");h[263..265].copy_from_slice(b"00");seal(&mut h);h
+    }
+    fn tar(members:&[([u8;512],&[u8])])->Vec<u8>{
+        let mut a=Vec::new();for (h,data) in members{a.extend(h);a.extend(*data);a.resize(a.len().next_multiple_of(512),0);}a.extend([0;1024]);a
+    }
+    fn parse(a:&[u8])->io::Result<BTreeMap<String,Entry>>{index(&mut Cursor::new(a),a.len() as u64)}
+    fn message<T>(r:io::Result<T>)->String{match r{Err(e)=>e.to_string(),Ok(_)=>panic!("accepted")}}
+    /// Reports a length but fails every read, which proves that a limit is enforced before any I/O.
+    struct Unreadable(u64);
+    impl Read for Unreadable{fn read(&mut self,_:&mut [u8])->io::Result<usize>{Err(io::Error::other("read attempted"))}}
+    impl Seek for Unreadable{fn seek(&mut self,p:SeekFrom)->io::Result<u64>{match p{SeekFrom::End(0)=>Ok(self.0),SeekFrom::Start(n)=>Ok(n),_=>Err(io::Error::other("unexpected seek"))}}}
+    fn with_header(change:impl Fn(&mut [u8;512]))->Vec<u8>{let mut h=raw_header(b"a",b'0',0);change(&mut h);seal(&mut h);tar(&[(h,&[])])}
+
+    #[test]fn octal_numbers_are_digits_only(){
+        assert_eq!(octal(b"0000017\0").unwrap(),15);assert_eq!(octal(b" 17 ").unwrap(),15);
+        // from_str_radix alone would accept a leading plus sign.
+        for bad in [&b"+7"[..],b"",b"   ",b"8",b"1 7",b"-1"]{assert!(octal(bad).is_err(),"{bad:?}");}
+    }
+    #[test]fn tar_length_limits_are_checked_before_reading(){
+        assert!(parse(&[0;1024]).unwrap().is_empty(),"exactly two end blocks");
+        assert!(parse(&[0;512]).is_err());
+        assert!(parse(&[0;1124]).is_err(),"not a block multiple, though every byte is zero");
+        let max=crate::developer::MAX_TOTAL;
+        assert_eq!(message(index(&mut Unreadable(max+BLOCK),max+BLOCK)),"Unsupported TAR length");
+        assert_eq!(message(index(&mut Unreadable(max),max)),"read attempted","the limit itself is allowed");
+    }
+    #[test]fn archive_size_limit_is_checked_before_reading(){
+        let (sha,id)=("a".repeat(64),format!("sha256:{}","a".repeat(64)));
+        let max=crate::developer::MAX_TOTAL;
+        assert_eq!(message(normalize(&mut Unreadable(max+1),&mut Vec::new(),&sha,&id)),"Archive exceeds 16 GiB");
+        assert_eq!(message(normalize(&mut Unreadable(max),&mut Vec::new(),&sha,&id)),"read attempted","the limit itself is allowed");
+    }
+    #[test]fn tar_must_end_with_two_zero_blocks(){
+        let (a,b)=(raw_header(b"a",b'0',0),raw_header(b"b",b'0',0));
+        assert_eq!(message(parse(&[a,b].concat())),"Missing TAR end marker","members fill the archive exactly");
+        assert_eq!(message(parse(&[&a[..],&[0u8;512][..]].concat())),"Missing TAR end marker","a single zero block");
+    }
+    #[test]fn tar_header_fields_are_each_validated(){
+        assert!(parse(&with_header(|_|{})).is_ok());
+        let ustar="Only POSIX USTAR outer headers supported";
+        assert_eq!(message(parse(&with_header(|h|h[257]=b'x'))),ustar,"magic alone");
+        assert_eq!(message(parse(&with_header(|h|h[264]=b'1'))),ustar,"version alone");
+        assert_eq!(message(parse(&with_header(|h|h[200]=b'x'))),"TAR links refused");
+        assert_eq!(message(parse(&with_header(|h|h[156]=b'x'))),"Unsupported TAR member type");
+        let mut h=raw_header(b"a",b'0',0);h[0]=b'b';
+        assert_eq!(message(parse(&tar(&[(h,&[])]))),"TAR checksum differs");
+    }
+    #[test]fn tar_member_names_are_unique_and_safe(){
+        let paths="Unsafe, duplicate or excessive TAR paths";
+        let file=|name:&[u8]|(raw_header(name,b'0',0),&[][..]);
+        assert_eq!(message(parse(&tar(&[file(b"../a")]))),paths,"unsafe name alone");
+        assert_eq!(message(parse(&tar(&[file(b"a"),file(b"a")]))),paths,"duplicate name alone");
+        assert_eq!(message(parse(&tar(&[file(b"a/")]))),paths,"only a directory may end with a slash");
+        for dir in [&b"d"[..],b"d/"]{
+            let dir=(raw_header(dir,b'5',0),&[][..]);
+            assert_eq!(message(parse(&tar(&[dir,file(b"d")]))),paths,"a directory and a file with one name");
+        }
+        let map=parse(&tar(&[(raw_header(b"d/",b'5',0),&[]),file(b"d/f")])).unwrap();
+        assert_eq!(map.keys().collect::<Vec<_>>(),["d/f"],"directories are not members");
+        let busy=(raw_header(b"d/",b'5',512),&[0u8;512][..]);
+        assert_eq!(message(parse(&tar(&[busy]))),"Nonempty TAR directory");
+    }
+    #[test]fn tar_entry_count_limit_is_inclusive(){
+        let entries=|n:usize|{let mut a=Vec::new();for i in 0..n{a.extend(raw_header(format!("f{i}").as_bytes(),b'0',0));}a.extend([0u8;1024]);a};
+        assert_eq!(parse(&entries(MAX_ENTRIES)).unwrap().len(),MAX_ENTRIES);
+        assert_eq!(message(parse(&entries(MAX_ENTRIES+1))),"Unsafe, duplicate or excessive TAR paths");
+    }
+
+    fn layer(i:usize)->Vec<u8>{let mut b=vec![0u8;1024];b[0]=i as u8;b[1]=(i>>8) as u8;b}
+    fn rootfs(kind:&str,diff_ids:Vec<String>)->serde_json::Value{serde_json::json!({"rootfs":{"type":kind,"diff_ids":diff_ids}})}
+    fn diff_ids(layers:&[Vec<u8>])->Vec<String>{layers.iter().map(|l|format!("sha256:{}",digest(l))).collect()}
+    fn manifest(config:&str,layers:&[String])->serde_json::Value{serde_json::json!([{"Config":config,"RepoTags":[],"Layers":layers}])}
+    /// An archive from explicit pieces: the config JSON, manifest JSON and layer members, as (name, bytes).
+    fn image(config:&serde_json::Value,manifest:&serde_json::Value,layers:&[(String,Vec<u8>)])->(Vec<u8>,String,String){
+        let config=serde_json::to_vec(config).unwrap();let id=format!("sha256:{}",digest(&config));
+        let mut a=Vec::new();member(&mut a,"config.json",&config).unwrap();for (name,bytes) in layers{member(&mut a,name,bytes).unwrap();}
+        member(&mut a,"manifest.json",&serde_json::to_vec(manifest).unwrap()).unwrap();a.extend([0;1024]);let sha=digest(&a);(a,sha,id)
+    }
+    fn names(n:usize)->Vec<String>{(0..n).map(|i|format!("l{i}.tar")).collect()}
+    fn valid(n:usize)->(Vec<u8>,String,String){
+        let layers:Vec<_>=(0..n).map(layer).collect();
+        image(&rootfs("layers",diff_ids(&layers)),&manifest("config.json",&names(n)),&names(n).into_iter().zip(layers).collect::<Vec<_>>())
+    }
+    fn run(archive:&(Vec<u8>,String,String))->io::Result<Review>{normalize(&mut Cursor::new(&archive.0),&mut Vec::new(),&archive.1,&archive.2)}
+    fn one_layer(config:serde_json::Value,manifest:serde_json::Value)->(Vec<u8>,String,String){image(&config,&manifest,&[("l0.tar".into(),layer(0))])}
+
+    #[test]fn layer_count_limit_is_inclusive(){
+        assert_eq!(run(&valid(MAX_LAYERS)).unwrap().layers,MAX_LAYERS);
+        assert_eq!(message(run(&valid(MAX_LAYERS+1))),"Unsupported Docker image layout");
+    }
+    #[test]fn expected_digest_formats_are_each_checked(){
+        let (a,sha,id)=valid(1);let required="Expected archive SHA-256 and full image ID required";
+        for (sha,id) in [("abc",id.as_str()),(sha.as_str(),"sha256:abc"),(sha.as_str(),sha.as_str())]{
+            assert_eq!(message(normalize(&mut Cursor::new(&a),&mut Vec::new(),sha,id)),required,"{sha} {id}");
+        }
+    }
+    #[test]fn config_reference_must_be_a_safe_member_name(){
+        let layout="Unsupported Docker image layout";let l=names(1);
+        for config in ["../c.json","manifest.json"]{
+            assert_eq!(message(run(&one_layer(rootfs("layers",diff_ids(&[layer(0)])),manifest(config,&l)))),layout,"{config}");
+        }
+    }
+    #[test]fn rootfs_must_be_layers_matching_the_manifest(){
+        let disagree="Image rootfs and manifest layers disagree";let l=names(1);
+        assert_eq!(message(run(&one_layer(rootfs("other",diff_ids(&[layer(0)])),manifest("config.json",&l)))),disagree,"type alone");
+        assert_eq!(message(run(&one_layer(rootfs("layers",diff_ids(&[layer(0),layer(1)])),manifest("config.json",&l)))),disagree,"count alone");
+    }
+    #[test]fn layer_references_are_each_checked(){
+        let invalid="Invalid image layer reference";let ids=diff_ids(&[layer(0)]);
+        for name in ["../l.tar","config.json","manifest.json"]{
+            let archive=image(&rootfs("layers",ids.clone()),&manifest("config.json",&[name.into()]),&[]);
+            assert_eq!(message(run(&archive)),invalid,"{name}");
+        }
+        let archive=one_layer(rootfs("layers",vec!["sha256:zz".into()]),manifest("config.json",&names(1)));
+        assert_eq!(message(run(&archive)),invalid,"digest format alone");
+    }
+    #[test]fn layers_must_be_whole_uncompressed_tars(){
+        let message_for=|bytes:Vec<u8>|{let id=diff_ids(std::slice::from_ref(&bytes));message(run(&image(&rootfs("layers",id),&manifest("config.json",&names(1)),&[("l0.tar".into(),bytes)])))};
+        assert_eq!(message_for(vec![0;512]),"Only uncompressed layer TARs supported","one block");
+        assert_eq!(message_for(vec![0;1030]),"Only uncompressed layer TARs supported","not a block multiple");
+    }
+}

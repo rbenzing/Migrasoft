@@ -169,3 +169,96 @@ pub(crate) mod tests{
     #[test]fn reject_mapping_fixed_sid_or_unknown(){let s=snapshot();for sid in ["S-1-5-32-545","S-1-5-21-1-2-3-1002"]{assert!(preview(&s,&[ProfileChoice{source_sid:sid.into(),destination_sid:"S-1-5-21-7-8-9-1002".into()}]).is_err());}}
     #[cfg(windows)]#[test]fn native_capture_temporary_file(){let t=tempfile::tempdir().unwrap();let path=t.path().join("test.txt");std::fs::write(&path,b"data").unwrap();let s=capture(&path).unwrap();let d=s.validate().unwrap();assert!(!d.owner.is_empty());assert_eq!(std::fs::read(path).unwrap(),b"data");}
 }
+
+/// Boundary tests for the descriptor layout checks, using a builder that can place every part
+/// of a self-relative descriptor, so that each limit is hit from both sides.
+#[cfg(test)]
+mod boundaries{
+    use super::*;
+    const CONTROL:u16=0x8004;
+    fn sid_of(authority:u64,subs:&[u32])->Vec<u8>{
+        let mut b=vec![1,subs.len() as u8];b.extend(&authority.to_be_bytes()[2..]);for s in subs{b.extend(s.to_le_bytes());}b
+    }
+    fn system()->Vec<u8>{sid_of(5,&[18])}
+    fn ace(kind:u8,flags:u8,trustee:&[u8])->Vec<u8>{
+        let mut b=vec![kind,flags];b.extend(((8+trustee.len()) as u16).to_le_bytes());b.extend(0x001f_01ffu32.to_le_bytes());b.extend(trustee);b
+    }
+    fn acl(revision:u8,aces:&[Vec<u8>])->Vec<u8>{
+        let body=aces.concat();
+        let mut b=vec![revision,0];b.extend(((8+body.len()) as u16).to_le_bytes());b.extend((aces.len() as u16).to_le_bytes());b.extend([0,0]);b.extend(body);b
+    }
+    fn one_ace_acl()->Vec<u8>{acl(2,&[ace(0,0,&system())])}
+    /// A header with explicit owner, group and DACL offsets, followed by `body` from byte 20.
+    fn raw(control:u16,owner:usize,group:usize,dacl:usize,body:&[u8])->Vec<u8>{
+        let mut b=vec![1,0];b.extend(control.to_le_bytes());for offset in [owner,group,0,dacl]{b.extend((offset as u32).to_le_bytes());}b.extend(body);b
+    }
+    /// Owner, group and DACL packed in that order from byte 20.
+    fn packed(control:u16,owner:&[u8],group:&[u8],acl:&[u8])->Vec<u8>{
+        raw(control,20,20+owner.len(),20+owner.len()+group.len(),&[owner,group,acl].concat())
+    }
+    fn parse_acl(acl:&[u8])->io::Result<Descriptor>{parse_descriptor(&packed(CONTROL,&system(),&system(),acl))}
+
+    #[test]fn sid_authority_and_subauthority_limits(){
+        assert_eq!(sid(&[1,0,0,0,0,0,0,5]).unwrap(),("S-1-5".to_owned(),8),"a SID of exactly eight bytes");
+        assert_eq!(sid(&sid_of(256,&[7])).unwrap().0,"S-1-256-7","high authority bytes count");
+        assert_eq!(sid(&sid_of(0xffff_ffff,&[])).unwrap().0,"S-1-4294967295");
+        assert_eq!(sid(&sid_of(0x1_0000_0000,&[])).unwrap().0,"S-1-0x000100000000");
+        assert_eq!(sid(&sid_of(5,&[1;15])).unwrap().1,68,"fifteen subauthorities is the maximum");
+        assert!(sid(&[1,0,0,0,0,0,0]).is_err());
+        let mut sixteen=sid_of(5,&[1;15]);sixteen.extend([0;8]);sixteen[1]=16;assert!(sid(&sixteen).is_err(),"sixteen subauthorities, with room for them");
+        let mut revision=sid_of(5,&[1]);revision[0]=2;assert!(sid(&revision).is_err());
+    }
+    #[test]fn header_fields_are_each_checked(){
+        let good=packed(CONTROL,&system(),&system(),&one_ace_acl());
+        assert!(parse_descriptor(&good).is_ok());
+        for (at,value) in [(0,2),(1,1)]{let mut b=good.clone();b[at]=value;assert!(parse_descriptor(&b).is_err(),"byte {at}");}
+        // Offset 0 is inside the header, but the header's own bytes happen to parse as an empty SID.
+        let mut b=good;b[4..8].copy_from_slice(&0u32.to_le_bytes());assert!(parse_descriptor(&b).is_err());
+    }
+    #[test]fn protected_flag_follows_its_control_bit(){
+        let control=|c|parse_descriptor(&packed(c,&system(),&system(),&one_ace_acl())).unwrap();
+        assert!(!control(0x8004).protected);
+        assert!(control(0x9004).protected);
+        assert_eq!(control(0x9004).control,"0x9004");
+    }
+    #[test]fn acl_header_fields_are_each_checked(){
+        assert!(parse_acl(&acl(2,&[])).unwrap().entries.is_empty(),"an ACL of exactly eight bytes, at the end");
+        assert!(parse_acl(&acl(4,&[ace(0,0,&system())])).is_ok());
+        assert!(parse_acl(&acl(3,&[ace(0,0,&system())])).is_err(),"unknown ACL revision");
+        for at in [1,6]{let mut a=one_ace_acl();a[at]=1;assert!(parse_acl(&a).is_err(),"reserved byte {at}");}
+        let mut short=acl(2,&[]);short[2]=4;assert!(parse_acl(&short).is_err(),"size below the header");
+        let mut unaligned=acl(2,&[]);unaligned.extend([0;4]);unaligned[2]=9;assert!(parse_acl(&unaligned).is_err(),"size not a multiple of four");
+    }
+    #[test]fn ace_count_limit_is_inclusive(){
+        let many=|n:usize|parse_acl(&acl(2,&vec![ace(0,0,&system());n]));
+        assert_eq!(many(1024).unwrap().entries.len(),1024);
+        assert!(many(1025).is_err());
+    }
+    #[test]fn smallest_ace_carries_a_sid_without_subauthorities(){
+        let d=parse_acl(&acl(2,&[ace(0,0,&sid_of(5,&[]))])).unwrap();
+        assert_eq!(d.entries[0].trustee,"S-1-5");
+    }
+    #[test]fn descriptor_and_hex_size_limits_are_inclusive(){
+        let mut b=packed(CONTROL,&system(),&system(),&one_ace_acl());
+        b.resize(MAX_DESCRIPTOR,0); // unused ACL capacity is permitted
+        assert!(parse_descriptor(&b).is_ok());
+        assert!(decode_descriptor(&hex::encode(&b)).is_ok());
+        b.push(0);
+        assert!(parse_descriptor(&b).is_err());
+        assert!(decode_descriptor(&hex::encode(&b)).is_err());
+    }
+    #[test]fn sections_may_touch_in_any_order_but_not_overlap(){
+        let (dacl,owner,group)=(one_ace_acl(),system(),system());
+        let first=raw(CONTROL,20+dacl.len(),20+dacl.len()+owner.len(),20,&[dacl.clone(),owner.clone(),group.clone()].concat());
+        assert_eq!(parse_descriptor(&first).unwrap().owner,"S-1-5-18","ACL first, owner and group directly after it");
+        let shared=raw(CONTROL,20,20,32,&[owner.clone(),dacl.clone()].concat());
+        assert_eq!(parse_descriptor(&shared).unwrap().group,"S-1-5-18","owner and group may be one SID");
+        // The first ACE's trustee starts 16 bytes into the ACL; the owner or group may not live there.
+        let inside=20+16;
+        assert!(parse_descriptor(&raw(CONTROL,inside,20+dacl.len(),20,&[dacl.clone(),group.clone()].concat())).is_err(),"owner inside the ACL");
+        assert!(parse_descriptor(&raw(CONTROL,20+dacl.len(),inside,20,&[dacl,owner].concat())).is_err(),"group inside the ACL");
+        // Owner at 20 and group at 24 are both twelve bytes long but share eight of them.
+        let skewed:Vec<u8>=[1,1,0,0,1,1,0,5,1,0,0,0,2,0,0,0].into_iter().chain(acl(2,&[])).collect();
+        assert!(parse_descriptor(&raw(CONTROL,20,24,36,&skewed)).is_err(),"equal-sized but shifted owner and group");
+    }
+}

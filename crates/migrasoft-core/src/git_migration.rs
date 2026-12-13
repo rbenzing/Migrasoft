@@ -107,6 +107,8 @@ pub fn restore(exe:&Path,bundle:&Path,directory:&Path,expected:&str,approved:boo
     #[test]fn strict_ref_parsing(){assert_eq!(refs(good().as_bytes()).unwrap().len(),2);assert!(refs(format!("{}{} HEAD\n",good(),"a".repeat(40)).as_bytes()).is_err());assert!(refs(format!("{}{} refs/replace/x\n",good(),"a".repeat(40)).as_bytes()).is_err());assert!(refs(b"bad HEAD\n").is_err());}
     #[test]fn sha256_and_mixed_ref_widths(){let wide=format!("{} HEAD\n{} refs/heads/main\n","a".repeat(64),"b".repeat(64));assert_eq!(refs(wide.as_bytes()).unwrap().len(),2);let mixed=format!("{} HEAD\n{} refs/heads/main\n","a".repeat(40),"b".repeat(64));assert!(refs(mixed.as_bytes()).is_err());}
     #[test]fn mismatch_rejected(){let a=refs(good().as_bytes()).unwrap();let mut b=a.clone();b.remove("HEAD");assert!(equal(&a,&b).is_err());}
+    #[test]fn all_zero_object_ids_are_refused(){for line in [format!("{} HEAD\n{} refs/heads/main\n","0".repeat(40),"b".repeat(40)),format!("{} HEAD\n{} refs/heads/main\n","a".repeat(40),"0".repeat(40))]{assert!(refs(line.as_bytes()).is_err(),"{line}");}}
+    #[test]fn reference_name_length_limit_is_inclusive(){let with=|len:usize|format!("{} HEAD\n{} refs/{}\n","a".repeat(40),"b".repeat(40),"x".repeat(len-5));assert_eq!(refs(with(1024).as_bytes()).unwrap().len(),2);assert!(refs(with(1025).as_bytes()).is_err());}
     #[test]fn approval_before_io(){let p=Path::new("missing");assert!(export(p,p,p,false).is_err());assert!(restore(p,p,p,&"a".repeat(64),false).is_err());}
 }
 
