@@ -124,6 +124,39 @@ mod tests {
         // A run that never reaches both outcomes would not test anything.
         assert!(accepted > 100 && rejected > 100, "accepted {accepted}, rejected {rejected}");
     }
+    #[test] fn buffer_and_stream_count_limits_are_exact() {
+        let mut exact = record("::$DATA", 0, 1);
+        exact.resize(MAX_BUFFER, 0);
+        assert!(parse_streams(&exact).is_ok(), "a buffer of exactly MAX_BUFFER bytes is accepted");
+        exact.push(0);
+        assert!(parse_streams(&exact).is_err(), "one byte more is refused");
+        let chain = |count: usize| -> Vec<u8> {
+            let mut b = Vec::new();
+            for i in 0..count {
+                let name = format!(":s{i}:$DATA");
+                let padded = (24 + name.encode_utf16().count() * 2).next_multiple_of(8) as u32;
+                b.extend(record(&name, if i + 1 == count { 0 } else { padded }, 1));
+            }
+            b
+        };
+        assert_eq!(parse_streams(&chain(4096)).unwrap().len(), 4096);
+        assert!(parse_streams(&chain(4097)).is_err());
+    }
+    #[test] fn next_offset_must_be_aligned() {
+        let mut aligned = record("::$DATA", 40, 1);
+        aligned.extend(record(":b:$DATA", 0, 1));
+        assert_eq!(parse_streams(&aligned).unwrap().len(), 2);
+        // A complete second record at an offset that is not a multiple of 8 must still be refused.
+        let mut misaligned = record("::$DATA", 44, 1);
+        misaligned.extend(record(":b:$DATA", 0, 1));
+        assert!(parse_streams(&misaligned).is_err());
+    }
+    #[test] fn filetime_and_attribute_validators_have_exact_bounds() {
+        assert!(!valid_filetime(0) && valid_filetime(1) && valid_filetime(i64::MAX as u64));
+        assert!(!valid_filetime(i64::MAX as u64 + 1) && !valid_filetime(u64::MAX));
+        assert!(valid_basic_attributes(0) && valid_basic_attributes(BASIC_ATTRIBUTE_MASK));
+        for bit in [0x10, 0x40, 0x80, 0x400, 0x800, 0x8000_0000] { assert!(!valid_basic_attributes(bit), "{bit:#x} is not a basic attribute"); }
+    }
     #[test] fn every_truncated_prefix() { let b=record(":file:$DATA",0,2); for i in 0..b.len() { assert!(parse_streams(&b[..i]).is_err()); } }
 }
 

@@ -133,6 +133,58 @@ fn file_marker(bytes: &[u8]) -> io::Result<(u64, u64)> {
         }
         assert!(pages>100&&queries>100,"accepted {pages} pages and {queries} queries");
     }
+    /// One USN_RECORD_V2: `len` bytes in total, a name of `n` bytes at offset `off`.
+    fn rec(usn:u64,len:usize,n:usize,off:usize,name:&[u16])->Vec<u8>{
+        let mut r=vec![0u8;len];r[..4].copy_from_slice(&(len as u32).to_le_bytes());r[4..6].copy_from_slice(&2u16.to_le_bytes());
+        r[8..16].copy_from_slice(&42u64.to_le_bytes());r[24..32].copy_from_slice(&usn.to_le_bytes());
+        r[56..58].copy_from_slice(&(n as u16).to_le_bytes());r[58..60].copy_from_slice(&(off as u16).to_le_bytes());
+        for (i,unit) in name.iter().enumerate(){if off+2*i+2<=len{r[off+2*i..off+2*i+2].copy_from_slice(&unit.to_le_bytes());}}r
+    }
+    fn pg(next:u64,records:&[Vec<u8>])->Vec<u8>{let mut b=next.to_le_bytes().to_vec();for r in records{b.extend(r);}b}
+    #[test]fn page_size_and_cursor_boundaries_are_exact(){
+        let a=[0x41u16];
+        assert!(parse_page(&[0u8;7],0).is_err());
+        assert!(parse_page(&pg(10,&[]),10).is_ok(),"an empty page whose cursor equals the start is valid");
+        assert!(parse_page(&pg(9,&[]),10).is_err());
+        // A record may be larger than its content, so one record can fill the buffer to exactly MAX_BUFFER.
+        let fill=|total:usize|pg(30,&[rec(20,total-8,2,60,&a)]);
+        assert!(parse_page(&fill(MAX_BUFFER),10).is_ok());
+        assert!(parse_page(&fill(MAX_BUFFER+8),10).is_err());
+    }
+    #[test]fn record_length_and_name_bounds_are_exact(){
+        let a=[0x41u16];
+        assert_eq!(parse_page(&pg(30,&[rec(20,64,2,60,&a)]),10).unwrap().records[0].name,"A");
+        // Each case breaks exactly one rule that a complete record would otherwise satisfy.
+        assert!(parse_page(&pg(30,&[rec(20,68,2,60,&a)]),10).is_err(),"length not a multiple of 8");
+        assert!(parse_page(&pg(30,&[rec(20,64,0,60,&[])]),10).is_err(),"empty name");
+        assert!(parse_page(&pg(30,&[rec(20,64,3,60,&a)]),10).is_err(),"odd name length");
+        assert!(parse_page(&pg(30,&[rec(20,64,2,58,&a)]),10).is_err(),"name inside the fixed header");
+        assert!(parse_page(&pg(30,&[rec(20,64,2,61,&a)]),10).is_err(),"odd name offset");
+        assert!(parse_page(&pg(30,&[rec(20,64,6,60,&[0x41,0x42,0x43])]),10).is_err(),"name past the end of the record");
+        assert_eq!(parse_page(&pg(30,&[rec(20,64,4,60,&[0x41,0x42])]),10).unwrap().records[0].name,"AB","name ending exactly at the record end");
+        assert_eq!(parse_page(&pg(30,&[rec(20,72,2,62,&a)]),10).unwrap().records[0].name,"A","name offset above the minimum");
+    }
+    #[test]fn usn_values_must_increase_within_the_requested_range(){
+        let a=[0x41u16];let b=[0x42u16];
+        let two=parse_page(&pg(30,&[rec(20,64,2,60,&a),rec(21,64,2,60,&b)]),10).unwrap();
+        assert_eq!(two.records.iter().map(|r|r.name.as_str()).collect::<Vec<_>>(),["A","B"],"every record of a page is parsed");
+        assert!(parse_page(&pg(30,&[rec(20,64,2,60,&a),rec(20,64,2,60,&b)]),10).is_err(),"equal USN");
+        assert!(parse_page(&pg(30,&[rec(21,64,2,60,&a),rec(20,64,2,60,&b)]),10).is_err(),"decreasing USN");
+        assert!(parse_page(&pg(30,&[rec(10,64,2,60,&a)]),10).is_ok(),"USN equal to the start is inside the range");
+        assert!(parse_page(&pg(30,&[rec(9,64,2,60,&a)]),10).is_err());
+        assert!(parse_page(&pg(30,&[rec(30,64,2,60,&a)]),10).is_err(),"USN equal to the next cursor is outside it");
+    }
+    #[test]fn query_limits_and_equal_cursors_are_exact(){
+        // id, first, next, lowest_valid, maximum, maximum_size, allocation_delta
+        let q=|v:[u64;7]|v.iter().flat_map(|n|n.to_le_bytes()).collect::<Vec<u8>>();
+        assert!(parse_query(&q([1,100,100,100,100,1,1])).is_ok(),"all cursors may be equal");
+        assert!(parse_query(&q([1,1,2,1,1,1,1])).is_err(),"next beyond maximum");
+        assert!(parse_query(&q([1,1,2,1,3,0,1])).is_err(),"zero maximum size");
+        assert!(parse_query(&q([1,1,2,1,3,1,0])).is_err(),"zero allocation delta");
+        let mut big=q([1,1,2,1,3,1,1]);big.resize(MAX_BUFFER,0);
+        assert!(parse_query(&big).is_ok(),"a buffer of exactly MAX_BUFFER bytes is accepted");
+        big.push(0);assert!(parse_query(&big).is_err(),"one byte more is refused");
+    }
     #[test]fn reject_truncated_record(){let b=page();for n in 9..b.len(){assert!(parse_page(&b[..n],10).is_err());}}
     #[test]fn reject_unknown_version_and_offset(){let mut b=page();b[12]=3;assert!(parse_page(&b,10).is_err());let mut b=page();b[66]=62;b[64]=8;assert!(parse_page(&b,10).is_err());}
     #[test]fn cursor_and_utf16_guards(){assert!(parse_page(&page(),21).is_err());let mut b=page();b[68..70].copy_from_slice(&0xd800u16.to_le_bytes());assert!(parse_page(&b,10).is_err());assert!(parse_page(&30u64.to_le_bytes(),31).is_err());}
