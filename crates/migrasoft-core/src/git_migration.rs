@@ -93,6 +93,17 @@ pub fn restore(exe:&Path,bundle:&Path,directory:&Path,expected:&str,approved:boo
 }
 #[cfg(test)]mod tests{use super::*;
     fn good()->String{format!("{} HEAD\n{} refs/heads/main\n","a".repeat(40),"b".repeat(40))}
+    #[test]fn arbitrary_and_mutated_ref_lists_never_panic(){
+        let mut rng=migrasoft_winfs::fuzz::Rng::new(0x61f5);let valid=good().into_bytes();let mut accepted=0;
+        for i in 0..40_000{
+            let input=if i%5==0{let n=rng.below(200);rng.bytes(n)}else{rng.mutate(&valid)};
+            if let Ok(map)=refs(&input){
+                accepted+=1;assert!(map.contains_key("HEAD")&&map.len()>=2);let width=map.values().next().unwrap().len();assert!(matches!(width,40|64));
+                for (name,oid) in &map{assert_eq!(oid.len(),width);assert!(oid.bytes().all(|b|b.is_ascii_digit()||(b'a'..=b'f').contains(&b)));assert!(name=="HEAD"||name.starts_with("refs/"));assert!(!name.chars().any(|c|c.is_whitespace()||c.is_control()));}
+            }
+        }
+        assert!(accepted>100,"accepted {accepted} reference lists");
+    }
     #[test]fn strict_ref_parsing(){assert_eq!(refs(good().as_bytes()).unwrap().len(),2);assert!(refs(format!("{}{} HEAD\n",good(),"a".repeat(40)).as_bytes()).is_err());assert!(refs(format!("{}{} refs/replace/x\n",good(),"a".repeat(40)).as_bytes()).is_err());assert!(refs(b"bad HEAD\n").is_err());}
     #[test]fn sha256_and_mixed_ref_widths(){let wide=format!("{} HEAD\n{} refs/heads/main\n","a".repeat(64),"b".repeat(64));assert_eq!(refs(wide.as_bytes()).unwrap().len(),2);let mixed=format!("{} HEAD\n{} refs/heads/main\n","a".repeat(40),"b".repeat(64));assert!(refs(mixed.as_bytes()).is_err());}
     #[test]fn mismatch_rejected(){let a=refs(good().as_bytes()).unwrap();let mut b=a.clone();b.remove("HEAD");assert!(equal(&a,&b).is_err());}

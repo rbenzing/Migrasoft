@@ -52,24 +52,26 @@ mod native;
 pub use native::{inspect, open_metadata, open_directory_guard, open_directory_list_guard, open_destination_creation_guard, open_repository_publication_guard, open_content, open_exclusive_content, security_sddl, security_descriptor, set_basic_times, set_basic_metadata, set_basic_times_with_streams, set_basic_metadata_with_streams, set_linked_basic_metadata, set_file_compression, set_file_compression_owned, set_directory_compression_owned, clear_inherited_stream_compression, sparse_ranges, restore_sparse_ranges, restore_sparse_ranges_owned, publish_flushed_file, publish_owned_stage, discard_owned_stage, FileIdentity};
 
 /// Deterministic generator for the parser robustness tests: no dependency, and the same inputs on every run.
-#[cfg(test)]
-pub(crate) mod fuzz {
-    pub(crate) struct Rng(u64);
+/// Other crates reach it from their tests through the `test-support` feature; it is not part of the product API.
+#[cfg(any(test, feature = "test-support"))]
+#[doc(hidden)]
+pub mod fuzz {
+    pub struct Rng(u64);
     impl Rng {
-        pub(crate) fn new(seed: u64) -> Self { Rng(seed | 1) }
-        pub(crate) fn next(&mut self) -> u64 { let mut x = self.0; x ^= x << 13; x ^= x >> 7; x ^= x << 17; self.0 = x; x }
-        pub(crate) fn below(&mut self, n: usize) -> usize { (self.next() % n as u64) as usize }
-        pub(crate) fn bytes(&mut self, len: usize) -> Vec<u8> { (0..len).map(|_| self.next() as u8).collect() }
+        pub fn new(seed: u64) -> Self { Rng(seed | 1) }
+        pub fn next_u64(&mut self) -> u64 { let mut x = self.0; x ^= x << 13; x ^= x >> 7; x ^= x << 17; self.0 = x; x }
+        pub fn below(&mut self, n: usize) -> usize { (self.next_u64() % n as u64) as usize }
+        pub fn bytes(&mut self, len: usize) -> Vec<u8> { (0..len).map(|_| self.next_u64() as u8).collect() }
         /// A few random edits of a valid input: bit flip, overwrite, insert, delete, truncate or an extreme 32-bit field.
-        pub(crate) fn mutate(&mut self, valid: &[u8]) -> Vec<u8> {
+        pub fn mutate(&mut self, valid: &[u8]) -> Vec<u8> {
             let mut v = valid.to_vec();
             for _ in 0..=self.below(4) {
-                if v.is_empty() { v.push(self.next() as u8); continue; }
+                if v.is_empty() { v.push(self.next_u64() as u8); continue; }
                 let at = self.below(v.len());
                 match self.below(6) {
                     0 => v[at] ^= 1u8 << self.below(8),
-                    1 => v[at] = self.next() as u8,
-                    2 => v.insert(at, self.next() as u8),
+                    1 => v[at] = self.next_u64() as u8,
+                    2 => v.insert(at, self.next_u64() as u8),
                     3 => { v.remove(at); }
                     4 => v.truncate(at),
                     _ => {

@@ -8,6 +8,8 @@ publish.workspace = true
 [features]
 broker-transport-lab = []
 vss-production = []
+# Exposes the deterministic test generator (`fuzz`) to other crates' tests; never enabled in the product.
+test-support = []
 
 [dev-dependencies]
 tempfile = "3"

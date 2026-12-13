@@ -418,6 +418,20 @@ fn acknowledge_receipt(stream:&mut impl Write){
 #[cfg(test)] mod tests {
     use super::*;
     use sha2::{Digest,Sha256};
+    #[test]fn arbitrary_and_mutated_offers_never_panic_and_never_skip_the_token(){
+        let token=[7u8;32];let mut rng=migrasoft_winfs::fuzz::Rng::new(0x0ffe);let mut accepted=0;
+        for version in [2u8,3]{
+            let mut valid=(if version==3{b"MPA3"}else{b"MPA2"}).to_vec();valid.extend(token);valid.extend(1234u64.to_be_bytes());valid.extend([9u8;32]);
+            for i in 0..40_000{
+                let input=if i%5==0{let n=rng.below(100);rng.bytes(n)}else{rng.mutate(&valid)};
+                if let Ok(offer)=read_offer(&mut io::Cursor::new(&input),&token,version){
+                    accepted+=1;assert_eq!(&input[..4],&valid[..4]);assert_eq!(&input[4..36],&token[..],"accepted an offer with the wrong token");
+                    assert_eq!(offer.len,u64::from_be_bytes(input[36..44].try_into().unwrap()));assert_eq!(&offer.digest[..],&input[44..76]);
+                }
+            }
+        }
+        assert!(accepted>100,"accepted {accepted} offers");
+    }
     struct Duplex { input:io::Cursor<Vec<u8>>, output:Vec<u8> }
     impl Read for Duplex{fn read(&mut self,b:&mut[u8])->io::Result<usize>{self.input.read(b)}}
     impl Write for Duplex{fn write(&mut self,b:&[u8])->io::Result<usize>{self.output.write(b)}fn flush(&mut self)->io::Result<()>{Ok(())}}

@@ -147,6 +147,19 @@ pub(crate) mod tests{
     pub(crate) fn fixture()->Vec<u8>{let owner=sid_bytes(&[21,1,2,3,1001]);let group=sid_bytes(&[32,545]);let mut acl=vec![2,0,0,0,2,0,0,0];for (kind,flags,s) in [(1,0,owner.clone()),(0,0x10,group.clone())]{acl.push(kind);acl.push(flags);acl.extend(((8+s.len())as u16).to_le_bytes());acl.extend(0x00120089u32.to_le_bytes());acl.extend(s);}let n=acl.len() as u16;acl[2..4].copy_from_slice(&n.to_le_bytes());let mut b=vec![1,0,4,128];b.extend(20u32.to_le_bytes());b.extend(((20+owner.len())as u32).to_le_bytes());b.extend(0u32.to_le_bytes());b.extend(((20+owner.len()+group.len())as u32).to_le_bytes());b.extend(owner);b.extend(group);b.extend(acl);b}
     pub(crate) fn snapshot()->Snapshot{Snapshot{version:1,source_path:r"C:\Test\example".into(),directory:false,descriptor_hex:hex::encode(fixture())}}
     #[test]fn ordered_allow_deny(){let p=parse_descriptor(&fixture()).unwrap();assert_eq!(p.owner,"S-1-5-21-1-2-3-1001");assert_eq!(p.entries[0].kind,"deny");assert_eq!(p.entries[1].flags,16);assert_eq!(p.entries[0].mask,"0x00120089");}
+    #[test]fn arbitrary_and_mutated_descriptors_never_panic(){
+        let mut rng=migrasoft_winfs::fuzz::Rng::new(0xdac1);let valid=fixture();let (mut accepted,mut rejected)=(0,0);
+        for i in 0..40_000{
+            let input=if i%5==0{let n=rng.below(160);rng.bytes(n)}else{rng.mutate(&valid)};
+            match parse_descriptor(&input){
+                Ok(d)=>{accepted+=1;assert!(d.entries.len()<=1024&&d.owner.starts_with("S-1-")&&d.group.starts_with("S-1-"));assert!(d.entries.iter().all(|e|e.trustee.starts_with("S-1-")));}
+                Err(_)=>rejected+=1,
+            }
+            // The hex entry point must also accept or reject any input without panicking.
+            let _=decode_descriptor(&hex::encode(&input));
+        }
+        assert!(accepted>100&&rejected>100,"accepted {accepted}, rejected {rejected}");
+    }
     #[test]fn every_truncated_prefix_fails(){let b=fixture();for i in 0..b.len(){assert!(parse_descriptor(&b[..i]).is_err(),"{i}");}}
     #[test]fn null_dacl_and_sacl_fail(){for at in [12,16]{let mut b=fixture();if at==12{b[at]=20;}else{b[at..at+4].fill(0);}assert!(parse_descriptor(&b).is_err());}let mut b=fixture();b[2]=0;assert!(parse_descriptor(&b).is_err());}
     #[test]fn rejects_overlap_and_advanced_ace(){let mut b=fixture();b[4..8].copy_from_slice(&20u32.to_le_bytes());b[16..20].copy_from_slice(&20u32.to_le_bytes());assert!(parse_descriptor(&b).is_err());let mut b=fixture();let at=dword(&b,16).unwrap() as usize;b[at+8]=5;assert!(parse_descriptor(&b).is_err());}

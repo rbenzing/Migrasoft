@@ -122,7 +122,7 @@ fn file_marker(bytes: &[u8]) -> io::Result<(u64, u64)> {
     #[test]fn arbitrary_and_mutated_usn_buffers_never_panic(){
         let mut rng=crate::fuzz::Rng::new(0x75c0);let (mut pages,mut queries)=(0,0);
         for i in 0..40_000{
-            let start=if i%7==0{rng.next()}else{10};
+            let start=if i%7==0{rng.next_u64()}else{10};
             let input=if i%5==0{let n=rng.below(160);rng.bytes(n)}else{rng.mutate(&page())};
             if let Ok(p)=parse_page(&input,start){
                 pages+=1;assert!(p.next>=start);let mut previous=None;

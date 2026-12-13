@@ -77,6 +77,20 @@ pub fn normalize<R:Read+Seek,W:Write>(r:&mut R,w:&mut W,expected_sha:&str,expect
     use super::*;use std::io::Cursor;
     fn fixture(tags:serde_json::Value)->(Vec<u8>,String,String){let layer=vec![0u8;1024];let config=serde_json::to_vec(&serde_json::json!({"rootfs":{"type":"layers","diff_ids":[format!("sha256:{}",hex::encode(Sha256::digest(&layer)))]},"architecture":"amd64","os":"linux"})).unwrap();let id=format!("sha256:{}",hex::encode(Sha256::digest(&config)));let mut a=Vec::new();member(&mut a,"config.json",&config).unwrap();member(&mut a,"original/layer.tar",&layer).unwrap();member(&mut a,"manifest.json",&serde_json::to_vec(&serde_json::json!([{"Config":"config.json","RepoTags":tags,"Layers":["original/layer.tar"]}])).unwrap()).unwrap();member(&mut a,"index.json",b"ignored").unwrap();a.extend([0;1024]);let sha=hex::encode(Sha256::digest(&a));(a,sha,id)}
     #[test]fn normalization_removes_all_tag_metadata(){let (a,sha,id)=fixture(serde_json::json!(["existing:latest"]));let mut out=Vec::new();let report=normalize(&mut Cursor::new(a),&mut out,&sha,&id).unwrap();assert_eq!(report.layers,1);let mut r=Cursor::new(out);let len=r.get_ref().len() as u64;let map=index(&mut r,len).unwrap();assert_eq!(map.len(),3);assert!(!map.contains_key("index.json"));let m:serde_json::Value=json(&read_json(&mut r,&map["manifest.json"]).unwrap()).unwrap();assert_eq!(m[0]["RepoTags"],serde_json::json!([]));}
+    #[test]fn arbitrary_and_mutated_archives_never_panic_and_normalize_to_valid_archives(){
+        let (valid,_,id)=fixture(serde_json::Value::Null);let mut rng=migrasoft_winfs::fuzz::Rng::new(0xd0c4);let mut accepted=0;
+        for i in 0..20_000{
+            let input=if i%5==0{let n=rng.below(2048);rng.bytes(n)}else{rng.mutate(&valid)};
+            // Present the true digest of the mutated bytes, so that parsing is reached and not only the digest check.
+            let sha=hex::encode(Sha256::digest(&input));let mut out=Vec::new();
+            if let Ok(review)=normalize(&mut Cursor::new(&input),&mut out,&sha,&id){
+                accepted+=1;assert_eq!(review.source_bytes,input.len() as u64);
+                // Whatever is accepted must normalize to an archive that validates again under its own digest.
+                let again=hex::encode(Sha256::digest(&out));assert!(plan(&mut Cursor::new(&out),&again,&id).is_ok());
+            }
+        }
+        assert!(accepted>20,"accepted {accepted} archives");
+    }
     #[test]fn wrong_digest_and_id_rejected(){let (a,sha,id)=fixture(serde_json::Value::Null);assert!(normalize(&mut Cursor::new(&a),&mut Vec::new(),&"a".repeat(64),&id).is_err());assert!(normalize(&mut Cursor::new(&a),&mut Vec::new(),&sha,&format!("sha256:{}","a".repeat(64))).is_err());}
     #[test]fn trailing_data_and_bad_layer_rejected(){let (mut a,_,id)=fixture(serde_json::Value::Null);let map=index(&mut Cursor::new(&a),a.len() as u64).unwrap();a[map["original/layer.tar"].offset as usize]=1;let sha=hex::encode(Sha256::digest(&a));assert!(normalize(&mut Cursor::new(&a),&mut Vec::new(),&sha,&id).is_err());let (mut a,_,id)=fixture(serde_json::Value::Null);*a.last_mut().unwrap()=1;let sha=hex::encode(Sha256::digest(&a));assert!(normalize(&mut Cursor::new(&a),&mut Vec::new(),&sha,&id).is_err());}
     #[test]fn unsafe_names_rejected(){for n in ["../bad","a//b","/a","a\\b","C:bad","a/./b"]{assert!(!name_ok(n));}assert!(name_ok("blobs/sha256/abc"));}
