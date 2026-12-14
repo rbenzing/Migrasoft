@@ -291,6 +291,14 @@ mod native {
     }
 
     fn locate(folder: &Path, volumes: &mut Vec<(String, Volume)>) -> io::Result<Place> {
+        // Windows names a volume even for a path that does not exist, so check first:
+        // a snapshot of the wrong thing is worse than none.
+        if !folder.is_absolute() {
+            return Err(bad("a folder needs its full path"));
+        }
+        if !std::fs::symlink_metadata(folder)?.is_dir() {
+            return Err(bad("a folder to snapshot is not a folder"));
+        }
         let path = wide(folder.as_os_str());
         let mut mount = [0u16; BUFFER];
         let mut name = [0u16; BUFFER];
@@ -436,7 +444,7 @@ mod native {
                 "reading from the snapshot was interrupted",
             )),
             other => Err(io::Error::other(format!(
-                "the Windows snapshot service refused (code {other}); administrator rights are needed"
+                "the Windows snapshot service did not make a snapshot (code {other}). It needs administrator rights, and Windows makes one snapshot at a time"
             ))),
         }
     }
