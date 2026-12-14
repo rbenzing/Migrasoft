@@ -78,6 +78,8 @@ Not yet done: nobody has clicked through the real app window, and the interface 
 - If no snapshot can be taken (no administrator rights, a drive that is not fixed NTFS, the service refusing) the backup carries on from the live files and its result says why.
 - Checked by test: the protocol in both directions; a program that is not the worker; and, running the real app program as the worker, a file held open with no sharing that cannot be read where it is but is read from the snapshot, which is gone afterwards. That last test takes a real snapshot only with administrator rights, which the CI runner has; on a developer's PC without them it checks that the worker starts, is refused by Windows and says so.
 
+The first run on the CI runner (2026-12-14) took a real snapshot and found two faults, both fixed before this reached the main branch: the worker accepted a folder that does not exist and snapshotted its drive, because Windows names a volume even for a missing path, so it now refuses a folder that is relative, missing or not a folder before asking for a snapshot; and Windows makes one snapshot set at a time, so the two tests that may take one now take turns. A second backup program running at the same moment would be refused in the same way, and the backup then carries on without a snapshot and says so.
+
 Not verified: a snapshot on any machine other than the CI runner; the app taking one from its real window (the wizard's own tests cannot, because the test program is not the app); drives that are not NTFS. The snapshot's creation cannot be stopped part-way from the wizard.
 
 **Direct transfer, engine (step 7).** `transfer.rs` sends a backup straight to another PC.
