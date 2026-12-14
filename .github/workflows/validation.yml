@@ -106,8 +106,22 @@ jobs:
       - run: npm ci --no-audit --no-fund
       - run: npm run build
       - run: cargo check --locked --manifest-path src-tauri/Cargo.toml --features broker-lab
-      # Runs a real backup and restore through the commands the wizard calls.
-      - run: cargo test --locked --manifest-path src-tauri/Cargo.toml
+      # Runs a real backup and restore through the commands the wizard calls, and the snapshot
+      # worker as the real app program. The runner has administrator rights, so the snapshot is real.
+      - name: Test the desktop commands
+        shell: bash
+        run: |
+          set +e
+          cargo test --locked --manifest-path src-tauri/Cargo.toml 2>&1 | tee test.log
+          status=${PIPESTATUS[0]}
+          if [ "$status" -ne 0 ]; then
+            # Repeat each failure and its message as annotations: they stay readable without the job log.
+            grep -E -A3 '^test .* FAILED$|panicked at|^error(\[|:)' test.log | grep -v '^--$' | head -24 | while IFS= read -r line; do
+              line=${line//%/%25}
+              echo "::error::${line:0:400}"
+            done
+          fi
+          exit "$status"
       - run: npm run tauri -- build --no-bundle
       - uses: actions/upload-artifact@v7
         with:
