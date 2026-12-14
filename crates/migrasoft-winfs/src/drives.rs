@@ -65,6 +65,21 @@ mod native {
         drives
     }
 
+    pub fn free_space(folder: &std::path::Path) -> std::io::Result<u64> {
+        use std::os::windows::ffi::OsStrExt;
+        let wide: Vec<u16> = folder.as_os_str().encode_wide().chain(Some(0)).collect();
+        let mut free = 0u64;
+        // SAFETY: `wide` is a null-terminated path that outlives the call, and the
+        // output pointers are a live local or null, which the call allows.
+        let found = unsafe {
+            GetDiskFreeSpaceExW(wide.as_ptr(), &mut free, ptr::null_mut(), ptr::null_mut())
+        };
+        if found == 0 {
+            return Err(std::io::Error::last_os_error());
+        }
+        Ok(free)
+    }
+
     fn drive(letter: char) -> Option<Drive> {
         let root = format!("{letter}:\\");
         let wide: Vec<u16> = root.encode_utf16().chain(Some(0)).collect();
@@ -107,6 +122,12 @@ mod native {
     }
 }
 
+/// Bytes the signed-in user can still write to the drive that holds `folder`.
+#[cfg(windows)]
+pub fn free_space(folder: &std::path::Path) -> std::io::Result<u64> {
+    native::free_space(folder)
+}
+
 /// The removable and fixed drives that are ready, in letter order. Network
 /// drives, optical drives and empty card readers are left out.
 #[cfg(windows)]
@@ -121,7 +142,24 @@ pub fn list() -> Vec<Drive> {
 
 #[cfg(all(test, windows))]
 mod tests {
-    use super::list;
+    use super::{free_space, list};
+
+    #[test]
+    fn free_space_is_reported_for_a_folder_and_not_for_a_missing_one() {
+        let folder = std::env::temp_dir();
+        let free = free_space(&folder).unwrap();
+        let drive = list().into_iter().find(|d| {
+            folder
+                .to_string_lossy()
+                .to_uppercase()
+                .starts_with(&d.root.to_uppercase())
+        });
+        // Other programs write to the drive meanwhile, so the two readings only agree roughly.
+        if let Some(drive) = drive {
+            assert!(free.abs_diff(drive.free) < 1024 * 1024 * 1024);
+        }
+        assert!(free_space(std::path::Path::new("Q:\\no such folder here")).is_err());
+    }
 
     #[test]
     fn the_system_drive_is_listed_as_a_fixed_drive_with_room_reported() {

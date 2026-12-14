@@ -99,6 +99,10 @@ export interface Status {
   files: number;
   bytes: number;
   current: string;
+  /** True while a backup counts what it will carry, before it writes anything. */
+  measuring: boolean;
+  /** Bytes the job expects to handle, or 0 if that is not known. */
+  total_bytes: number;
   message: string;
   backup: BackupDone | null;
   restore: RestoreDone | null;

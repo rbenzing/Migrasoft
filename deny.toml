@@ -8,7 +8,14 @@ targets = ["x86_64-pc-windows-msvc", "x86_64-unknown-linux-gnu"]
 [advisories]
 yanked = "deny"
 # Add an advisory id here only with a comment saying why it does not apply and when to revisit it.
-ignore = []
+ignore = [
+    # curve25519-dalek 4.1.3, through spake2 0.4.0 (the code exchange in a direct transfer).
+    # The bug is in the AVX-512 backend, which this version can only select on a nightly
+    # compiler. Releases are built on stable, and .cargo/config.toml forces the portable
+    # backend on any compiler. Revisit when spake2 has a stable release on curve25519-dalek
+    # 5.1 or later, then remove this entry and that setting.
+    "RUSTSEC-2026-0620",
+]
 
 [licenses]
 confidence-threshold = 0.9

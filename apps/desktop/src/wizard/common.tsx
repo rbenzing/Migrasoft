@@ -94,8 +94,8 @@ export function useJob(running: boolean) {
       } catch (failed) {
         if (current) {
           setStatus({
-            state: 'failed', restoring: false, files: 0, bytes: 0, current: '',
-            message: message(failed), backup: null, restore: null,
+            state: 'failed', restoring: false, files: 0, bytes: 0, current: '', measuring: false,
+            total_bytes: 0, message: message(failed), backup: null, restore: null,
           });
         }
       }
@@ -112,13 +112,32 @@ export function useJob(running: boolean) {
 /** Progress while a job runs. */
 export function Running(props: { status: Status | null; verb: string }) {
   const { status } = props;
+  if (!status || status.measuring) {
+    return (
+      <div className="running">
+        <div className="spinner" aria-hidden="true" />
+        <p className="running-count" role="status">
+          {status ? 'Counting what to carry' : 'Starting'}
+        </p>
+        <p className="running-file">Nothing has been written yet.</p>
+      </div>
+    );
+  }
+  const known = status.total_bytes > 0;
+  // The total is a count made beforehand; files can grow, so never show more than 100.
+  const percent = known ? Math.min(100, Math.floor((status.bytes / status.total_bytes) * 100)) : 0;
+  const done = `${count(status.files, 'file', 'files')}, ${size(status.bytes)}`;
   return (
     <div className="running">
-      <div className="spinner" aria-hidden="true" />
+      {known ? (
+        <progress max={100} value={percent} aria-label={`${props.verb} progress`} />
+      ) : (
+        <div className="spinner" aria-hidden="true" />
+      )}
       <p className="running-count" role="status">
-        {status ? `${count(status.files, 'file', 'files')}, ${size(status.bytes)}` : 'Starting'}
+        {known ? `${percent}% · ${done} of ${size(status.total_bytes)}` : done}
       </p>
-      <p className="running-file">{status?.current || `${props.verb}…`}</p>
+      <p className="running-file">{status.current || `${props.verb}…`}</p>
     </div>
   );
 }

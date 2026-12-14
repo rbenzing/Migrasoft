@@ -39,6 +39,8 @@ use zeroize::Zeroizing;
 const MAGIC: &[u8; 4] = b"MSBK";
 const VERSION: u16 = 1;
 const FLAG_PASSWORD: u8 = 1;
+/// The key was agreed between two PCs and is stored nowhere.
+const FLAG_KEY: u8 = 2;
 /// Bytes of the header that are the same in every part.
 const IDENTITY_LEN: usize = 88;
 pub(super) const HEADER_LEN: usize = IDENTITY_LEN + 4;
@@ -63,8 +65,19 @@ pub const PART_BYTES: u64 = 2 * 1024 * 1024 * 1024;
 pub enum Protection<'a> {
     /// Encrypted: only this password opens it.
     Password(&'a [u8]),
+    /// Encrypted with a key the sending and receiving PC agreed on for one
+    /// transfer. The key is not stored in the stream.
+    Key(&'a [u8; 32]),
     /// Readable by anyone who has the backup.
     None,
+}
+
+/// What a reader opens a backup with.
+pub(super) enum Unlock<'a> {
+    /// A backup on a drive: its password, if it has one.
+    Password(Option<&'a [u8]>),
+    /// A transfer: the key agreed for it.
+    Key(&'a [u8; 32]),
 }
 
 /// Where the blocks of a backup go.
@@ -344,6 +357,10 @@ fn new_header(protection: &Protection) -> Result<([u8; HEADER_LEN], Aes256Gcm)> 
             crypto::derive_password(password, &salt)
                 .map_err(|_| Error::Invalid("a password must be 1 to 4096 bytes"))?
         }
+        Protection::Key(key) => {
+            header[6] = FLAG_KEY;
+            Zeroizing::new(**key)
+        }
         Protection::None => {
             let key = Zeroizing::new(crypt(crypto::random::<32>())?);
             header[40..BOUND_LEN].copy_from_slice(&key[..]);
@@ -356,7 +373,7 @@ fn new_header(protection: &Protection) -> Result<([u8; HEADER_LEN], Aes256Gcm)> 
 }
 
 /// Checks a header and returns the cipher that opens the backup.
-fn open_header(header: &[u8; HEADER_LEN], password: Option<&[u8]>) -> Result<Aes256Gcm> {
+fn open_header(header: &[u8; HEADER_LEN], unlock: &Unlock) -> Result<Aes256Gcm> {
     if &header[..4] != MAGIC {
         return Err(Error::Damaged("not a Migrasoft backup"));
     }
@@ -366,21 +383,40 @@ fn open_header(header: &[u8; HEADER_LEN], password: Option<&[u8]>) -> Result<Aes
     if header[IDENTITY_LEN..] != [0; 4] {
         return Err(Error::Damaged("the first part is not part 1"));
     }
-    let master = if header[6] & FLAG_PASSWORD != 0 {
-        let password = password.ok_or(Error::PasswordRequired)?;
-        let salt: [u8; 16] = header[24..40]
-            .try_into()
-            .map_err(|_| Error::Damaged("header"))?;
-        crypto::derive_password(password, &salt).map_err(|_| Error::WrongPassword)?
-    } else {
-        let key: [u8; 32] = header[40..BOUND_LEN]
-            .try_into()
-            .map_err(|_| Error::Damaged("header"))?;
-        Zeroizing::new(key)
+    let flags = header[6];
+    let master = match unlock {
+        // A transfer is only ever read with the key both PCs agreed on. A stream
+        // that is not keyed that way did not come from the PC that knew the code.
+        Unlock::Key(key) => {
+            if flags & FLAG_KEY == 0 {
+                return Err(Error::Damaged("the transfer is not protected by its code"));
+            }
+            Zeroizing::new(**key)
+        }
+        Unlock::Password(_) if flags & FLAG_KEY != 0 => {
+            return Err(Error::Invalid(
+                "a transfer can only be read while it is being sent",
+            ));
+        }
+        Unlock::Password(password) if flags & FLAG_PASSWORD != 0 => {
+            let password = password.ok_or(Error::PasswordRequired)?;
+            let salt: [u8; 16] = header[24..40]
+                .try_into()
+                .map_err(|_| Error::Damaged("header"))?;
+            crypto::derive_password(password, &salt).map_err(|_| Error::WrongPassword)?
+        }
+        Unlock::Password(_) => {
+            let key: [u8; 32] = header[40..BOUND_LEN]
+                .try_into()
+                .map_err(|_| Error::Damaged("header"))?;
+            Zeroizing::new(key)
+        }
     };
     let (cipher, check) = derive(&master, header)?;
     if !bool::from(check.ct_eq(&header[BOUND_LEN..IDENTITY_LEN])) {
-        return Err(if header[6] & FLAG_PASSWORD != 0 {
+        return Err(if flags & FLAG_KEY != 0 {
+            Error::Damaged("the transfer does not match its code")
+        } else if flags & FLAG_PASSWORD != 0 {
             Error::WrongPassword
         } else {
             Error::Damaged("header")
@@ -470,9 +506,9 @@ pub(super) struct BlockReader<S: Source> {
 }
 
 impl<S: Source> BlockReader<S> {
-    pub(super) fn open(mut source: S, password: Option<&[u8]>) -> Result<Self> {
+    pub(super) fn open(mut source: S, unlock: &Unlock) -> Result<Self> {
         let header = source.header()?;
-        let cipher = open_header(&header, password)?;
+        let cipher = open_header(&header, unlock)?;
         Ok(Self {
             source,
             cipher,
@@ -560,7 +596,7 @@ mod tests {
     }
 
     fn read_all(source: impl Source, password: Option<&[u8]>, length: usize) -> Result<Vec<u8>> {
-        let mut r = BlockReader::open(source, password)?;
+        let mut r = BlockReader::open(source, &Unlock::Password(password))?;
         let mut out = vec![0u8; length];
         r.read_exact(&mut out)?;
         Ok(out)
@@ -590,6 +626,56 @@ mod tests {
                 read_all(StreamSource(&bytes[..]), password, data.len()).unwrap(),
                 data
             );
+        }
+    }
+
+    #[test]
+    fn a_transfer_is_read_only_with_the_key_it_was_sent_under() {
+        let (key, other) = ([7u8; 32], [8u8; 32]);
+        let mut bytes = Vec::new();
+        write(
+            StreamSink(&mut bytes),
+            &Protection::Key(&key),
+            b"for the other PC",
+        );
+        assert!(
+            !bytes.windows(32).any(|w| w == key),
+            "the key is not in the stream"
+        );
+        assert!(!bytes.windows(9).any(|w| w == b"the other"));
+
+        let open = |bytes: &[u8], unlock: Unlock| {
+            let mut r = BlockReader::open(StreamSource(bytes), &unlock)?;
+            let mut out = vec![0u8; 16];
+            r.read_exact(&mut out)?;
+            Ok::<_, Error>(out)
+        };
+        assert_eq!(
+            open(&bytes, Unlock::Key(&key)).unwrap(),
+            b"for the other PC"
+        );
+        assert!(matches!(
+            open(&bytes, Unlock::Key(&other)),
+            Err(Error::Damaged(_))
+        ));
+        // Not as a backup on a drive, with or without a password.
+        assert!(matches!(
+            open(&bytes, Unlock::Password(None)),
+            Err(Error::Invalid(_))
+        ));
+        assert!(matches!(
+            open(&bytes, Unlock::Password(Some(b"pw"))),
+            Err(Error::Invalid(_))
+        ));
+
+        // A receiver never accepts a stream that was not sent under its key.
+        for protection in [Protection::None, Protection::Password(b"pw")] {
+            let mut plain = Vec::new();
+            write(StreamSink(&mut plain), &protection, b"for the other PC");
+            assert!(matches!(
+                open(&plain, Unlock::Key(&key)),
+                Err(Error::Damaged(_))
+            ));
         }
     }
 
@@ -663,7 +749,7 @@ mod tests {
             read_all(StreamSource(cut), None, data.len()),
             Err(Error::Incomplete)
         ));
-        let mut r = BlockReader::open(StreamSource(&bytes[..]), None).unwrap();
+        let mut r = BlockReader::open(StreamSource(&bytes[..]), &Unlock::Password(None)).unwrap();
         let mut out = vec![0u8; data.len()];
         r.read_exact(&mut out).unwrap();
         assert!(r.at_end().unwrap());

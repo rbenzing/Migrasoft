@@ -34,7 +34,8 @@ export async function openWithMockIpc(page: Page, scenario: Scenario = {}) {
         { root: 0, path: 'OneDrive\\Photos\\2019.zip', reason: 'an online-only file (not downloaded)' },
       ],
     };
-    let polls = 0;
+    // A sample job counts for 0.6 seconds, runs for 1.2 more, then ends.
+    let started = 0;
     let restoring = false;
     let cancelled = false;
     const invoke = async (cmd: string, args?: Record<string, any>) => {
@@ -87,20 +88,24 @@ export async function openWithMockIpc(page: Page, scenario: Scenario = {}) {
           if (args?.request.destination === 'C:\\' && scenario.outcome === 'failed') {
             throw 'The destination is inside a folder that is being backed up.';
           }
-          polls = 0; restoring = false; cancelled = false;
+          started = Date.now(); restoring = false; cancelled = false;
           return null;
         case 'wizard_start_restore':
-          polls = 0; restoring = true; cancelled = false;
+          started = Date.now(); restoring = true; cancelled = false;
           return null;
         case 'wizard_cancel':
           cancelled = true;
           return null;
         case 'wizard_status': {
-          polls += 1;
-          const base = { restoring, files: 0, bytes: 0, current: '', message: '', backup: null, restore: null };
+          const base = { restoring, files: 0, bytes: 0, current: '', measuring: false, total_bytes: 0, message: '', backup: null, restore: null };
           if (cancelled || scenario.outcome === 'cancelled') return { ...base, state: 'cancelled' };
-          if (polls < 3) {
-            return { ...base, state: 'running', files: polls * 9000, bytes: polls * 11_000_000_000, current: 'Documents\\Taxes\\2025.pdf' };
+          // A backup counts first; then both show how far they are through the total.
+          const elapsed = Date.now() - started;
+          const counting = restoring ? 0 : 600;
+          if (elapsed < counting) return { ...base, state: 'running', measuring: true };
+          if (elapsed < counting + 1200) {
+            const part = (elapsed - counting) / 1200;
+            return { ...base, state: 'running', files: Math.round(part * 48213), bytes: Math.round(part * 61_500_000_000), total_bytes: 61_500_000_000, current: 'Documents\\Taxes\\2025.pdf' };
           }
           if (scenario.outcome === 'failed') {
             return { ...base, state: 'failed', message: 'There is not enough space on the disk.' };

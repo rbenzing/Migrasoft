@@ -9,7 +9,8 @@ use crate::{
     applications,
     backup::{
         BackupReader, BackupWriter, Begin, Error, FolderSink, FolderSource, Item, PART_BYTES,
-        Progress, Protection, Result, Root, RootKind, Sink, Totals, add_tree, is_part_name,
+        Progress, Protection, Result, Root, RootKind, Sink, Size, Totals, add_tree, is_part_name,
+        measure,
     },
     profiles,
 };
@@ -48,6 +49,26 @@ pub struct Plan {
     pub created: u64,
     pub sources: Vec<Source>,
     pub documents: Vec<Document>,
+    /// How much the backup is expected to hold, from [`Plan::measure`]. It is
+    /// recorded in the backup so that a restore can show its progress.
+    pub expected: Size,
+}
+
+/// Room a backup needs beyond its files: part headers, block framing and the
+/// file list. One part in a hundred plus 16 MiB is far more than it uses.
+fn overhead(bytes: u64) -> u64 {
+    bytes / 100 + 16 * 1024 * 1024
+}
+
+/// Refuses a backup that would not fit in `free` bytes. The backup is
+/// compressed, so it may need less than `expected`; it never needs more than
+/// this allows for.
+pub fn check_room(expected: Size, free: u64) -> Result<()> {
+    let needed = expected.bytes.saturating_add(overhead(expected.bytes));
+    if needed > free {
+        return Err(Error::NoRoom { needed, free });
+    }
+    Ok(())
 }
 
 /// True if `folder` is a usable application data folder: below one of the
@@ -118,7 +139,25 @@ impl Plan {
             computer: self.computer.clone(),
             roots,
             documents: self.documents.iter().map(|d| d.name.clone()).collect(),
+            expected: self.expected,
         }
+    }
+
+    /// Counts what the backup would carry, without reading any file.
+    /// `keep_going` returns false to cancel.
+    pub fn measure(&self, keep_going: &mut dyn FnMut() -> bool) -> Result<Size> {
+        self.checked_sources()?;
+        let mut total = Size::default();
+        for source in &self.sources {
+            let leave_out = |path: &[String]| match source.kind {
+                RootKind::Profile => profiles::leave_out(path, &source.app_data),
+                RootKind::Folder => false,
+            };
+            let size = measure(&source.path, &leave_out, keep_going)?;
+            total.files += size.files;
+            total.bytes += size.bytes;
+        }
+        Ok(total)
     }
 
     /// Writes the backup to `sink`. `progress` returns false to cancel.
@@ -299,6 +338,7 @@ mod tests {
                     bytes: bytes.to_vec(),
                 })
                 .collect(),
+            expected: Size::default(),
         }
     }
 
@@ -510,6 +550,65 @@ mod tests {
             .run_to_folder(drive.path(), "Bare", &Protection::None, &mut |_| true)
             .unwrap();
         assert!(describe(&folder, None).unwrap().1.is_empty());
+    }
+
+    #[test]
+    fn a_plan_is_measured_as_it_is_then_backed_up_and_the_backup_records_it() {
+        let (pc, drive) = (tempfile::tempdir().unwrap(), tempfile::tempdir().unwrap());
+        let alice = profile(pc.path());
+        let photos = pc.path().join("Photos");
+        fs::create_dir(&photos).unwrap();
+        fs::write(photos.join("one.jpg"), vec![1u8; 5000]).unwrap();
+        let mut with_app = source(RootKind::Profile, "Alice", &alice);
+        with_app.app_data = vec![names(&["AppData", "Roaming", "App"])];
+        let mut plan = plan(
+            vec![with_app, source(RootKind::Folder, "Photos", &photos)],
+            &[],
+        );
+
+        let expected = plan.measure(&mut || true).unwrap();
+        // letter.txt and state.db from the profile, without its registry files, and the photo.
+        assert_eq!((expected.files, expected.bytes), (3, 4 + 5 + 5000));
+        assert!(matches!(plan.measure(&mut || false), Err(Error::Cancelled)));
+
+        plan.expected = expected;
+        let (folder, totals) = plan
+            .run_to_folder(drive.path(), "Backup", &Protection::None, &mut |_| true)
+            .unwrap();
+        assert_eq!(
+            (totals.files, totals.bytes),
+            (expected.files, expected.bytes)
+        );
+        assert_eq!(describe(&folder, None).unwrap().0.expected, expected);
+    }
+
+    #[test]
+    fn a_backup_that_would_not_fit_is_refused_with_the_numbers() {
+        let gigabyte = 1024 * 1024 * 1024;
+        let size = |bytes| Size { files: 10, bytes };
+        check_room(size(0), 32 * 1024 * 1024).unwrap();
+        check_room(size(10 * gigabyte), 11 * gigabyte).unwrap();
+        // Exactly the size of the files is not enough: the backup has its own overhead.
+        for free in [0, gigabyte, 10 * gigabyte] {
+            let refused = check_room(size(10 * gigabyte), free);
+            let Err(Error::NoRoom {
+                needed,
+                free: reported,
+            }) = refused
+            else {
+                panic!("{free} bytes free was accepted");
+            };
+            assert!(needed > 10 * gigabyte && reported == free);
+        }
+        let message = check_room(size(10 * gigabyte), gigabyte)
+            .unwrap_err()
+            .to_string();
+        assert_eq!(
+            message,
+            "The backup needs about 10.1 GB and the drive has 1.0 GB free."
+        );
+        // A size near the largest number does not overflow.
+        assert!(check_room(size(u64::MAX), u64::MAX - 1).is_err());
     }
 
     #[test]

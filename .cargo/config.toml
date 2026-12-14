@@ -1,0 +1,6 @@
+# curve25519-dalek 4.1.3, which spake2 uses for the code exchange in a direct transfer, has a bug
+# in its AVX-512 backend (RUSTSEC-2026-0620). That version can only select the backend on a nightly
+# compiler; this forces the portable backend on every compiler, as the advisory recommends.
+# Remove this together with the advisory's entry in deny.toml.
+[build]
+rustflags = ["--cfg", 'curve25519_dalek_backend="serial"']

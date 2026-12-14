@@ -15,6 +15,7 @@ pub mod profiles;
 pub mod repository;
 pub mod restore;
 pub mod system;
+pub mod transfer;
 
 pub mod metadata;
 pub mod settings;

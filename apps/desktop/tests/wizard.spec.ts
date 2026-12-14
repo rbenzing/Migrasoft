@@ -34,7 +34,10 @@ test.describe('back up', () => {
     await start.click();
 
     await expect(page.getByRole('heading', { name: 'Backing up' })).toBeVisible();
-    await expect(page.getByRole('status')).toContainText('files');
+    await expect(page.getByRole('status')).toContainText('Counting what to carry');
+    await expect(page.getByRole('status')).toContainText('% · ');
+    await expect(page.getByRole('status')).toContainText('of 57.3 GB');
+    await expect(page.getByRole('progressbar', { name: 'Backing up progress' })).toBeVisible();
     await expect(page.getByRole('heading', { name: 'The backup is complete' })).toBeVisible();
     await expect(page.getByText('E:\\Migrasoft Backup OLD-PC 2026-12-14')).toBeVisible();
     await expect(page.getByText('48,213 files in 3,120 folders, 57.3 GB')).toBeVisible();

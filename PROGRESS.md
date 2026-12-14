@@ -19,11 +19,11 @@ The owner reviewed the app and reset its scope; [PRODUCT.md](PRODUCT.md) is the 
 |---|---|
 | 1. Format the Rust code with rustfmt and check it in CI | Done |
 | 2. New backup engine: one stream, split into parts, compressed, encrypted | Done: `crates/migrasoft-core/src/backup/`, 31 tests |
-| 3. Profiles and extra folders: list accounts, what to leave out, files in use, administrator prompt | Partly done: `profiles.rs`, `job.rs`, `migrasoft-winfs/src/elevate.rs`. Files in use are skipped and listed; reading them from a snapshot is not wired in |
+| 3. Profiles and extra folders: list accounts, what to leave out, files in use, administrator prompt | Partly done: `profiles.rs`, `job.rs`, `migrasoft-winfs/src/elevate.rs`, and the room check. Open: files in use are skipped and listed; reading them from a snapshot is not wired in |
 | 4. Applications: data to carry and a reinstall list | Done in the engine: `applications.rs`. Restoring onto a different account name and the wizard's lists come with steps 6 |
 | 5. Windows settings carried in the same backup | Done in the engine: `carry_settings` in `preference_restore.rs` |
 | 6. The wizard, replacing the current 18 screens | Done: `apps/desktop/src/wizard/` and `src-tauri/src/wizard.rs`. Not yet run as the real app by a person |
-| 7. Direct transfer: discovery, pairing code, the same stream over the network | Not started |
+| 7. Direct transfer: discovery, pairing code, the same stream over the network | Engine done: `transfer.rs`, 9 tests over a local connection. Not in the wizard yet |
 | 8. Delete the old engine, its screens, tests and documents | Not started |
 | 9. Run it on real hardware | Not started |
 
@@ -67,6 +67,20 @@ Limits to state in the interface: the settings are those of the signed-in user o
 - Checked by test: 14 interface tests of both flows with mocked commands (defaults, every choice changed, a wrong password, a refused administrator prompt, failure, stopping, nothing chosen, no drive, no backup found), no accessibility violations on any of the 11 screens in either theme, keyboard operation and focus, and no window scrolling at 1280×800 and 1120×720. A native test runs a real password-protected backup and restore of a folder through the same commands and compares the files; CI now runs it on Windows.
 
 Not yet done: nobody has clicked through the real app window, and the interface tests use mocked commands, so the wiring between the two is verified only by types and by the native command test. There is no folder picker (paths are typed), no size estimate before a backup, and no percentage while it runs, because the total is not known in advance. The backup folder's date is in UTC while the restore screen shows local time. The old commands and engine are still compiled into the app, unused, until step 8.
+
+**Room on the drive and a real percentage (step 3, continued).** Before a backup writes anything it now counts what it will carry, with the same rules the backup itself uses and without opening any file. A backup that would not fit is refused with both numbers ("needs about 61.5 GB and the drive has 40.0 GB free") instead of failing an hour in. The count also gives the progress screen its total, so it shows a percentage, and it is recorded in the backup so that a restore shows one too. The count is an estimate: the backup is compressed and may need less, and files can change in between.
+
+**Direct transfer, engine (step 7).** `transfer.rs` sends a backup straight to another PC.
+
+- The new PC listens and shows an eight-digit code; the old PC connects and its user types the code. The two run SPAKE2, a password-authenticated key exchange, so both get the same key only if both used the same code, and someone watching or relaying the connection cannot try codes afterwards. Each side then proves it holds the key before any data moves, and the backup is sealed under that key with the same stream format as a backup on a drive. The key is stored nowhere.
+- A wrong code uses one of three tries; after the third the new PC stops listening and a new code is needed. Something else connecting to the port is ignored and does not use a try. A PC that answers without knowing the code is sent nothing. Only addresses on a private network, a direct cable link or the same PC are accepted, in both directions.
+- The new PC answers a broadcast question from the old one with its name and port, asked once per network adapter so that a cable link is covered as well as the Wi-Fi.
+- The new PC restores directly from the connection, so it does not need room for a second copy, and tells the old PC when it has read everything.
+- Checked by test over a real local connection: a backup sent with the right code is restored and confirmed; wrong codes, three wrong codes, a foreign client, an impostor, stopping the wait, and being found by name.
+
+The key exchange needs `spake2`, whose curve library (`curve25519-dalek` 4.1.3) has an advisory, RUSTSEC-2026-0620: a bug in its AVX-512 backend. That version can only select the backend on a nightly compiler and releases are built on stable, so the advisory does not apply to them; `.cargo/config.toml` also forces the portable backend on any compiler, as the advisory recommends, and `deny.toml` records the exception and when to remove it. The alternative was a pre-release of `spake2` on the fixed curve library, which is a worse trade for a security path.
+
+Not yet done for direct transfer: the wizard's screens for it, a test between two real PCs and over a real cable, and the Windows Firewall prompt the new PC will show the first time it listens.
 
 Checked by test: round trips with and without a password; wrong and missing passwords told apart from damage; any changed byte, swapped blocks, a missing part, a part from another backup and a stream cut short are all detected; 60,000 files in one backup; forged backups that name paths outside their roots or lie about counts and digests are refused; keep or replace existing files; cancelling.
 

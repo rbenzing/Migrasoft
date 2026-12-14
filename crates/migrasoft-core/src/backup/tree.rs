@@ -176,10 +176,47 @@ pub fn add_tree<S: Sink>(
 
 enum Outcome {
     Stored,
-    /// Deliberately not carried, and not worth telling the user about.
     LeftOut,
     Folder,
     Skipped(String),
+}
+
+/// What a path in a folder being backed up is.
+enum Kind {
+    Folder(Metadata),
+    File(Metadata),
+    /// Deliberately not carried, and not worth telling the user about.
+    LeftOut,
+    /// Cannot be carried, for this reason.
+    Skipped(String),
+}
+
+/// Decides what to do with one path, without reading its contents.
+fn classify(path: &Path, names: &[String]) -> Kind {
+    let skipped = |reason: &str| Kind::Skipped(reason.to_owned());
+    if !names.last().is_some_and(|n| valid_component(n)) {
+        return skipped("the name cannot be used on Windows");
+    }
+    let metadata = match fs::symlink_metadata(path) {
+        Ok(m) => m,
+        Err(e) => return skipped(&e.to_string()),
+    };
+    if attributes::compatibility_junction(&metadata) {
+        return Kind::LeftOut;
+    }
+    if attributes::link(&metadata) {
+        return skipped("a link or junction (not followed)");
+    }
+    if metadata.is_dir() {
+        return Kind::Folder(metadata);
+    }
+    if !metadata.is_file() {
+        return skipped("not a file or folder");
+    }
+    if attributes::online_only(&metadata) {
+        return skipped("an online-only file (not downloaded)");
+    }
+    Kind::File(metadata)
 }
 
 /// Adds one file or folder. A folder's contents are left to the caller.
@@ -190,37 +227,22 @@ fn add_one<S: Sink>(
     names: &[String],
     progress: &mut dyn FnMut(&Progress) -> bool,
 ) -> Result<Outcome> {
-    let skipped = |reason: &str| Ok(Outcome::Skipped(reason.to_owned()));
-    if !names.last().is_some_and(|n| valid_component(n)) {
-        return skipped("the name cannot be used on Windows");
-    }
-    let metadata = match fs::symlink_metadata(path) {
-        Ok(m) => m,
-        Err(e) => return skipped(&e.to_string()),
+    let metadata = match classify(path, names) {
+        Kind::Folder(metadata) => {
+            writer.directory(&entry(root, names, EntryKind::Directory, &metadata))?;
+            return Ok(Outcome::Folder);
+        }
+        Kind::File(metadata) => metadata,
+        Kind::LeftOut => return Ok(Outcome::LeftOut),
+        Kind::Skipped(reason) => return Ok(Outcome::Skipped(reason)),
     };
-    if attributes::compatibility_junction(&metadata) {
-        return Ok(Outcome::LeftOut);
-    }
-    if attributes::link(&metadata) {
-        return skipped("a link or junction (not followed)");
-    }
-    if metadata.is_dir() {
-        writer.directory(&entry(root, names, EntryKind::Directory, &metadata))?;
-        return Ok(Outcome::Folder);
-    }
-    if !metadata.is_file() {
-        return skipped("not a file or folder");
-    }
-    if attributes::online_only(&metadata) {
-        return skipped("an online-only file (not downloaded)");
-    }
     let mut file = match File::open(path) {
         Ok(f) => f,
-        Err(e) => return skipped(&e.to_string()),
+        Err(e) => return Ok(Outcome::Skipped(e.to_string())),
     };
     let stored = writer.file(&entry(root, names, EntryKind::File, &metadata), &mut file)?;
     if let Stored::Unreadable(e) = stored {
-        return skipped(&e.to_string());
+        return Ok(Outcome::Skipped(e.to_string()));
     }
     let totals = writer.totals();
     let update = Progress {
@@ -232,6 +254,57 @@ fn add_one<S: Sink>(
         return Err(Error::Cancelled);
     }
     Ok(Outcome::Stored)
+}
+
+/// How much a backup of a folder would hold.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
+pub struct Size {
+    pub files: u64,
+    pub bytes: u64,
+}
+
+/// Counts what [`add_tree`] would carry from `base`, without reading any file.
+/// The count is an estimate: files can change before they are backed up, and a
+/// file that turns out to be unreadable is counted here but skipped there.
+/// `keep_going` is asked for every folder and returns false to cancel.
+pub fn measure(
+    base: &Path,
+    exclude: &dyn Fn(&[String]) -> bool,
+    keep_going: &mut dyn FnMut() -> bool,
+) -> Result<Size> {
+    let mut size = Size::default();
+    let mut pending = vec![(base.to_owned(), Vec::<String>::new())];
+    while let Some((directory, path)) = pending.pop() {
+        if !keep_going() {
+            return Err(Error::Cancelled);
+        }
+        let Ok(children) = read_sorted(&directory) else {
+            continue;
+        };
+        for child in children {
+            let Some(name) = child
+                .file_name()
+                .and_then(|n| n.to_str())
+                .map(str::to_owned)
+            else {
+                continue;
+            };
+            let mut child_path = path.clone();
+            child_path.push(name);
+            if exclude(&child_path) {
+                continue;
+            }
+            match classify(&child, &child_path) {
+                Kind::Folder(_) => pending.push((child, child_path)),
+                Kind::File(metadata) => {
+                    size.files += 1;
+                    size.bytes += metadata.len();
+                }
+                Kind::LeftOut | Kind::Skipped(_) => {}
+            }
+        }
+    }
+    Ok(size)
 }
 
 fn read_sorted(directory: &Path) -> io::Result<Vec<PathBuf>> {
@@ -641,6 +714,23 @@ mod tests {
             fs::read(destination.path().join("large.bin")).unwrap(),
             large
         );
+    }
+
+    #[test]
+    fn measuring_counts_what_a_backup_then_carries() {
+        let source = tempfile::tempdir().unwrap();
+        tree(source.path());
+        let exclude = |path: &[String]| path == ["Documents", "Work"];
+        for exclude in [&everything as &dyn Fn(&[String]) -> bool, &exclude] {
+            let measured = measure(source.path(), exclude, &mut || true).unwrap();
+            let (_, totals) = back_up(source.path(), exclude);
+            assert_eq!(
+                (measured.files, measured.bytes),
+                (totals.files, totals.bytes)
+            );
+        }
+        let cancelled = measure(source.path(), &everything, &mut || false);
+        assert!(matches!(cancelled, Err(Error::Cancelled)));
     }
 
     #[test]

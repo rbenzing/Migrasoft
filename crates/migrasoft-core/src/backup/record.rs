@@ -11,7 +11,8 @@
 
 use super::{
     Error, Result,
-    stream::{BlockReader, BlockWriter, Protection, Sink, Source},
+    stream::{BlockReader, BlockWriter, Protection, Sink, Source, Unlock},
+    tree::Size,
 };
 use crate::adapter::valid_component;
 use serde::{Deserialize, Serialize, de::DeserializeOwned};
@@ -75,6 +76,9 @@ pub struct Begin {
     pub roots: Vec<Root>,
     /// Names of the documents this backup will hold.
     pub documents: Vec<String>,
+    /// How much the backup was expected to hold when it started, for showing
+    /// progress. The real totals are at the end of the backup.
+    pub expected: Size,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
@@ -320,7 +324,17 @@ pub struct BackupReader<S: Source> {
 
 impl<S: Source> BackupReader<S> {
     pub fn open(source: S, password: Option<&[u8]>) -> Result<Self> {
-        let mut input = BlockReader::open(source, password)?;
+        Self::open_with(source, &Unlock::Password(password))
+    }
+
+    /// Opens a backup that is being sent from another PC, with the key the two
+    /// agreed on.
+    pub fn open_transfer(source: S, key: &[u8; 32]) -> Result<Self> {
+        Self::open_with(source, &Unlock::Key(key))
+    }
+
+    fn open_with(source: S, unlock: &Unlock) -> Result<Self> {
+        let mut input = BlockReader::open(source, unlock)?;
         let (kind, payload) = next_record(&mut input, MAX_JSON)?;
         if kind != BEGIN {
             return Err(Error::Damaged(
@@ -486,6 +500,7 @@ pub(super) mod tests {
                 })
                 .collect(),
             documents: documents.iter().map(|d| (*d).into()).collect(),
+            expected: Size::default(),
         }
     }
 

@@ -23,7 +23,7 @@ pub use stream::{
     FolderSink, FolderSource, PART_BYTES, Protection, Sink, Source, StreamSink, StreamSource,
     folder_needs_password, is_part_name,
 };
-pub use tree::{Existing, Progress, RestoreReport, add_tree, restore, verify};
+pub use tree::{Existing, Progress, RestoreReport, Size, add_tree, measure, restore, verify};
 
 use std::{fmt, io};
 
@@ -42,6 +42,8 @@ pub enum Error {
     Damaged(&'static str),
     /// The backup was made by a newer version of the app.
     Unsupported,
+    /// The destination does not have room for the backup.
+    NoRoom { needed: u64, free: u64 },
     /// The user cancelled.
     Cancelled,
     /// The caller asked for something a backup cannot hold.
@@ -63,10 +65,21 @@ impl fmt::Display for Error {
             Self::Unsupported => {
                 f.write_str("This backup was made by a newer version of Migrasoft.")
             }
+            Self::NoRoom { needed, free } => write!(
+                f,
+                "The backup needs about {} and the drive has {} free.",
+                gigabytes(*needed),
+                gigabytes(*free)
+            ),
             Self::Cancelled => f.write_str("Cancelled."),
             Self::Invalid(what) => write!(f, "Not possible: {what}."),
         }
     }
+}
+
+/// A size in gigabytes for a message, such as "61.5 GB".
+fn gigabytes(bytes: u64) -> String {
+    format!("{:.1} GB", bytes as f64 / (1024.0 * 1024.0 * 1024.0))
 }
 
 impl std::error::Error for Error {

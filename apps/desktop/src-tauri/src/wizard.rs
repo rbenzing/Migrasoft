@@ -72,6 +72,10 @@ pub struct Status {
     files: u64,
     bytes: u64,
     current: String,
+    /// True while a backup is counting what it will carry, before it writes anything.
+    measuring: bool,
+    /// Bytes the job expects to handle, or 0 if that is not known.
+    total_bytes: u64,
     /// Why the job failed, when it did.
     message: String,
     backup: Option<BackupDone>,
@@ -382,13 +386,27 @@ fn plan(request: &BackupRequest, created: u64) -> CommandResult<Plan> {
         created,
         sources,
         documents,
+        expected: backup::Size::default(),
     })
+}
+
+/// Bytes free where a backup would be written, or `None` if that cannot be told.
+fn free_space(destination: &Path) -> Option<u64> {
+    #[cfg(windows)]
+    {
+        migrasoft_winfs::drives::free_space(destination).ok()
+    }
+    #[cfg(not(windows))]
+    {
+        let _ = destination;
+        None
+    }
 }
 
 #[tauri::command]
 pub fn wizard_start_backup(request: BackupRequest) -> CommandResult<()> {
     let created = now();
-    let plan = plan(&request, created)?;
+    let mut plan = plan(&request, created)?;
     let destination = PathBuf::from(&request.destination);
     if !destination.is_dir() {
         return Err("The destination is not a drive or folder that can be written to.".into());
@@ -403,6 +421,18 @@ pub fn wizard_start_backup(request: BackupRequest) -> CommandResult<()> {
             Some(password) => Protection::Password(password.as_bytes()),
             None => Protection::None,
         };
+        // Count first: it gives the progress its total, and a backup that will not
+        // fit is refused before anything is written.
+        status().measuring = true;
+        plan.expected = plan.measure(&mut || !CANCEL.load(Ordering::Relaxed))?;
+        {
+            let mut status = status();
+            status.measuring = false;
+            status.total_bytes = plan.expected.bytes;
+        }
+        if let Some(free) = free_space(&destination) {
+            job::check_room(plan.expected, free)?;
+        }
         let (folder, totals) = plan.run_to_folder(&destination, &name, &protection, &mut report)?;
         Ok(Finished::Backup(BackupDone {
             folder: folder.display().to_string(),
@@ -590,6 +620,7 @@ pub fn wizard_start_restore(request: RestoreRequest) -> CommandResult<()> {
     };
     start(true, move || {
         let mut reader = job::open_folder(&folder, password_bytes(&password))?;
+        status().total_bytes = reader.begin().expected.bytes;
         let (mut saved_settings, mut saved_applications) = (None, None);
         let mut keep = |name: &str, bytes: &[u8]| {
             if name == preference_restore::DOCUMENT {
@@ -703,6 +734,9 @@ mod tests {
             .expect("a finished backup reports what it made");
         assert!(done.protected);
         assert_eq!((done.totals.files, done.totals.skipped), (2, 0));
+        // The job counted what it would carry before it started.
+        assert_eq!(status.total_bytes, done.totals.bytes);
+        assert!(!status.measuring);
         let folder = PathBuf::from(&done.folder);
         assert!(folder.starts_with(drive.path()));
         assert!(folder.join(FIRST_PART).is_file());
