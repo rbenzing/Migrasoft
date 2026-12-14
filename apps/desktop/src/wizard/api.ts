@@ -69,6 +69,8 @@ export interface BackupDone {
   /** Why no snapshot was used, when none was. */
   snapshot_note: string;
   protected: boolean;
+  /** True if the backup was read back from the drive and found whole; false if that was skipped. */
+  checked: boolean;
   /** The names of the top-level folders, in the order the skipped items number them. */
   roots: string[];
   totals: Totals;
@@ -114,6 +116,8 @@ export interface Status {
   current: string;
   /** True while a backup counts what it will carry, before it writes anything. */
   measuring: boolean;
+  /** True while a finished backup is read back from the drive to check it. */
+  checking: boolean;
   /** Bytes the job expects to handle, or 0 if that is not known. */
   total_bytes: number;
   /** Set while this PC waits to receive, and until the transfer ends. */
@@ -135,6 +139,8 @@ export interface FoundPc {
 export interface ReceiveRequest {
   targets: (string | null)[];
   replace_existing: boolean;
+  /** Put application data back even where a file is already there. */
+  replace_application_data: boolean;
   settings: boolean;
 }
 
@@ -167,6 +173,8 @@ export interface RestoreRequest {
   password: string | null;
   targets: (string | null)[];
   replace_existing: boolean;
+  /** Put application data back even where a file is already there. */
+  replace_application_data: boolean;
   settings: boolean;
 }
 

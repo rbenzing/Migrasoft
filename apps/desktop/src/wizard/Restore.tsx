@@ -13,6 +13,7 @@ const RECEIVE_STEPS = ['Connect', 'Contents', 'Restore'];
 interface Choice {
   targets: (string | null)[];
   replace_existing: boolean;
+  replace_application_data: boolean;
   settings: boolean;
 }
 
@@ -278,7 +279,25 @@ function Contents(props: {
   };
   const [targets, setTargets] = useState<(string | null)[]>(info.roots.map(usual));
   const [replace, setReplace] = useState(false);
+  // Application data is put back over what a freshly installed application
+  // made for itself, unless the user says otherwise: carrying it is the point.
+  const [replaceData, setReplaceData] = useState(true);
+  const carriesData = info.applications.some(app => app.data.length > 0);
   const [settings, setSettings] = useState(info.settings !== null);
+  const [elevating, setElevating] = useState('');
+  // A profile in the backup whose namesake here belongs to someone else.
+  const locked = !overview.elevated && info.roots.some(root =>
+    root.kind === 'profile' && overview.profiles.some(p => !p.current && p.name.toLowerCase() === root.label.toLowerCase()));
+  const elevate = async () => {
+    setElevating('');
+    try {
+      if (!(await api.restartAsAdministrator())) {
+        setElevating('Windows did not give administrator rights, so only your own profile can be restored into.');
+      }
+    } catch (failed) {
+      setElevating(message(failed));
+    }
+  };
   const [problem, setProblem] = useState('');
   const setTarget = (index: number, target: string | null) =>
     setTargets(now => now.map((t, i) => (i === index ? target : t)));
@@ -290,6 +309,7 @@ function Contents(props: {
       await props.start({
         targets: targets.map(t => (t === '' ? null : t)),
         replace_existing: replace,
+        replace_application_data: replaceData,
         settings,
       });
     } catch (failed) {
@@ -354,6 +374,17 @@ function Contents(props: {
               );
             })}
           </ul>
+          {locked && (
+            <div className="inline-action">
+              <p className="hint">
+                {overview.can_elevate
+                  ? "Putting files into another person's profile needs administrator rights. After the restart, open the backup again."
+                  : "Putting files into another person's profile needs administrator rights. Sign in to Windows as an administrator and start Migrasoft there."}
+              </p>
+              {overview.can_elevate && <button onClick={elevate}>Restart as administrator</button>}
+            </div>
+          )}
+          <Problem>{elevating}</Problem>
         </fieldset>
         <div className="stack">
           <fieldset className="panel">
@@ -372,6 +403,18 @@ function Contents(props: {
                 <small>The file on this PC is overwritten.</small>
               </span>
             </label>
+            {carriesData && (
+              <label className="check">
+                <input type="checkbox" checked={replaceData} onChange={e => setReplaceData(e.target.checked)} />
+                <span>
+                  <strong>Always put application data back</strong>
+                  <small>
+                    An application installed here has already made its own empty data. Yours from the
+                    old PC replaces it.
+                  </small>
+                </span>
+              </label>
+            )}
           </fieldset>
           <fieldset className="panel">
             <legend>Also in this backup</legend>

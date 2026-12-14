@@ -264,3 +264,26 @@ fn a_finished_backup_whose_folder_cannot_be_renamed_is_kept_and_named() {
     let report = restore_to(&drive.path().join("Backup"), new_pc.path());
     assert_eq!(report.files, 1);
 }
+
+#[test]
+fn a_file_named_like_a_device_but_with_an_extension_is_carried() {
+    let (pc, drive, new_pc) = (
+        tempfile::tempdir().unwrap(),
+        tempfile::tempdir().unwrap(),
+        tempfile::tempdir().unwrap(),
+    );
+    // Source trees for other systems hold such names; Windows 11 treats them as files.
+    for name in ["aux.h", "nul.txt", "COM1.log"] {
+        fs::write(pc.path().join(name), name.as_bytes()).unwrap();
+    }
+    let (backup, totals) = back_up(pc.path(), drive.path());
+    assert_eq!(
+        (totals.files, totals.skipped),
+        (3, 0),
+        "{:?}",
+        totals.skipped_listed
+    );
+    let report = restore_to(&backup, new_pc.path());
+    assert_eq!((report.files, report.skipped), (3, 0));
+    assert_eq!(fs::read(new_pc.path().join("aux.h")).unwrap(), b"aux.h");
+}

@@ -63,6 +63,12 @@ export async function openWithMockIpc(page: Page, scenario: Scenario = {}) {
     let chose = 0;
     // The names of what the last backup carried, in the order it was asked for.
     let roots: string[] = [];
+    // A backup to a drive is read back for 0.9 seconds after it is written, unless that is skipped.
+    let skippedCheck = false;
+    const checkingNow = () => {
+      const elapsed = Date.now() - started;
+      return started > 0 && !restoring && !sentTo && !skippedCheck && elapsed >= 1800 && elapsed < 2700;
+    };
     const named = (request: { profiles: string[]; folders: string[] }) =>
       [...request.profiles, ...request.folders].map(path => path.split('\\').filter(Boolean).at(-1) ?? path);
     const info = {
@@ -138,20 +144,24 @@ export async function openWithMockIpc(page: Page, scenario: Scenario = {}) {
             throw 'The backup cannot be written inside C:\\, which is being backed up. Choose another drive.';
           }
           started = Date.now(); restoring = false; cancelled = false; waitingSince = 0; sentTo = '';
+          skippedCheck = false;
           roots = named(args?.request);
           return null;
         case 'wizard_start_restore':
           started = Date.now(); restoring = true; cancelled = false; waitingSince = 0;
           return null;
         case 'wizard_cancel':
-          cancelled = true;
+          // While a backup is being checked, stopping skips the check and keeps the backup.
+          if (checkingNow()) skippedCheck = true;
+          // A backup that has already finished has nothing left to stop.
+          else if (!(started > 0 && !restoring && !sentTo && Date.now() - started >= 1800)) cancelled = true;
           return null;
         case 'wizard_status': {
           const receiving = waitingSince
             ? { code: shownCode, addresses: ['192.168.1.20', '169.254.7.7'], connected: false }
             : null;
           const base = {
-            restoring, files: 0, bytes: 0, current: '', measuring: false, total_bytes: 0,
+            restoring, files: 0, bytes: 0, current: '', measuring: false, checking: false, total_bytes: 0,
             receiving, incoming: null, choosing: false, message: '', backup: null, restore: null,
           };
           // Nothing has been started: the app asks once when its window opens.
@@ -179,6 +189,10 @@ export async function openWithMockIpc(page: Page, scenario: Scenario = {}) {
           if (scenario.outcome === 'failed') {
             return { ...base, state: 'failed', message: 'There is not enough space on the disk.' };
           }
+          if (checkingNow()) {
+            const part = (elapsed - 1800) / 900;
+            return { ...base, state: 'running', checking: true, files: Math.round(part * 48213), bytes: Math.round(part * 61_500_000_000), total_bytes: 61_500_000_000, current: 'Documents\\Taxes\\2025.pdf' };
+          }
           if (restoring) {
             return {
               ...base, state: 'done',
@@ -205,8 +219,8 @@ export async function openWithMockIpc(page: Page, scenario: Scenario = {}) {
             ? { snapshot: true, snapshot_note: '' }
             : { snapshot: false, snapshot_note: 'Migrasoft was not started as administrator.' };
           const carried = scenario.elevated ? { ...totals, skipped: 1, skipped_listed: [totals.skipped_listed[1]] } : totals;
-          if (sentTo) return { ...base, state: 'done', backup: { folder: '', sent_to: sentTo, protected: true, ...snapshot, roots, totals: carried } };
-          return { ...base, state: 'done', backup: { folder: 'E:\\Migrasoft Backup OLD-PC 2026-12-14', sent_to: null, protected: true, ...snapshot, roots, totals: carried } };
+          if (sentTo) return { ...base, state: 'done', backup: { folder: '', sent_to: sentTo, protected: true, checked: false, ...snapshot, roots, totals: carried } };
+          return { ...base, state: 'done', backup: { folder: 'E:\\Migrasoft Backup OLD-PC 2026-12-14', sent_to: null, protected: true, checked: !skippedCheck, ...snapshot, roots, totals: carried } };
         }
         default:
           throw `Unexpected command ${cmd}`;

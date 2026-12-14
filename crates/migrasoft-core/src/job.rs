@@ -352,6 +352,26 @@ pub fn backup_name(computer: &str, created: u64) -> String {
     format!("Migrasoft Backup {computer} {year:04}-{month:02}-{day:02}")
 }
 
+/// Reads the backup in `folder` back from the drive, from its first byte to
+/// its last, and checks that every file in it is whole and that it holds what
+/// `written` says was put into it. A drive that loses or changes what is
+/// written to it, as failing and counterfeit USB sticks do, is found here
+/// and not on the new PC. `progress` returns false to cancel.
+pub fn check_folder(
+    folder: &Path,
+    password: Option<&[u8]>,
+    written: &Totals,
+    progress: &mut dyn FnMut(&Progress) -> bool,
+) -> Result<()> {
+    let read = backup::verify(&mut open_folder(folder, password)?, progress)?;
+    if read != *written {
+        return Err(Error::Damaged(
+            "the backup read back from the drive is not the one that was written",
+        ));
+    }
+    Ok(())
+}
+
 /// Opens the backup in `folder` for reading.
 pub fn open_folder(folder: &Path, password: Option<&[u8]>) -> Result<BackupReader<FolderSource>> {
     BackupReader::open(FolderSource::new(folder), password)
@@ -737,7 +757,7 @@ mod tests {
             .unwrap();
         assert!(!folder_needs_password(&folder).unwrap());
         assert_eq!(
-            verify(&mut open_folder(&folder, None).unwrap()).unwrap(),
+            verify(&mut open_folder(&folder, None).unwrap(), &mut |_| true).unwrap(),
             totals
         );
     }
@@ -766,7 +786,11 @@ mod tests {
             .unwrap();
         let again = plan.run_to_folder(drive.path(), "Backup", &Protection::None, &mut |_| true);
         assert!(matches!(again, Err(Error::Invalid(_))));
-        verify(&mut open_folder(&drive.path().join("Backup"), None).unwrap()).unwrap();
+        verify(
+            &mut open_folder(&drive.path().join("Backup"), None).unwrap(),
+            &mut |_| true,
+        )
+        .unwrap();
     }
 
     #[test]
@@ -849,5 +873,49 @@ mod tests {
         assert!(matches!(inside, Err(Error::Invalid(_))));
         assert!(!alice.join("Documents/Backup").exists());
         assert!(!alice.join("Documents/Backup.partial").exists());
+    }
+
+    #[test]
+    fn a_backup_read_back_from_the_drive_is_found_whole_or_found_out() {
+        let (pc, drive) = (tempfile::tempdir().unwrap(), tempfile::tempdir().unwrap());
+        let alice = profile(pc.path());
+        fs::write(alice.join("Documents/big.bin"), vec![5u8; 600_000]).unwrap();
+        let password = Protection::Password(b"correct horse");
+        let (folder, written) = plan(vec![source(RootKind::Profile, "Alice", &alice)], &[])
+            .run_to_folder(drive.path(), "Backup", &password, &mut |_| true)
+            .unwrap();
+
+        let mut seen = Vec::new();
+        check_folder(&folder, Some(b"correct horse"), &written, &mut |p| {
+            seen.push((p.files, p.bytes));
+            true
+        })
+        .unwrap();
+        assert_eq!(seen.last(), Some(&(written.files, written.bytes)));
+
+        // Stopped part-way: the backup is neither passed nor failed.
+        let stopped = check_folder(&folder, Some(b"correct horse"), &written, &mut |p| {
+            p.bytes < 300_000
+        });
+        assert!(matches!(stopped, Err(Error::Cancelled)));
+
+        // Not the backup that was written: the counts differ.
+        let mut other = written.clone();
+        other.files += 1;
+        assert!(matches!(
+            check_folder(&folder, Some(b"correct horse"), &other, &mut |_| true),
+            Err(Error::Damaged(_))
+        ));
+
+        // A drive that gave back one wrong byte.
+        let part = folder.join("backup-0001.msb");
+        let mut bytes = fs::read(&part).unwrap();
+        let middle = bytes.len() / 2;
+        bytes[middle] ^= 1;
+        fs::write(&part, bytes).unwrap();
+        assert!(matches!(
+            check_folder(&folder, Some(b"correct horse"), &written, &mut |_| true),
+            Err(Error::Damaged(_))
+        ));
     }
 }

@@ -57,6 +57,10 @@ pub struct BackupDone {
     /// Why no snapshot was used, when none was.
     snapshot_note: String,
     protected: bool,
+    /// True if the backup was read back from the drive and found whole. False if
+    /// the user skipped that check. Always false for a backup sent to another PC,
+    /// which checks each file as it arrives.
+    checked: bool,
     /// The names of the top-level folders, in the order the skipped items number them.
     roots: Vec<String>,
     totals: Totals,
@@ -98,6 +102,8 @@ pub struct Status {
     current: String,
     /// True while a backup is counting what it will carry, before it writes anything.
     measuring: bool,
+    /// True while a finished backup is read back from the drive to check it.
+    checking: bool,
     /// Bytes the job expects to handle, or 0 if that is not known.
     total_bytes: u64,
     /// Set while this PC waits to receive, and until the transfer ends.
@@ -228,6 +234,7 @@ fn start(
         }
         status.current.clear();
         status.measuring = false;
+        status.checking = false;
         status.choosing = false;
     });
     Ok(())
@@ -575,10 +582,25 @@ fn snapshot_for(plan: &mut Plan) -> (Option<migrasoft_winfs::snapshot::Snapshot>
     });
     match taken {
         Ok(snapshot) => {
+            // A folder on a drive that cannot be snapshotted comes back as it
+            // is, and is read where it lives.
+            let mut live = Vec::new();
             for (source, inside) in plan.sources.iter_mut().zip(snapshot.folders()) {
-                source.read_from = Some(inside.clone());
+                if *inside == source.path {
+                    live.push(source.label.clone());
+                } else {
+                    source.read_from = Some(inside.clone());
+                }
             }
-            (Some(snapshot), String::new())
+            let note = if live.is_empty() {
+                String::new()
+            } else {
+                format!(
+                    "Not {}: Windows cannot snapshot the drive it is on, so a file open in another program there was skipped.",
+                    live.join(", ")
+                )
+            };
+            (Some(snapshot), note)
         }
         Err(error) => (None, error.to_string()),
     }
@@ -589,27 +611,25 @@ fn snapshot_for(_: &mut Plan) -> (Option<()>, String) {
     (None, "Snapshots are a Windows feature.".into())
 }
 
-/// Fails if the snapshot the backup was read from ended before the backup did:
-/// everything read after that was missing, and only listed as skipped.
+/// Removes the snapshot and says whether one was used. Fails if it did not
+/// last as long as the backup: everything read after it ended was missing, and
+/// only listed as skipped.
 #[cfg(windows)]
-fn snapshot_held(
-    snapshot: &mut Option<migrasoft_winfs::snapshot::Snapshot>,
-) -> Result<(), Stopped> {
-    if let Some(snapshot) = snapshot
-        && !snapshot.alive()
-    {
-        return Err(Stopped::Failed(
-            "The Windows snapshot ended before the backup did, so files would be missing from it. \
+fn snapshot_held(snapshot: Option<migrasoft_winfs::snapshot::Snapshot>) -> Result<bool, Stopped> {
+    let Some(snapshot) = snapshot else {
+        return Ok(false);
+    };
+    snapshot.finish().map(|()| true).map_err(|error| {
+        Stopped::Failed(format!(
+            "The Windows snapshot ended before the backup did, so files would be missing from it ({error}). \
              Nothing was kept. Start the backup again."
-                .into(),
-        ));
-    }
-    Ok(())
+        ))
+    })
 }
 
 #[cfg(not(windows))]
-fn snapshot_held(_: &mut Option<()>) -> Result<(), Stopped> {
-    Ok(())
+fn snapshot_held(_: Option<()>) -> Result<bool, Stopped> {
+    Ok(false)
 }
 
 fn root_names(plan: &Plan) -> Vec<String> {
@@ -680,19 +700,20 @@ pub fn wizard_start_send(
         // The new PC waits, for as long as the counting takes, for the backup to start.
         let outgoing = transfer::connect(address, &code)?;
         cancel_ends(outgoing.stopper())?;
-        let (mut snapshot, snapshot_note) = snapshot_for(&mut plan);
+        let (snapshot, snapshot_note) = snapshot_for(&mut plan);
         measure(&mut plan)?;
         let protection = Protection::Key(outgoing.key());
         let totals = plan.run(outgoing.sink()?, &protection, &mut report)?;
-        // Checked before the new PC is told that this was everything.
-        snapshot_held(&mut snapshot)?;
+        // Checked before the old PC waits to hear that this was everything.
+        let from_snapshot = snapshot_held(snapshot)?;
         outgoing.finish()?;
         Ok(Finished::Backup(BackupDone {
             folder: String::new(),
             sent_to: Some(address.ip().to_string()),
-            snapshot: snapshot.is_some(),
+            snapshot: from_snapshot,
             snapshot_note,
             protected: true,
+            checked: false,
             roots: root_names(&plan),
             totals,
         }))
@@ -734,7 +755,7 @@ pub fn wizard_start_backup(request: BackupRequest) -> CommandResult<()> {
             Some(password) => Protection::Password(password.as_bytes()),
             None => Protection::None,
         };
-        let (mut snapshot, snapshot_note) = snapshot_for(&mut plan);
+        let (snapshot, snapshot_note) = snapshot_for(&mut plan);
         // Count first: it gives the progress its total, and a backup that will not
         // fit is refused before anything is written.
         measure(&mut plan)?;
@@ -742,21 +763,50 @@ pub fn wizard_start_backup(request: BackupRequest) -> CommandResult<()> {
             job::check_room(plan.expected, free)?;
         }
         let (folder, totals) = plan.run_to_folder(&destination, &name, &protection, &mut report)?;
-        if let Err(lost) = snapshot_held(&mut snapshot) {
+        let from_snapshot = snapshot_held(snapshot).inspect_err(|_| {
             // A backup with files missing must not look like a whole one.
             let _ = job::remove_parts(&folder);
-            return Err(lost);
-        }
+        })?;
+        let checked = read_back(&folder, password_bytes(&password), &totals)?;
         Ok(Finished::Backup(BackupDone {
             folder: folder.display().to_string(),
             sent_to: None,
-            snapshot: snapshot.is_some(),
+            snapshot: from_snapshot,
             snapshot_note,
             protected: password.is_some(),
+            checked,
             roots: root_names(&plan),
             totals,
         }))
     })
+}
+
+/// Reads a backup that has just been written back from its drive. Returns true
+/// if it is whole and false if the user skipped the check. A backup the drive
+/// does not give back as written is removed: it could not be restored.
+fn read_back(folder: &Path, password: Option<&[u8]>, written: &Totals) -> Result<bool, Stopped> {
+    {
+        let mut status = status();
+        status.checking = true;
+        status.files = 0;
+        status.bytes = 0;
+        status.total_bytes = written.bytes;
+    }
+    match job::check_folder(folder, password, written, &mut report) {
+        Ok(()) => Ok(true),
+        // Stopping here skips the check and keeps the backup, which is complete.
+        Err(backup::Error::Cancelled) => {
+            CANCEL.store(false, Ordering::Relaxed);
+            Ok(false)
+        }
+        Err(error) => {
+            let _ = job::remove_parts(folder);
+            Err(Stopped::Failed(format!(
+                "The backup was written, but the drive did not give it back whole: {error} \
+                 It was removed. Try again, and if it happens again use another drive."
+            )))
+        }
+    }
 }
 
 /// A backup found on a drive.
@@ -889,7 +939,33 @@ pub struct RestoreRequest {
     /// nothing to leave it out.
     targets: Vec<Option<String>>,
     replace_existing: bool,
+    /// What to do with application data that is already on this PC.
+    replace_application_data: bool,
     settings: bool,
+}
+
+/// What to do with a file that is already on this PC: one answer for the
+/// user's own files, another for application data.
+#[derive(Debug, Clone, Copy)]
+struct IfThere {
+    files: Existing,
+    application_data: Existing,
+}
+
+impl IfThere {
+    fn new(replace_files: bool, replace_application_data: bool) -> Self {
+        let existing = |replace| {
+            if replace {
+                Existing::Replace
+            } else {
+                Existing::Keep
+            }
+        };
+        Self {
+            files: existing(replace_files),
+            application_data: existing(replace_application_data),
+        }
+    }
 }
 
 /// Checks the destinations against the backup and this PC, and creates the
@@ -950,7 +1026,7 @@ fn restore_from<S: backup::Source>(
     reader: &mut backup::BackupReader<S>,
     documents: Vec<Document>,
     targets: &[Option<PathBuf>],
-    existing: Existing,
+    if_there: IfThere,
     apply_settings: bool,
 ) -> backup::Result<RestoreDone> {
     let mut documents = documents;
@@ -961,7 +1037,22 @@ fn restore_from<S: backup::Source>(
         });
     };
     let target = |root: u32| targets.get(root as usize).cloned().flatten();
-    let report = backup::restore(reader, &target, existing, &mut keep, &mut report)?;
+    // A profile's application data is what lies in its AppData folder.
+    let profiles: Vec<bool> = reader
+        .begin()
+        .roots
+        .iter()
+        .map(|root| root.kind == RootKind::Profile)
+        .collect();
+    let existing = |entry: &backup::Entry| {
+        let in_profile = profiles.get(entry.root as usize).copied().unwrap_or(false);
+        if in_profile && entry.path[0].eq_ignore_ascii_case("AppData") {
+            if_there.application_data
+        } else {
+            if_there.files
+        }
+    };
+    let report = backup::restore_with(reader, &target, &existing, &mut keep, &mut report)?;
 
     let document = |name: &str| documents.iter().find(|d| d.name == name);
     let applied = document(preference_restore::DOCUMENT)
@@ -994,14 +1085,6 @@ fn restore_from<S: backup::Source>(
     })
 }
 
-fn existing(replace: bool) -> Existing {
-    if replace {
-        Existing::Replace
-    } else {
-        Existing::Keep
-    }
-}
-
 #[tauri::command]
 pub async fn wizard_start_restore(request: RestoreRequest) -> CommandResult<()> {
     // Opening a protected backup takes a moment of hard work for its key.
@@ -1030,7 +1113,7 @@ fn start_restore(request: RestoreRequest) -> CommandResult<()> {
             &mut reader,
             Vec::new(),
             &targets,
-            existing(request.replace_existing),
+            IfThere::new(request.replace_existing, request.replace_application_data),
             request.settings,
         )?;
         Ok(Finished::Restore(Box::new(done)))
@@ -1040,7 +1123,7 @@ fn start_restore(request: RestoreRequest) -> CommandResult<()> {
 /// What the user chose to do with an arriving backup.
 struct Choice {
     targets: Vec<Option<PathBuf>>,
-    existing: Existing,
+    if_there: IfThere,
     settings: bool,
 }
 
@@ -1101,7 +1184,7 @@ fn receive(listener: transfer::Listener, code: &str) -> Result<Finished, Stopped
         &mut reader,
         documents,
         &choice.targets,
-        choice.existing,
+        choice.if_there,
         choice.settings,
     )?;
     // Everything is restored whether or not the old PC hears of it: if it has
@@ -1146,6 +1229,7 @@ pub fn wizard_start_receive() -> CommandResult<()> {
 pub struct ReceiveRequest {
     targets: Vec<Option<String>>,
     replace_existing: bool,
+    replace_application_data: bool,
     settings: bool,
 }
 
@@ -1158,7 +1242,7 @@ pub fn wizard_continue_receive(request: ReceiveRequest) -> CommandResult<()> {
     let targets = restore_targets(&roots, &request.targets)?;
     *locked(&CHOICE) = Some(Choice {
         targets,
-        existing: existing(request.replace_existing),
+        if_there: IfThere::new(request.replace_existing, request.replace_application_data),
         settings: request.settings,
     });
     Ok(())
@@ -1231,6 +1315,7 @@ mod tests {
         let choice = |target: &Path| ReceiveRequest {
             targets: vec![Some(target.display().to_string())],
             replace_existing: false,
+            replace_application_data: true,
             settings: true,
         };
         assert!(wizard_continue_receive(choice(new_pc.path())).is_err());
@@ -1287,6 +1372,7 @@ mod tests {
         let wrong = ReceiveRequest {
             targets: Vec::new(),
             replace_existing: false,
+            replace_application_data: true,
             settings: false,
         };
         assert!(wizard_continue_receive(wrong).is_err());
@@ -1379,6 +1465,8 @@ mod tests {
         // The test program is not the app, so it cannot be its own snapshot worker:
         // either the app is not elevated, or the worker did not start. Both say why.
         assert!(!done.snapshot && !done.snapshot_note.is_empty());
+        // It was read back from the "drive" after it was written.
+        assert!(done.checked);
         assert_eq!((done.totals.files, done.totals.skipped), (2, 0));
         // The job counted what it would carry before it started.
         assert_eq!(status.total_bytes, done.totals.bytes);
@@ -1416,6 +1504,7 @@ mod tests {
             password: Some(password.into()),
             targets,
             replace_existing: false,
+            replace_application_data: true,
             settings: true,
         };
         // The wrong password, and choices that do not match the backup, start nothing.

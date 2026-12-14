@@ -93,7 +93,7 @@ export function useJob(running: boolean) {
       } catch (failed) {
         if (current) {
           setStatus({
-            state: 'failed', restoring: false, files: 0, bytes: 0, current: '', measuring: false,
+            state: 'failed', restoring: false, files: 0, bytes: 0, current: '', measuring: false, checking: false,
             total_bytes: 0, receiving: null, incoming: null, choosing: false,
             message: message(failed), backup: null, restore: null,
           });

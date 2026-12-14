@@ -50,7 +50,11 @@ fn a_file_held_open_by_another_program_is_read_from_a_snapshot() {
         "it is still in use where it lives"
     );
 
-    drop(snapshot);
+    // The worker ends cleanly only if the snapshot lasted and Windows was told
+    // that the backup succeeded.
+    snapshot
+        .finish()
+        .expect("the snapshot lasted and was removed");
     assert!(
         fs::read(inside.join("open.db")).is_err(),
         "the snapshot is removed"

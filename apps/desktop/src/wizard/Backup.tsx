@@ -199,7 +199,7 @@ export function Backup(props: { overview: Overview; onExit: () => void }) {
       <Step
         title="Where should the backup go?"
         lead={overview.elevated
-          ? 'Files that are open in other programs are read from a Windows snapshot, so they are included.'
+          ? 'Files that are open in other programs are read from a Windows snapshot, so they are included. That works for folders on built-in drives, not on a USB stick or a network drive.'
           : 'Close your other applications first: a file that is open in another program is skipped. To include open files, start Migrasoft as administrator.'}
         actions={<>
           {back}
@@ -466,7 +466,7 @@ function DestinationStep(props: {
                 />
                 <span>
                   <strong>
-                    {drive.label || (drive.removable ? 'Removable drive' : 'Local drive')} ({drive.root.slice(0, 2)})
+                    {drive.label || (drive.removable ? 'Removable drive' : 'Drive')} ({drive.root.slice(0, 2)})
                   </strong>
                   <small>
                     {size(drive.free)} free of {size(drive.total)}
@@ -525,7 +525,11 @@ function DestinationStep(props: {
 
 /** What happened to files that other programs had open. */
 function filesInUse(done: BackupDone): string {
-  if (done.snapshot) return 'Read from a Windows snapshot, so files open in other programs are included.';
+  if (done.snapshot) {
+    // The note names any folder whose drive could not be snapshotted.
+    const except = done.snapshot_note ? ` ${done.snapshot_note}` : '';
+    return `Read from a Windows snapshot, so files open in other programs are included.${except}`;
+  }
   const why = done.snapshot_note ? ` (${done.snapshot_note.replace(/\.$/, '')})` : '';
   return done.totals.skipped > 0
     ? `Not read from a Windows snapshot${why}. A file that was open in another program is in the skipped list below.`
@@ -630,6 +634,31 @@ function BackupRun(props: {
   const roots = status?.backup?.roots ?? [];
 
   const toPc = props.toPc;
+  // Stopping while the backup is checked skips the check; the button says so,
+  // and is ready again when the check begins.
+  const checking = status?.state === 'running' && status.checking;
+  useEffect(() => setCancelling(false), [checking]);
+  if (checking) {
+    return (
+      <Step
+        title="Checking the backup"
+        lead="The backup is written. It is now read back from the drive to make sure all of it is there. Keep the drive plugged in."
+        actions={
+          <button
+            disabled={cancelling}
+            onClick={() => {
+              setCancelling(true);
+              void api.cancel();
+            }}
+          >
+            {cancelling ? 'Skipping…' : 'Skip the check'}
+          </button>
+        }
+      >
+        <Running status={status} verb="Checking" />
+      </Step>
+    );
+  }
   if (!status || status.state === 'running') {
     return (
       <Step
@@ -688,6 +717,11 @@ function BackupRun(props: {
           </Fact>
           <Fact label="Protection">
             {status.backup.protected ? 'Encrypted with your password' : 'Not encrypted'}
+          </Fact>
+          <Fact label="Checked">
+            {status.backup.checked
+              ? 'Read back from the drive and found whole.'
+              : 'Not checked: you skipped the check. A fault in the drive would only show on the new PC.'}
           </Fact>
           <Fact label="Files in use">{filesInUse(status.backup)}</Fact>
         </dl>

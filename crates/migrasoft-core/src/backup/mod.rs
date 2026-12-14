@@ -23,7 +23,9 @@ pub use stream::{
     FolderSink, FolderSource, PART_BYTES, Protection, Sink, Source, StreamSink, StreamSource,
     folder_needs_password, is_part_name,
 };
-pub use tree::{Existing, Progress, RestoreReport, Size, add_tree, measure, restore, verify};
+pub use tree::{
+    Existing, Progress, RestoreReport, Size, add_tree, measure, restore, restore_with, verify,
+};
 
 use std::{fmt, io};
 

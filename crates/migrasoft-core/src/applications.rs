@@ -473,12 +473,27 @@ pub fn from_document(bytes: &[u8]) -> Option<Vec<Application>> {
     (saved.schema == 1).then_some(saved.applications)
 }
 
-/// The applications from a backup that are not installed here, by name.
+/// An application's name without the version numbers some put in it, in lower
+/// case: "7-Zip 24.08 (x64)" and "7-Zip 25.01 (x64)" are the same product.
+fn product(name: &str) -> String {
+    let version = |word: &str| {
+        let word = word.trim_start_matches(['v', 'V']);
+        word.contains('.') && word.chars().all(|c| c.is_ascii_digit() || c == '.')
+    };
+    name.split_whitespace()
+        .filter(|word| !version(word))
+        .collect::<Vec<_>>()
+        .join(" ")
+        .to_lowercase()
+}
+
+/// The applications from a backup that are not installed here. A newer or
+/// older version of the same product counts as installed.
 pub fn to_reinstall<'a>(saved: &'a [Application], here: &[Installed]) -> Vec<&'a Application> {
-    let present: BTreeSet<String> = here.iter().map(|i| i.name.to_lowercase()).collect();
+    let present: BTreeSet<String> = here.iter().map(|i| product(&i.name)).collect();
     saved
         .iter()
-        .filter(|a| !present.contains(&a.installed.name.to_lowercase()))
+        .filter(|a| !present.contains(&product(&a.installed.name)))
         .collect()
 }
 
@@ -888,6 +903,35 @@ mod tests {
         // Found in another profile, and Firefox's publisher folder is not taken with it.
         assert_eq!(data(3), ["AppData/Roaming/Thunderbird"]);
         assert!(data(4).is_empty());
+    }
+
+    #[test]
+    fn another_version_of_the_same_product_is_not_listed_to_install_again() {
+        let saved: Vec<Application> = [
+            "7-Zip 24.08 (x64)",
+            "Python 3.12.1 (64-bit)",
+            "Microsoft 365",
+            "Notepad++ v8.6.2",
+            "Blender",
+        ]
+        .iter()
+        .map(|name| Application {
+            installed: app(name, ""),
+            data: Vec::new(),
+        })
+        .collect();
+        let here = [
+            app("7-Zip 25.01 (x64)", ""),
+            app("python 3.13.0 (64-bit)", ""),
+            app("Notepad++ 8.7", ""),
+            // A different product, however close the name.
+            app("Microsoft 365 Copilot", ""),
+        ];
+        let missing: Vec<&str> = to_reinstall(&saved, &here)
+            .iter()
+            .map(|a| a.installed.name.as_str())
+            .collect();
+        assert_eq!(missing, ["Microsoft 365", "Blender"]);
     }
 
     #[test]

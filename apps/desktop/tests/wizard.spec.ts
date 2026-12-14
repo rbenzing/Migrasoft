@@ -1,5 +1,6 @@
 import { expect, test, type Page } from '@playwright/test';
 import { lastCall, openWithMockIpc } from './mock-ipc';
+import { openScreen, screens } from './screens';
 
 // Dates are shown in the user's time zone; the tests fix one so the expected text is stable.
 test.use({ timezoneId: 'UTC', locale: 'en-US' });
@@ -38,7 +39,11 @@ test.describe('back up', () => {
     await expect(page.getByRole('status')).toContainText('% · ');
     await expect(page.getByRole('status')).toContainText('of 57.3 GB');
     await expect(page.getByRole('progressbar', { name: 'Backing up progress' })).toBeVisible();
+    // Written, then read back from the drive.
+    await expect(page.getByRole('heading', { name: 'Checking the backup' })).toBeVisible();
+    await expect(page.getByRole('progressbar', { name: 'Checking progress' })).toBeVisible();
     await expect(page.getByRole('heading', { name: 'The backup is complete' })).toBeVisible();
+    await expect(page.getByText('Read back from the drive and found whole.')).toBeVisible();
     await expect(page.getByText('E:\\Migrasoft Backup OLD-PC 2026-12-14')).toBeVisible();
     await expect(page.getByText('48,213 files in 3,120 folders, 57.3 GB')).toBeVisible();
     await expect(page.getByText('Encrypted with your password')).toBeVisible();
@@ -217,6 +222,18 @@ test.describe('back up', () => {
     await expect(page.getByRole('heading', { name: 'Where should the backup go?' })).toBeVisible();
   });
 
+  test('the check of a written backup can be skipped, and the result says it was', async ({ page }) => {
+    await openWithMockIpc(page);
+    await toDestination(page);
+    await page.getByRole('radio', { name: /SANDISK/ }).check();
+    await page.getByRole('checkbox', { name: /Protect the backup with a password/ }).uncheck();
+    await page.getByRole('button', { name: 'Start backup' }).click();
+    await page.getByRole('button', { name: 'Skip the check' }).click();
+    await expect(page.getByRole('heading', { name: 'The backup is complete' })).toBeVisible();
+    await expect(page.getByText('Not checked: you skipped the check.')).toBeVisible();
+    await expect(page.getByText('Read back from the drive and found whole.')).toHaveCount(0);
+  });
+
   test('a running backup can be stopped', async ({ page }) => {
     await openWithMockIpc(page);
     await toDestination(page);
@@ -314,6 +331,7 @@ test.describe('receive from another PC', () => {
     expect((await lastCall(page, 'wizard_continue_receive')).request).toEqual({
       targets: ['C:\\Users\\Ann', null],
       replace_existing: false,
+      replace_application_data: true,
       settings: true,
     });
     // Asked to listen once, however often the screen was drawn.
@@ -349,6 +367,8 @@ test.describe('restore', () => {
     // Ann is signed in. Ben's profile exists here but needs administrator rights, so it starts left out.
     await expect(page.getByRole('checkbox', { name: /Ann/ })).toBeChecked();
     await expect(page.getByRole('checkbox', { name: /Ben/ })).not.toBeChecked();
+    await expect(page.getByText("Putting files into another person's profile needs administrator rights.")).toBeVisible();
+    await expect(page.getByRole('button', { name: 'Restart as administrator' })).toBeVisible();
     await page.getByRole('button', { name: 'Start restore' }).click();
     await expect(page.getByRole('heading', { name: 'The restore is complete' })).toBeVisible();
     expect((await lastCall(page, 'wizard_start_restore')).request.targets).toEqual(['C:\\Users\\Ann', null, 'D:\\Projects']);
@@ -407,6 +427,7 @@ test.describe('restore', () => {
       password: 'correct horse',
       targets: ['C:\\Users\\Ann', 'D:\\Projects'],
       replace_existing: false,
+      replace_application_data: true,
       settings: true,
     });
   });
@@ -421,6 +442,8 @@ test.describe('restore', () => {
     await page.getByRole('checkbox', { name: /Ann/ }).uncheck();
     await page.getByLabel('Put into').fill('D:\\Restored Projects');
     await page.getByRole('radio', { name: /Replace it with the one from the backup/ }).check();
+    await expect(page.getByRole('checkbox', { name: /Always put application data back/ })).toBeChecked();
+    await page.getByRole('checkbox', { name: /Always put application data back/ }).uncheck();
     await page.getByRole('checkbox', { name: /Apply Windows settings/ }).uncheck();
     await page.getByRole('button', { name: 'Start restore' }).click();
     await expect(page.getByRole('heading', { name: 'The restore is complete' })).toBeVisible();
@@ -431,6 +454,7 @@ test.describe('restore', () => {
       password: null,
       targets: [null, 'D:\\Restored Projects'],
       replace_existing: true,
+      replace_application_data: false,
       settings: false,
     });
   });
@@ -468,26 +492,47 @@ test.describe('restore', () => {
   });
 });
 
-test('the window never scrolls at its default and minimum sizes', async ({ page }) => {
-  for (const viewport of [{ width: 1280, height: 800 }, { width: 1120, height: 720 }]) {
-    await page.setViewportSize(viewport);
-    await openWithMockIpc(page);
-    const fits = () => page.evaluate(() => {
-      const root = document.documentElement;
-      return root.scrollHeight <= root.clientHeight && root.scrollWidth <= root.clientWidth;
-    });
-    expect(await fits(), 'home').toBe(true);
-    await page.getByRole('button', { name: 'Back up this PC' }).click();
-    for (const step of ['profiles', 'applications', 'settings']) {
-      expect(await fits(), step).toBe(true);
-      // Every button stays inside the window.
-      const box = await page.getByRole('button', { name: 'Next' }).boundingBox();
-      expect(box!.y + box!.height, step).toBeLessThanOrEqual(viewport.height);
-      await next(page);
+/** What a window of this size does to the screen it shows. */
+async function layout(page: Page) {
+  return page.evaluate(() => {
+    const scrolls = (el: Element) => ['auto', 'scroll'].includes(getComputedStyle(el).overflowY);
+    // Content that is taller than its box and has no scroll bar is drawn over
+    // whatever comes next.
+    const spilling: string[] = [];
+    for (const el of document.querySelectorAll('main *')) {
+      if (getComputedStyle(el).display === 'inline' || el.clientHeight === 0) continue;
+      if (el.closest('.visually-hidden')) continue;
+      let scrolled = false;
+      for (let at: Element | null = el; at; at = at.parentElement) scrolled ||= scrolls(at);
+      if (!scrolled && el.scrollHeight > el.clientHeight + 1) spilling.push(`${el.tagName}.${el.className}`);
     }
-    expect(await fits(), 'destination').toBe(true);
-  }
-});
+    const root = document.documentElement;
+    const body = document.querySelector('.step-body');
+    const buttons = [...document.querySelectorAll('.step-actions button')].map(b => b.getBoundingClientRect());
+    return {
+      spilling,
+      windowScrolls: root.scrollHeight > root.clientHeight || root.scrollWidth > root.clientWidth,
+      bodyScrolls: body ? body.scrollHeight > body.clientHeight : false,
+      buttonsInside: buttons.every(b => b.top >= 0 && b.bottom <= innerHeight && b.right <= innerWidth),
+    };
+  });
+}
+
+for (const { name } of screens) {
+  test(`${name} fits the window without scrolling, and in a smaller one nothing is cut off`, async ({ page }) => {
+    await openScreen(page, name);
+    // The default size, and the smallest at which the page is promised not to scroll.
+    for (const size of [{ width: 1280, height: 800 }, { width: 1120, height: 720 }]) {
+      await page.setViewportSize(size);
+      expect(await layout(page), `${size.width}x${size.height}`).toEqual({ spilling: [], windowScrolls: false, bodyScrolls: false, buttonsInside: true });
+    }
+    // The smallest window the app allows, for a laptop screen that has no room
+    // for more. A step may scroll here, but its buttons stay in sight and
+    // nothing is drawn over anything else.
+    await page.setViewportSize({ width: 960, height: 600 });
+    expect(await layout(page)).toMatchObject({ spilling: [], windowScrolls: false, buttonsInside: true });
+  });
+}
 
 test('a job still running when the window opens is stopped before anything else is offered', async ({ page }) => {
   await openWithMockIpc(page, { alreadyRunning: true });

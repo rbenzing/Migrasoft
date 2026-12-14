@@ -16,8 +16,10 @@
         "title": "Migrasoft",
         "width": 1280,
         "height": 800,
-        "minWidth": 1120,
-        "minHeight": 720
+        "minWidth": 960,
+        "minHeight": 600,
+        "center": true,
+        "preventOverflow": true
       }
     ],
     "security": {

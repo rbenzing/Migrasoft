@@ -155,6 +155,35 @@ fn mark(_: &Path, _: &Entry) -> io::Result<()> {
     Ok(())
 }
 
+/// The dates a file or folder had on the old PC.
+fn times(entry: &Entry) -> FileTimes {
+    let mut times = FileTimes::new();
+    if let Some(modified) = system_time(entry.modified) {
+        times = times.set_modified(modified);
+    }
+    #[cfg(windows)]
+    if let Some(created) = system_time(entry.created) {
+        use std::os::windows::fs::FileTimesExt;
+        times = times.set_created(created);
+    }
+    times
+}
+
+/// Opens a folder so that its dates can be set.
+fn open_folder(folder: &Path) -> io::Result<File> {
+    let mut options = File::options();
+    #[cfg(windows)]
+    {
+        use std::os::windows::fs::OpenOptionsExt;
+        // FILE_WRITE_ATTRIBUTES, and FILE_FLAG_BACKUP_SEMANTICS, without which
+        // Windows opens only files.
+        options.access_mode(0x0100).custom_flags(0x0200_0000);
+    }
+    #[cfg(not(windows))]
+    options.read(true);
+    options.open(folder)
+}
+
 /// Adds everything under `base` to the backup, below root number `root`.
 ///
 /// `exclude` is asked about every path (as names below `base`); what it excludes
@@ -383,12 +412,30 @@ fn skip<S: Sink>(writer: &mut BackupWriter<S>, root: u32, path: &[String], reaso
     });
 }
 
-/// Reads a whole backup and checks every file against its digest, writing nothing.
-pub fn verify<S: Source>(reader: &mut BackupReader<S>) -> Result<Totals> {
+/// Reads a whole backup and checks every file against its digest, writing
+/// nothing. `progress` is called several times a second with how much has been
+/// read, and returns false to cancel.
+pub fn verify<S: Source>(
+    reader: &mut BackupReader<S>,
+    progress: &mut dyn FnMut(&Progress) -> bool,
+) -> Result<Totals> {
+    let mut update = Progress::default();
+    let mut read = 0u64;
     loop {
         match reader.next_item()? {
-            Item::File(_) => {
-                reader.read_file(&mut io::sink())?;
+            Item::File(entry) => {
+                update.current = entry.path.join("\\");
+                let whole = reader
+                    .read_file_with(&mut io::sink(), &mut |so_far| {
+                        update.bytes = read + so_far;
+                        progress(&update)
+                    })?
+                    .whole;
+                read = update.bytes;
+                update.files += u64::from(whole);
+                if !progress(&update) {
+                    return Err(Error::Cancelled);
+                }
             }
             Item::End(totals) => return Ok(totals),
             Item::Directory(_) | Item::Document { .. } => {}
@@ -412,8 +459,23 @@ pub fn restore<S: Source>(
     document: &mut dyn FnMut(&str, &[u8]),
     progress: &mut dyn FnMut(&Progress) -> bool,
 ) -> Result<RestoreReport> {
+    restore_with(reader, target, &|_| existing, document, progress)
+}
+
+/// As [`restore`], with `existing` asked about each file, so that different
+/// kinds of file can be treated differently when one is already there.
+pub fn restore_with<S: Source>(
+    reader: &mut BackupReader<S>,
+    target: &dyn Fn(u32) -> Option<PathBuf>,
+    existing: &dyn Fn(&Entry) -> Existing,
+    document: &mut dyn FnMut(&str, &[u8]),
+    progress: &mut dyn FnMut(&Progress) -> bool,
+) -> Result<RestoreReport> {
     let mut report = RestoreReport::default();
     let mut folders = Folders::default();
+    // The folders made here, with their dates: putting a file into a folder
+    // changes the folder's date, so the dates are set when everything is in.
+    let mut made: Vec<(PathBuf, FileTimes)> = Vec::new();
     // Bytes read from the backup so far.
     let mut read = 0u64;
     loop {
@@ -428,6 +490,7 @@ pub fn restore<S: Source>(
                         if created {
                             // How a folder looks is not worth failing its contents for.
                             let _ = mark(&folder, &entry);
+                            made.push((folder, times(&entry)));
                         }
                     }
                     Err(e) => skip_restore(&mut report, &entry, &e.to_string()),
@@ -449,7 +512,7 @@ pub fn restore<S: Source>(
                         &mut folders,
                         &base,
                         &entry,
-                        existing,
+                        existing(&entry),
                         &mut report,
                         &mut each_piece,
                     )?,
@@ -465,6 +528,10 @@ pub fn restore<S: Source>(
             }
             Item::Document { name, bytes } => document(&name, &bytes),
             Item::End(totals) => {
+                for (folder, times) in &made {
+                    // A date that cannot be set is no reason to call a restore failed.
+                    let _ = open_folder(folder).and_then(|f| f.set_times(*times));
+                }
                 report.backup = totals;
                 return Ok(report);
             }
@@ -588,19 +655,14 @@ fn write_partial<S: Source>(
     if !read.whole {
         return Ok(None);
     }
-    let mut times = FileTimes::new();
-    if let Some(modified) = system_time(entry.modified) {
-        times = times.set_modified(modified);
-    }
-    #[cfg(windows)]
-    if let Some(created) = system_time(entry.created) {
-        use std::os::windows::fs::FileTimesExt;
-        times = times.set_created(created);
-    }
-    // Not flushed to the drive file by file: that takes minutes for a profile's
-    // worth of small files. A date that cannot be set is not worth losing a
-    // file whose contents have just been checked.
-    let _ = file.set_times(times);
+    // A date that cannot be set is not worth losing a file whose contents have
+    // just been checked.
+    let _ = file.set_times(times(entry));
+    // On the drive before the file gets its name. Otherwise a power cut could
+    // leave a file with its name and the wrong contents, and a second restore
+    // that keeps what is already there would keep it. Measured at about half a
+    // millisecond a file on a laptop's drive: two minutes in 200,000 files.
+    file.sync_all().map_err(Failure::File)?;
     Ok(Some(read.bytes))
 }
 
@@ -715,6 +777,11 @@ mod tests {
             .unwrap()
             .set_times(FileTimes::new().set_modified(old))
             .unwrap();
+        // A folder with folders and files in it, which are restored after it.
+        open_folder(&source.path().join("Documents"))
+            .unwrap()
+            .set_times(FileTimes::new().set_modified(old))
+            .unwrap();
 
         let (bytes, totals) = back_up(source.path(), &everything);
         assert_eq!(
@@ -743,6 +810,14 @@ mod tests {
         assert_eq!(
             fs::metadata(d.join("top.txt")).unwrap().modified().unwrap(),
             old
+        );
+        assert_eq!(
+            fs::metadata(d.join("Documents"))
+                .unwrap()
+                .modified()
+                .unwrap(),
+            old,
+            "a folder keeps its date though files were put into it"
         );
         let leftovers = fs::read_dir(d).unwrap().filter(|e| {
             e.as_ref()
@@ -804,7 +879,7 @@ mod tests {
         );
 
         let mut r = BackupReader::open(FolderSource::new(parts.path()), Some(b"pw")).unwrap();
-        assert_eq!(verify(&mut r).unwrap(), totals);
+        assert_eq!(verify(&mut r, &mut |_| true).unwrap(), totals);
 
         let mut r = BackupReader::open(FolderSource::new(parts.path()), Some(b"pw")).unwrap();
         let target = |_| Some(destination.path().to_owned());
@@ -987,6 +1062,49 @@ mod tests {
                 ("applications".to_owned(), b"[1]".to_vec()),
                 ("settings".to_owned(), b"{}".to_vec())
             ]
+        );
+    }
+
+    #[test]
+    fn what_to_do_with_a_file_already_there_can_differ_from_file_to_file() {
+        let (source, destination) = (tempfile::tempdir().unwrap(), tempfile::tempdir().unwrap());
+        fs::create_dir_all(source.path().join("AppData/App")).unwrap();
+        fs::write(
+            source.path().join("AppData/App/state.db"),
+            b"from the old PC",
+        )
+        .unwrap();
+        fs::write(source.path().join("letter.txt"), b"from the old PC").unwrap();
+        let (bytes, _) = back_up(source.path(), &everything);
+
+        fs::create_dir_all(destination.path().join("AppData/App")).unwrap();
+        fs::write(destination.path().join("AppData/App/state.db"), b"fresh").unwrap();
+        fs::write(destination.path().join("letter.txt"), b"newer here").unwrap();
+        let mut r = BackupReader::open(StreamSource(&bytes[..]), None).unwrap();
+        let target = |_| Some(destination.path().to_owned());
+        let application_data = |entry: &Entry| {
+            if entry.path[0] == "AppData" {
+                Existing::Replace
+            } else {
+                Existing::Keep
+            }
+        };
+        let report = restore_with(
+            &mut r,
+            &target,
+            &application_data,
+            &mut |_, _| {},
+            &mut |_| true,
+        )
+        .unwrap();
+        assert_eq!((report.files, report.kept), (1, 1));
+        assert_eq!(
+            fs::read(destination.path().join("AppData/App/state.db")).unwrap(),
+            b"from the old PC"
+        );
+        assert_eq!(
+            fs::read(destination.path().join("letter.txt")).unwrap(),
+            b"newer here"
         );
     }
 

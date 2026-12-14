@@ -2,9 +2,7 @@ fn main() {
     // The snapshot requester is C++ because Windows offers snapshots only through COM interfaces.
     let requester = "vss/requester.cpp";
     println!("cargo:rerun-if-changed={requester}");
-    if std::env::var("CARGO_CFG_TARGET_OS").as_deref() != Ok("windows")
-        || std::env::var_os("CARGO_FEATURE_VSS_PRODUCTION").is_none()
-    {
+    if std::env::var("CARGO_CFG_TARGET_OS").as_deref() != Ok("windows") {
         return;
     }
     cc::Build::new()

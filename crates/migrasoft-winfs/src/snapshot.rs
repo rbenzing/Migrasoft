@@ -145,23 +145,29 @@ impl Snapshot {
         }
     }
 
-    /// True while the worker is running, which is for as long as the snapshot
-    /// exists. A worker that has ended, whoever ended it, took the snapshot
-    /// with it, and what was being read from the snapshot is no longer there.
-    pub fn alive(&mut self) -> bool {
-        matches!(self.worker.try_wait(), Ok(None))
+    /// Removes the snapshot and says whether it lasted until now. It did not
+    /// if the worker was ended by someone, or if Windows removed the snapshot
+    /// itself, as it does when the drive runs out of room for it: what was
+    /// read from it after that was not there.
+    pub fn finish(mut self) -> io::Result<()> {
+        if !matches!(self.worker.try_wait(), Ok(None)) {
+            return Err(io::Error::other(
+                "the snapshot worker ended before the backup did",
+            ));
+        }
+        self.release();
+        match self.worker.try_wait() {
+            Ok(Some(status)) if status.success() => Ok(()),
+            _ => Err(io::Error::other(
+                "Windows did not keep the snapshot until the backup had finished",
+            )),
+        }
     }
 
-    /// The folders given to [`Snapshot::take`], in the same order, as they are
-    /// inside the snapshot.
-    pub fn folders(&self) -> &[PathBuf] {
-        &self.folders
-    }
-}
-
-impl Drop for Snapshot {
-    fn drop(&mut self) {
-        // Closing the pipe is the signal; then wait for the snapshot to be removed.
+    /// Tells the worker to remove the snapshot and waits for it to end, ending
+    /// it if it does not.
+    fn release(&mut self) {
+        // Closing the pipe is the signal.
         drop(self.release.take());
         let deadline = Instant::now() + RELEASE_TIMEOUT;
         while matches!(self.worker.try_wait(), Ok(None)) {
@@ -173,6 +179,18 @@ impl Drop for Snapshot {
             }
             std::thread::sleep(POLL);
         }
+    }
+
+    /// The folders given to [`Snapshot::take`], in the same order, as they are
+    /// inside the snapshot.
+    pub fn folders(&self) -> &[PathBuf] {
+        &self.folders
+    }
+}
+
+impl Drop for Snapshot {
+    fn drop(&mut self) {
+        self.release();
     }
 }
 
@@ -209,7 +227,7 @@ fn read_answer(output: impl BufRead, expected: usize) -> io::Result<Vec<PathBuf>
 }
 
 /// Reads the folders the app wants snapshotted: one per line, up to an empty line.
-#[cfg(any(test, all(windows, feature = "vss-production")))]
+#[cfg(any(test, windows))]
 fn read_request(input: &mut impl BufRead) -> io::Result<Vec<PathBuf>> {
     let mut folders = Vec::new();
     loop {
@@ -234,7 +252,7 @@ fn read_request(input: &mut impl BufRead) -> io::Result<Vec<PathBuf>> {
 
 /// The worker: takes the snapshot asked for on `input`, answers on `output`,
 /// and keeps the snapshot until `input` closes. Returns the process exit code.
-#[cfg(all(windows, feature = "vss-production"))]
+#[cfg(windows)]
 pub fn serve(mut input: impl BufRead, mut output: impl Write) -> i32 {
     let result = read_request(&mut input).and_then(|folders| {
         native::hold(&folders, |inside| {
@@ -271,7 +289,7 @@ pub fn serve(mut input: impl BufRead, mut output: impl Write) -> i32 {
     }
 }
 
-#[cfg(all(windows, feature = "vss-production"))]
+#[cfg(windows)]
 mod native {
     use super::bad;
     use std::{
@@ -283,24 +301,24 @@ mod native {
         ptr,
     };
 
-    /// `SnapshotRoot` in `vss/requester.cpp`.
+    /// `SnapshotVolume` in `vss/requester.cpp`.
     #[repr(C)]
-    struct Root {
-        volume: *const u16,
-        path: *const u16,
+    struct VolumeRequest {
+        name: *const u16,
         serial: u32,
     }
 
     unsafe extern "C" {
-        /// Takes one snapshot set of the volumes in `roots`, calls `callback`
-        /// with kind 2 and one snapshot device number per root while the set
-        /// exists, then removes the set. Returns 0 on success.
-        fn MigrasoftSnapshotFolders(
-            roots: *const Root,
+        /// Takes one snapshot of the volumes together, calls `ready` with one
+        /// snapshot device number per volume while it exists, then removes
+        /// it. Returns 0 on success; on 4, `reason` says which step failed.
+        fn MigrasoftSnapshotVolumes(
+            volumes: *const VolumeRequest,
             count: u32,
-            components: i32,
-            callback: extern "C" fn(i32, *const c_void, u32, *mut c_void) -> i32,
+            ready: extern "C" fn(*const u32, u32, *mut c_void) -> i32,
             context: *mut c_void,
+            reason: *mut u16,
+            capacity: u32,
         ) -> i32;
     }
 
@@ -319,12 +337,13 @@ mod native {
             file_system: *mut u16,
             file_system_length: u32,
         ) -> i32;
+        fn GetDriveTypeW(root: *const u16) -> u32;
     }
 
-    /// The requester takes at most eight volumes in one set.
+    /// The requester takes at most eight volumes in one snapshot.
     const MAX_VOLUMES: usize = 8;
-    const DEVICES_READY: i32 = 2;
     const BUFFER: usize = 512;
+    const DRIVE_FIXED: u32 = 3;
 
     fn wide(text: &std::ffi::OsStr) -> Vec<u16> {
         text.encode_wide().chain(Some(0)).collect()
@@ -335,6 +354,13 @@ mod native {
         String::from_utf16_lossy(&buffer[..length])
     }
 
+    /// True for a drive Windows can snapshot here: built into the PC, or a
+    /// hard disk it treats as such, and formatted as NTFS. A USB stick, a
+    /// network drive or an exFAT drive is not.
+    pub(super) fn capable(drive_type: u32, file_system: &str) -> bool {
+        drive_type == DRIVE_FIXED && file_system.eq_ignore_ascii_case("NTFS")
+    }
+
     /// A volume to snapshot.
     struct Volume {
         /// Its unique name, such as `\\?\Volume{...}\`.
@@ -342,10 +368,12 @@ mod native {
         serial: u32,
     }
 
-    /// Where a folder is: which volume, and its path from that volume's root.
-    struct Place {
-        volume: usize,
-        relative: String,
+    /// Where a folder will be read from.
+    enum Place {
+        /// From the snapshot of this volume, at this path from the volume's root.
+        Inside { volume: usize, relative: String },
+        /// From where it is: its drive cannot be snapshotted.
+        Live,
     }
 
     fn locate(folder: &Path, volumes: &mut Vec<(String, Volume)>) -> io::Result<Place> {
@@ -360,10 +388,11 @@ mod native {
         let path = wide(folder.as_os_str());
         let mut mount = [0u16; BUFFER];
         let mut name = [0u16; BUFFER];
+        let mut file_system = [0u16; 16];
         let mut serial = 0u32;
         // SAFETY: every pointer is to a live, null-terminated or sized local buffer,
         // and each length passed is that buffer's length.
-        unsafe {
+        let drive_type = unsafe {
             if GetVolumePathNameW(path.as_ptr(), mount.as_mut_ptr(), BUFFER as u32) == 0
                 || GetVolumeNameForVolumeMountPointW(
                     mount.as_ptr(),
@@ -377,12 +406,17 @@ mod native {
                     &mut serial,
                     ptr::null_mut(),
                     ptr::null_mut(),
-                    ptr::null_mut(),
-                    0,
+                    file_system.as_mut_ptr(),
+                    file_system.len() as u32,
                 ) == 0
             {
-                return Err(io::Error::last_os_error());
+                // A network folder, for one, has no volume name: read it where it is.
+                return Ok(Place::Live);
             }
+            GetDriveTypeW(name.as_ptr())
+        };
+        if !capable(drive_type, &text(&file_system)) {
+            return Ok(Place::Live);
         }
         let (mount, name) = (text(&mount), text(&name));
         let folder = folder
@@ -414,96 +448,134 @@ mod native {
                 volumes.len() - 1
             }
         };
-        Ok(Place { volume, relative })
+        Ok(Place::Inside { volume, relative })
     }
+
+    /// What to do while the snapshot exists, given where to read each folder.
+    type Work<'a> = Box<dyn FnOnce(&[PathBuf]) -> bool + 'a>;
 
     struct Held<'a> {
+        folders: &'a [PathBuf],
         places: &'a [Place],
-        work: Option<Box<dyn FnOnce(&[PathBuf]) -> bool + 'a>>,
+        work: Option<Work<'a>>,
     }
 
-    extern "C" fn on_snapshot(
-        kind: i32,
-        data: *const c_void,
-        count: u32,
-        context: *mut c_void,
-    ) -> i32 {
+    extern "C" fn on_snapshot(devices: *const u32, count: u32, context: *mut c_void) -> i32 {
         let outcome = catch_unwind(AssertUnwindSafe(|| {
-            if kind != DEVICES_READY || data.is_null() || context.is_null() {
+            if devices.is_null() || context.is_null() {
                 return false;
             }
             // SAFETY: the requester calls this synchronously with `count` device
             // numbers and the context passed to it, both alive for the call.
             let (devices, held) = unsafe {
                 (
-                    std::slice::from_raw_parts(data.cast::<u32>(), count as usize),
+                    std::slice::from_raw_parts(devices, count as usize),
                     &mut *context.cast::<Held<'_>>(),
                 )
             };
             let Some(work) = held.work.take() else {
                 return false;
             };
-            let folders: Option<Vec<PathBuf>> = held
+            let inside: Option<Vec<PathBuf>> = held
                 .places
                 .iter()
-                .map(|place| {
-                    let device = devices.get(place.volume)?;
-                    Some(PathBuf::from(format!(
-                        r"\\?\GLOBALROOT\Device\HarddiskVolumeShadowCopy{device}\{}",
-                        place.relative
-                    )))
+                .zip(held.folders)
+                .map(|(place, folder)| match place {
+                    Place::Live => Some(folder.clone()),
+                    Place::Inside { volume, relative } => {
+                        let device = devices.get(*volume)?;
+                        Some(PathBuf::from(format!(
+                            r"\\?\GLOBALROOT\Device\HarddiskVolumeShadowCopy{device}\{relative}"
+                        )))
+                    }
                 })
                 .collect();
-            folders.is_some_and(|folders| work(&folders))
+            inside.is_some_and(|inside| work(&inside))
         }));
         i32::from(outcome.unwrap_or(false))
     }
 
+    /// Why the snapshot service failed, for someone who does not know its codes.
+    /// `reason` is the step that failed and Windows' code, from the requester.
+    pub(super) fn explain(reason: &str) -> String {
+        let known = [
+            ("0x80070005", "administrator rights are needed"),
+            (
+                "0x80042316",
+                "another program is making a snapshot right now; try again in a minute",
+            ),
+            (
+                "0x8004231F",
+                "a drive has too little free space to hold a snapshot",
+            ),
+            ("0x8004230C", "a drive does not support snapshots"),
+            (
+                "0x80042306",
+                "the snapshot service on this PC reported a fault; restarting Windows usually clears it",
+            ),
+        ];
+        let plain = known
+            .iter()
+            .find(|(code, _)| reason.contains(code))
+            .map(|(_, plain)| *plain);
+        match (plain, reason.is_empty()) {
+            (Some(plain), _) => format!("{plain} ({reason})"),
+            (None, false) => format!("the Windows snapshot service stopped at: {reason}"),
+            (None, true) => "the Windows snapshot service did not make a snapshot".to_owned(),
+        }
+    }
+
     /// Takes a snapshot of the drives that hold `folders`, calls `work` with
-    /// the same folders inside it, and removes the snapshot when `work` returns.
-    /// `work` returns false to report that it failed.
+    /// where to read each folder, and removes the snapshot when `work` returns.
+    /// A folder on a drive that cannot be snapshotted is given back as it is,
+    /// to be read where it lives. `work` returns false to report that it failed.
     pub fn hold(folders: &[PathBuf], work: impl FnOnce(&[PathBuf]) -> bool) -> io::Result<()> {
         let mut volumes = Vec::new();
         let places = folders
             .iter()
             .map(|folder| locate(folder, &mut volumes))
             .collect::<io::Result<Vec<_>>>()?;
-        let roots: Vec<Root> = volumes
+        if volumes.is_empty() {
+            return Err(bad(
+                "none of the folders is on a drive Windows can snapshot (a built-in NTFS drive)",
+            ));
+        }
+        let requests: Vec<VolumeRequest> = volumes
             .iter()
-            .map(|(_, volume)| Root {
-                volume: volume.name.as_ptr(),
-                // Only read when writer components are asked for, which they are not.
-                path: volume.name.as_ptr(),
+            .map(|(_, volume)| VolumeRequest {
+                name: volume.name.as_ptr(),
                 serial: volume.serial,
             })
             .collect();
         let mut held = Held {
+            folders,
             places: &places,
             work: Some(Box::new(work)),
         };
-        // SAFETY: `roots` and the strings it points to outlive the call, the count
-        // is its length, and the callback only uses `held` during the call.
+        let mut reason = [0u16; 256];
+        // SAFETY: `requests` and the names it points to outlive the call, the count
+        // is its length, the callback only uses `held` during the call, and
+        // `reason` is a writable buffer of the length given.
         let status = unsafe {
-            MigrasoftSnapshotFolders(
-                roots.as_ptr(),
-                roots.len() as u32,
-                0,
+            MigrasoftSnapshotVolumes(
+                requests.as_ptr(),
+                requests.len() as u32,
                 on_snapshot,
                 ptr::from_mut(&mut held).cast(),
+                reason.as_mut_ptr(),
+                reason.len() as u32,
             )
         };
         match status {
             0 => Ok(()),
-            2 => Err(bad("the folders must be on fixed NTFS drives of this PC")),
+            2 => Err(bad("a drive changed while the snapshot was being prepared")),
             5 => Err(io::Error::other(
                 "the snapshot could not be removed; Windows will remove it at the next restart",
             )),
             7 => Err(io::Error::other(
                 "reading from the snapshot was interrupted",
             )),
-            other => Err(io::Error::other(format!(
-                "the Windows snapshot service did not make a snapshot (code {other}). It needs administrator rights, and Windows makes one snapshot at a time"
-            ))),
+            _ => Err(io::Error::other(explain(&text(&reason)))),
         }
     }
 }
@@ -569,6 +641,46 @@ mod tests {
                 "{other:?}"
             );
         }
+    }
+
+    #[cfg(windows)]
+    #[test]
+    fn only_a_built_in_ntfs_drive_can_be_snapshotted() {
+        use super::native::capable;
+        assert!(capable(3, "NTFS") && capable(3, "ntfs"));
+        // A USB stick, a network drive, and built-in drives in other formats.
+        for (drive_type, file_system) in
+            [(2, "NTFS"), (4, "NTFS"), (3, "exFAT"), (3, "ReFS"), (3, "")]
+        {
+            assert!(
+                !capable(drive_type, file_system),
+                "{drive_type} {file_system}"
+            );
+        }
+    }
+
+    #[cfg(windows)]
+    #[test]
+    fn a_failure_is_explained_in_words_with_windows_own_code_kept() {
+        use super::native::explain;
+        let denied =
+            explain("starting the snapshot service (InitializeForBackup) failed (0x80070005)");
+        assert!(
+            denied.starts_with("administrator rights are needed"),
+            "{denied}"
+        );
+        assert!(denied.contains("InitializeForBackup") && denied.contains("0x80070005"));
+        let busy = explain("beginning the snapshot (StartSnapshotSet) failed (0x80042316)");
+        assert!(
+            busy.contains("another program is making a snapshot"),
+            "{busy}"
+        );
+        let other = explain("making the snapshot (DoSnapshotSet) failed (0x80042301)");
+        assert!(
+            other.contains("stopped at") && other.contains("0x80042301"),
+            "{other}"
+        );
+        assert!(!explain("").is_empty());
     }
 
     #[test]

@@ -1,7 +1,9 @@
 /*
  * The wizard. One step fills the window: a heading, the choices, and the
- * buttons at the bottom. The page never scrolls; a long list scrolls inside
- * its own panel. Every colour, size and space comes from tokens.css.
+ * buttons at the bottom. A long list scrolls inside its own panel, so the
+ * buttons stay in sight. In a window too small for a step's fixed content,
+ * the step's body scrolls: nothing is ever cut off or drawn over.
+ * Every colour, size and space comes from tokens.css.
  */
 @import './tokens.css';
 
@@ -153,6 +155,7 @@ main {
   flex-direction: column;
   gap: var(--space-3);
   min-height: 0;
+  overflow-y: auto;
 }
 
 .step-actions {
@@ -181,6 +184,10 @@ main {
   display: flex;
   flex-direction: column;
   gap: var(--space-3);
+}
+
+/* Only what holds a scrolling list may be made shorter than its content. */
+.stack:has(.scroll) {
   min-height: 0;
 }
 
@@ -188,7 +195,6 @@ main {
   display: flex;
   flex-direction: column;
   gap: var(--space-3);
-  min-height: 0;
   padding: var(--space-4);
   border: 1px solid var(--line);
   border-radius: var(--radius-panel);
@@ -197,6 +203,12 @@ main {
 
 .panel.fill {
   flex: 1;
+}
+
+/* A list gives way before anything else does, down to a few rows. */
+.panel.scroll,
+.panel:has(> .scroll) {
+  min-height: 11rem;
 }
 
 legend {
@@ -608,9 +620,6 @@ progress::-webkit-progress-value {
 }
 
 .skipped {
-  display: flex;
-  flex-direction: column;
-  min-height: 0;
   padding: var(--space-3) var(--space-4);
   border: 1px solid var(--line);
   border-radius: var(--radius-panel);

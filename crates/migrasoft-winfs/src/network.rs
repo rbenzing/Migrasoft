@@ -46,7 +46,12 @@ fn parse(words: &[u32]) -> io::Result<Vec<Address>> {
     for row in words[1..1 + count * 6].as_chunks::<6>().0 {
         let address = Ipv4Addr::from(row[0].to_ne_bytes());
         let mask = Ipv4Addr::from(row[2].to_ne_bytes());
-        if row[1] == 0 || address.is_unspecified() {
+        // The last word's upper half says what kind of address this is. One that
+        // belongs to an unplugged adapter, or is being removed, reaches nobody.
+        const DISCONNECTED: u32 = 0x0008;
+        const DELETED: u32 = 0x0040;
+        let kind = row[5] >> 16;
+        if row[1] == 0 || address.is_unspecified() || kind & (DISCONNECTED | DELETED) != 0 {
             continue;
         }
         rows.push(Address {
@@ -107,6 +112,27 @@ mod tests {
             assert!(parse(&row[..n]).is_err());
         }
     }
+    #[test]
+    fn the_address_of_an_unplugged_adapter_is_left_out() {
+        let address = |last: u8, kind: u32| {
+            [
+                u32::from_ne_bytes([192, 168, 1, last]),
+                7,
+                u32::from_ne_bytes([255, 255, 255, 0]),
+                0,
+                0,
+                kind << 16,
+            ]
+        };
+        // A primary address, one on an unplugged adapter, and one being removed.
+        let mut table = vec![3];
+        table.extend(address(10, 0x0001));
+        table.extend(address(11, 0x0001 | 0x0008));
+        table.extend(address(12, 0x0040));
+        let listed: Vec<Ipv4Addr> = parse(&table).unwrap().iter().map(|r| r.address).collect();
+        assert_eq!(listed, [Ipv4Addr::new(192, 168, 1, 10)]);
+    }
+
     #[test]
     fn arbitrary_and_mutated_ipv4_tables_never_panic() {
         let mut rng = crate::fuzz::Rng::new(0x1b4);
