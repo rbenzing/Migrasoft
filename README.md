@@ -17,16 +17,17 @@
 
 ---
 
-Migrasoft moves a person's setup from one Windows 11 PC to another. On the old PC you choose the user profiles and any other folders, the applications whose data to keep, and your Windows settings, then a drive to put them on. On the new PC you open the backup and choose what to put back. There is nothing to set up first, no schedule and no history to manage, and no cloud service, account or telemetry.
+Migrasoft moves a person's setup from one Windows 11 PC to another. On the old PC you choose the user profiles and any other folders, the applications whose data to keep, and your Windows settings, then where they go: a drive, or straight to the new PC. On the new PC you choose what to put back. There is nothing to set up first, no schedule and no history to manage, and no cloud service, account or telemetry.
 
-> **Pre-release. Use test data only.** The app is being rebuilt around this simpler flow; [PROGRESS.md](PROGRESS.md) has the plan and what is done. It has not yet been validated on real hardware, and sending a backup straight to another PC is not in the wizard yet.
+> **Pre-release. Use test data only.** The app is being rebuilt around this simpler flow; [PROGRESS.md](PROGRESS.md) has the plan and what is done. It has not yet been validated on real hardware.
 
 ## ✨ Features
 
 - **👤 Profiles and folders**: one or several user profiles, plus any other folders you add. Other people's profiles need administrator rights, which the app asks for only then.
 - **🧩 Applications**: programs cannot be moved between PCs, so Migrasoft carries each chosen application's data from `AppData`, without its caches, and lists what to install again on the new PC.
 - **⚙️ Windows settings**: the signed-in user's theme, mouse, keyboard and File Explorer settings are applied on the new PC; the ones it cannot apply are listed with their old values.
-- **💾 One backup folder**: written to a USB stick or drive as 2 GB parts, so FAT32 drives work. A backup that fails or is stopped leaves nothing behind.
+- **💾 One backup folder**: written to a USB stick or drive as 2 GB parts, so FAT32 drives work. The app counts what it will carry first and refuses a backup that will not fit. One that fails or is stopped leaves nothing behind.
+- **🔁 Straight to the new PC**: over a USB transfer cable or the same network. The new PC shows an eight-digit code; typing it on the old PC sends the backup encrypted to that PC only, and the new PC restores it as it arrives, with no second copy.
 - **🔐 Optional password**: on by default. With one, the backup is encrypted (AES-256-GCM, key from Argon2id). Without one, anyone who has the drive can read it, and the app says so.
 - **🧾 A plain result**: what was carried, what was skipped and why. Files open in another program, links and online-only cloud files are skipped and listed, never silently lost.
 - **↩️ Careful restore**: each file is checked against its digest before it takes its real name. Files already on the new PC are kept unless you choose to replace them.
@@ -63,7 +64,7 @@ Migrasoft moves a person's setup from one Windows 11 PC to another. On the old P
 
 <a href="docs/screenshots/backup-destination-light.png"><picture><source media="(prefers-color-scheme: dark)" srcset="docs/screenshots/backup-destination-dark.png"><img src="docs/screenshots/backup-destination-light.png" alt="Step 4: choose a drive and a password"></picture></a>
 
-**4. Destination.** A drive, and a password unless you opt out.
+**4. Destination.** A drive and a password, or straight to another PC with a code.
 
 </td>
 <td width="50%" valign="top">
@@ -147,12 +148,12 @@ On the old PC:
 
 1. Close your other applications. A file that is open in another program is skipped.
 2. Choose **Back up this PC**, then the profiles and any other folders, the applications, and whether to carry your Windows settings.
-3. Choose a drive and a password, and start. The backup is one folder on the drive, named after the PC and the date.
+3. Choose a drive and a password, and start. The backup is one folder on the drive, named after the PC and the date. Or choose **Another PC** and type the code the new PC shows.
 
 On the new PC:
 
 1. Install the applications you need, sign in, and plug in the drive.
-2. Choose **Restore to this PC**, open the backup, and choose what to put back and where.
+2. Choose **Restore to this PC**, open the backup (or choose **Receive from another PC** and read out the code), and choose what to put back and where.
 3. Read the result: what was restored, which settings to set by hand, and which applications to install again.
 
 ## 🧪 Testing
@@ -194,8 +195,7 @@ The synthetic benchmark runs with `cargo run --release -p migrasoft-core --examp
 - **Programs are not moved.** Only their data is, and only when its folder can be told from the application's name; the rest are listed to install again. Microsoft Store applications are not covered.
 - **Browser passwords stay behind.** Saved passwords and sign-ins in Chrome, Edge and similar browsers are locked to the Windows account on the old PC. Bookmarks, history and settings carry over.
 - **Settings are the signed-in user's.** Other accounts' settings are not carried, and only some settings can be applied automatically.
-- **No direct PC-to-PC transfer yet.** A backup goes to a drive. Sending it over a cable or the network is planned.
-- **No free-space check before a backup.** A full drive ends the backup with an error and removes the partial folder.
+- **Direct transfer is untested between real PCs.** It is tested over a local connection only, not yet across two machines or a real cable. The new PC shows a Windows Firewall prompt the first time it waits, which must be allowed for private networks. A transfer that stops part-way leaves the files already restored in place.
 - **The old engine is still in the source.** The earlier repository-based code and its documents remain until the rework's last step removes them; the app no longer uses them.
 
 ## 📖 Documentation

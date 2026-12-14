@@ -52,6 +52,15 @@ export const screens: { name: string; open: (page: Page) => Promise<void> }[] = 
     },
   },
   {
+    name: 'backup-another-pc',
+    open: async page => {
+      await destination(page);
+      await page.getByRole('radio', { name: 'Another PC' }).check();
+      await page.getByRole('radio', { name: /NEW-PC/ }).waitFor();
+      await page.getByLabel('Code shown on the new PC').fill('4821 7736');
+    },
+  },
+  {
     name: 'backup-running',
     open: async page => {
       await destination(page);
@@ -77,6 +86,14 @@ export const screens: { name: string; open: (page: Page) => Promise<void> }[] = 
     },
   },
   { name: 'restore-contents', open: contents },
+  {
+    name: 'restore-receive',
+    open: async page => {
+      await click(page, 'Restore to this PC');
+      await click(page, 'Receive from another PC');
+      await page.getByText('4821 7736').waitFor();
+    },
+  },
   {
     name: 'restore-complete',
     open: async page => {

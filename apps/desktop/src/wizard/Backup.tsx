@@ -2,7 +2,7 @@
 import React, { useEffect, useMemo, useState } from 'react';
 import {
   api, count, folderPath, message, size,
-  type Application, type ApplicationList, type Drive, type Overview, type SettingRow,
+  type Application, type ApplicationList, type Drive, type FoundPc, type Overview, type SettingRow,
 } from './api';
 import { Fact, Note, Problem, Running, SkippedList, Step, Steps, useJob, useLoaded } from './common';
 
@@ -15,6 +15,10 @@ interface Choices {
   applications: string[] | null;
   otherData: string[];
   settings: boolean;
+  /** Onto a drive, or straight to another PC. */
+  where: 'drive' | 'pc';
+  pcAddress: string;
+  code: string;
   drive: string;
   protect: boolean;
   password: string;
@@ -30,6 +34,9 @@ export function Backup(props: { overview: Overview; onExit: () => void }) {
     applications: null,
     otherData: [],
     settings: true,
+    where: 'drive',
+    pcAddress: '',
+    code: '',
     drive: '',
     protect: true,
     password: '',
@@ -56,16 +63,19 @@ export function Backup(props: { overview: Overview; onExit: () => void }) {
 
   const start = async () => {
     setProblem('');
+    const toPc = choices.where === 'pc';
+    const request = {
+      profiles: choices.profiles,
+      folders: choices.folders,
+      applications: chosenApplications(),
+      other_data: (apps.value?.other ?? []).filter(f => choices.otherData.includes(folderPath(f))),
+      settings: choices.settings,
+      destination: toPc ? '' : choices.drive,
+      password: !toPc && choices.protect ? choices.password : null,
+    };
     try {
-      await api.startBackup({
-        profiles: choices.profiles,
-        folders: choices.folders,
-        applications: chosenApplications(),
-        other_data: (apps.value?.other ?? []).filter(f => choices.otherData.includes(folderPath(f))),
-        settings: choices.settings,
-        destination: choices.drive,
-        password: choices.protect ? choices.password : null,
-      });
+      if (toPc) await api.startSend(request, choices.pcAddress, choices.code);
+      else await api.startBackup(request);
       setStarted(true);
       setStep(4);
     } catch (failed) {
@@ -163,23 +173,36 @@ export function Backup(props: { overview: Overview; onExit: () => void }) {
         : choices.password !== choices.confirm
           ? 'The two passwords are not the same.'
           : '';
+    const ready = choices.where === 'pc'
+      ? choices.pcAddress.trim() !== '' && codeDigits(choices.code).length === 8
+      : choices.drive !== '' && passwordProblem === '';
     page = (
       <Step
         title="Where should the backup go?"
         lead="Close your other applications first: a file that is open in another program is skipped."
         actions={<>
           {back}
-          <button
-            className="primary"
-            disabled={!choices.drive || passwordProblem !== ''}
-            onClick={start}
-          >
-            Start backup
+          <button className="primary" disabled={!ready} onClick={start}>
+            {choices.where === 'pc' ? 'Start sending' : 'Start backup'}
           </button>
         </>}
       >
         <Problem>{drives.error || problem}</Problem>
-        <DestinationStep drives={drives.value} choices={choices} set={set} problem={passwordProblem} />
+        <div className="segmented" role="radiogroup" aria-label="Destination">
+          <label>
+            <input type="radio" name="where" checked={choices.where === 'drive'} onChange={() => set({ where: 'drive' })} />
+            A drive
+          </label>
+          <label>
+            <input type="radio" name="where" checked={choices.where === 'pc'} onChange={() => set({ where: 'pc' })} />
+            Another PC
+          </label>
+        </div>
+        {choices.where === 'drive' ? (
+          <DestinationStep drives={drives.value} choices={choices} set={set} problem={passwordProblem} />
+        ) : (
+          <AnotherPc choices={choices} set={set} />
+        )}
       </Step>
     );
   } else {
@@ -463,6 +486,89 @@ function DestinationStep(props: {
   );
 }
 
+/** The digits of a code as typed, without the spaces or dashes people add. */
+function codeDigits(typed: string): string {
+  return typed.replace(/[\s-]/g, '');
+}
+
+function AnotherPc(props: { choices: Choices; set: (change: Partial<Choices>) => void }) {
+  const { choices, set } = props;
+  const [search, setSearch] = useState(0);
+  const found = useLoaded<FoundPc[]>(() => api.findPcs(), [search]);
+  // The only PC found is chosen until the user picks or types another.
+  useEffect(() => {
+    if (!choices.pcAddress && found.value?.length === 1) set({ pcAddress: found.value[0].address });
+    // Only when a search ends.
+  }, [found.value]);
+  const digits = codeDigits(choices.code);
+  return (
+    <div className="columns">
+      <fieldset className="panel">
+        <legend>The new PC</legend>
+        <p className="hint">
+          On the new PC, open Migrasoft and choose Restore to this PC, then Receive from another PC.
+          Connect the two with a USB transfer cable, or put both on the same network.
+        </p>
+        <Problem>{found.error}</Problem>
+        {!found.value && !found.error && <p className="hint">Looking for the new PC…</p>}
+        {found.value?.length === 0 && (
+          <p className="hint">No PC is waiting yet. Enter the address it shows, or look again.</p>
+        )}
+        <ul className="choices">
+          {found.value?.map(pc => (
+            <li key={pc.address}>
+              <label className="check">
+                <input
+                  type="radio"
+                  name="pc"
+                  checked={choices.pcAddress === pc.address}
+                  onChange={() => set({ pcAddress: pc.address })}
+                />
+                <span>
+                  <strong>{pc.name}</strong>
+                  <small>{pc.address}</small>
+                </span>
+              </label>
+            </li>
+          ))}
+        </ul>
+        <div className="add-row">
+          <label className="grow field">
+            Address of the new PC
+            <input
+              value={choices.pcAddress}
+              placeholder="192.168.1.20"
+              onChange={e => set({ pcAddress: e.target.value })}
+            />
+          </label>
+          <button onClick={() => setSearch(search + 1)}>Look again</button>
+        </div>
+      </fieldset>
+      <fieldset className="panel">
+        <legend>Code</legend>
+        <div className="fields">
+          <label>
+            Code shown on the new PC
+            <input
+              className="code-input"
+              inputMode="numeric"
+              autoComplete="off"
+              value={choices.code}
+              placeholder="1234 5678"
+              onChange={e => set({ code: e.target.value })}
+            />
+          </label>
+          {digits.length > 0 && digits.length !== 8 && <p className="hint">The code is eight digits.</p>}
+        </div>
+        <Note>
+          The backup is sent encrypted with a key made from the code. It goes only to the PC that
+          shows this code, and nothing is stored on the way.
+        </Note>
+      </fieldset>
+    </div>
+  );
+}
+
 function BackupRun(props: {
   started: boolean;
   profiles: Overview;
@@ -479,11 +585,14 @@ function BackupRun(props: {
     ...props.choices.folders,
   ];
 
+  const toPc = props.choices.where === 'pc';
   if (!status || status.state === 'running') {
     return (
       <Step
-        title="Backing up"
-        lead="Keep the drive plugged in. You can keep using the PC."
+        title={toPc ? 'Sending' : 'Backing up'}
+        lead={toPc
+          ? 'Keep both PCs on. If this pauses near the start, the new PC is waiting for you to choose what to put back.'
+          : 'Keep the drive plugged in. You can keep using the PC.'}
         actions={
           <button
             disabled={cancelling}
@@ -492,15 +601,33 @@ function BackupRun(props: {
               void api.cancel();
             }}
           >
-            {cancelling ? 'Stopping…' : 'Stop the backup'}
+            {cancelling ? 'Stopping…' : toPc ? 'Stop sending' : 'Stop the backup'}
           </button>
         }
       >
-        <Running status={status} verb="Backing up" />
+        <Running status={status} verb={toPc ? 'Sending' : 'Backing up'} />
       </Step>
     );
   }
   const done = <button className="primary" onClick={props.onExit}>Done</button>;
+  if (status.state === 'done' && status.backup?.sent_to) {
+    const { totals } = status.backup;
+    return (
+      <Step
+        title="Everything was sent"
+        lead="The new PC has confirmed that it received the whole backup. Read the result there."
+        actions={done}
+      >
+        <dl className="facts">
+          <Fact label="Sent to">{status.backup.sent_to}</Fact>
+          <Fact label="Carried">
+            {count(totals.files, 'file', 'files')} in {count(totals.directories, 'folder', 'folders')}, {size(totals.bytes)}
+          </Fact>
+        </dl>
+        <SkippedList total={totals.skipped} listed={totals.skipped_listed} roots={roots} />
+      </Step>
+    );
+  }
   if (status.state === 'done' && status.backup) {
     const { folder, totals } = status.backup;
     return (
@@ -524,8 +651,12 @@ function BackupRun(props: {
   }
   return (
     <Step
-      title={status.state === 'cancelled' ? 'The backup was stopped' : 'The backup did not finish'}
-      lead="Nothing was left on the drive."
+      title={toPc
+        ? status.state === 'cancelled' ? 'Sending was stopped' : 'Sending did not finish'
+        : status.state === 'cancelled' ? 'The backup was stopped' : 'The backup did not finish'}
+      lead={toPc
+        ? 'The new PC may hold some of the files already. Start again on both PCs to send the rest.'
+        : 'Nothing was left on the drive.'}
       actions={done}
     >
       <Problem>{status.message}</Problem>

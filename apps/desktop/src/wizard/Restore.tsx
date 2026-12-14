@@ -1,5 +1,5 @@
 // Restore to this PC: choose the backup, choose what to put back and where, go.
-import React, { useEffect, useState } from 'react';
+import React, { useEffect, useRef, useState } from 'react';
 import {
   api, count, message, size,
   type BackupInfo, type CarriedSettings, type Found, type Overview, type RestoreDone,
@@ -7,6 +7,14 @@ import {
 import { Fact, Note, Problem, Running, SkippedList, Step, Steps, useJob, useLoaded } from './common';
 
 const STEPS = ['Backup', 'Contents', 'Restore'];
+const RECEIVE_STEPS = ['Connect', 'Contents', 'Restore'];
+
+/** What the user chose to put back, and how. */
+interface Choice {
+  targets: (string | null)[];
+  replace_existing: boolean;
+  settings: boolean;
+}
 
 interface Opened {
   folder: string;
@@ -17,17 +25,24 @@ interface Opened {
 export function Restore(props: { overview: Overview; onExit: () => void }) {
   const [opened, setOpened] = useState<Opened | null>(null);
   const [started, setStarted] = useState(false);
+  const [receiving, setReceiving] = useState(false);
+  if (receiving) return <Receive overview={props.overview} onExit={props.onExit} />;
   const step = started ? 2 : opened ? 1 : 0;
   return (
     <>
       <Steps names={STEPS} current={step} />
-      {!opened && <ChooseBackup onOpen={setOpened} onExit={props.onExit} />}
+      {!opened && (
+        <ChooseBackup onOpen={setOpened} onReceive={() => setReceiving(true)} onExit={props.onExit} />
+      )}
       {opened && !started && (
         <Contents
           overview={props.overview}
-          opened={opened}
+          info={opened.info}
           onBack={() => setOpened(null)}
-          onStarted={() => setStarted(true)}
+          start={async choice => {
+            await api.startRestore({ folder: opened.folder, password: opened.password, ...choice });
+            setStarted(true);
+          }}
         />
       )}
       {opened && started && <RestoreRun roots={opened.info.roots.map(r => r.label)} onExit={props.onExit} />}
@@ -35,7 +50,108 @@ export function Restore(props: { overview: Overview; onExit: () => void }) {
   );
 }
 
-function ChooseBackup(props: { onOpen: (opened: Opened) => void; onExit: () => void }) {
+/** The code in two groups of four, which is easier to read out and type. */
+function spaced(code: string): string {
+  return `${code.slice(0, 4)} ${code.slice(4)}`;
+}
+
+/** Receive a backup straight from another PC: wait, choose what to put back, restore. */
+function Receive(props: { overview: Overview; onExit: () => void }) {
+  const [listening, setListening] = useState(false);
+  const [problem, setProblem] = useState('');
+  const [chosen, setChosen] = useState(false);
+  // Started once, even when React runs effects twice in development.
+  const asked = useRef(false);
+  useEffect(() => {
+    if (asked.current) return;
+    asked.current = true;
+    api.startReceive().then(
+      () => setListening(true),
+      failed => setProblem(message(failed)),
+    );
+  }, []);
+  const status = useJob(listening);
+  const stop = () => {
+    void api.cancel();
+    props.onExit();
+  };
+
+  let page: React.ReactNode;
+  let step = 0;
+  if (problem) {
+    page = (
+      <Step title="This PC could not start receiving" actions={<button onClick={props.onExit}>Back</button>}>
+        <Problem>{problem}</Problem>
+        <Note>Another program may be using the connection, or Migrasoft may already be waiting in another window.</Note>
+      </Step>
+    );
+  } else if (status?.state === 'running' && status.choosing && status.incoming && !chosen) {
+    step = 1;
+    page = (
+      <Contents
+        overview={props.overview}
+        info={status.incoming}
+        onBack={stop}
+        backLabel="Cancel"
+        start={async choice => {
+          await api.continueReceive(choice);
+          setChosen(true);
+        }}
+      />
+    );
+  } else if (chosen || (status && status.state !== 'running')) {
+    step = 2;
+    page = <RestoreRun roots={status?.incoming?.roots.map(r => r.label) ?? []} onExit={props.onExit} />;
+  } else {
+    const waiting = status?.receiving;
+    page = (
+      <Step
+        title="Waiting for the old PC"
+        lead="On the old PC, choose Back up this PC, and at the destination step choose Another PC."
+        actions={<button onClick={stop}>Cancel</button>}
+      >
+        <div className="columns">
+          <fieldset className="panel">
+            <legend>Type this code on the old PC</legend>
+            <p className="code-display" role="status">
+              {waiting ? spaced(waiting.code) : 'Getting ready'}
+            </p>
+            <p className="hint">
+              The code works once. After three wrong tries this PC stops waiting and you start again.
+            </p>
+          </fieldset>
+          <fieldset className="panel">
+            <legend>If the old PC does not find this one</legend>
+            <p className="hint">Enter one of these addresses there:</p>
+            <ul className="rows">
+              {waiting?.addresses.map(address => (
+                <li key={address}>
+                  <span className="path">{address}</span>
+                </li>
+              ))}
+            </ul>
+            <Note>
+              If Windows asks whether to allow Migrasoft on your network, choose Allow for private
+              networks. Without it the old PC cannot reach this one.
+            </Note>
+          </fieldset>
+        </div>
+      </Step>
+    );
+  }
+  return (
+    <>
+      <Steps names={RECEIVE_STEPS} current={step} />
+      {page}
+    </>
+  );
+}
+
+function ChooseBackup(props: {
+  onOpen: (opened: Opened) => void;
+  onReceive: () => void;
+  onExit: () => void;
+}) {
   const found = useLoaded<Found[]>(() => api.findBackups(), []);
   const [folder, setFolder] = useState('');
   const [password, setPassword] = useState('');
@@ -67,6 +183,7 @@ function ChooseBackup(props: { onOpen: (opened: Opened) => void; onExit: () => v
       lead="Plug in the drive that holds the backup."
       actions={<>
         <button onClick={props.onExit}>Cancel</button>
+        <button onClick={props.onReceive}>Receive from another PC</button>
         <button className="primary" disabled={!folder.trim() || busy} onClick={open}>
           {busy ? 'Opening…' : 'Open backup'}
         </button>
@@ -130,12 +247,13 @@ function ChooseBackup(props: { onOpen: (opened: Opened) => void; onExit: () => v
 
 function Contents(props: {
   overview: Overview;
-  opened: Opened;
+  info: BackupInfo;
   onBack: () => void;
-  onStarted: () => void;
+  backLabel?: string;
+  /** Starts the restore with what the user chose. */
+  start: (choice: Choice) => Promise<void>;
 }) {
-  const { overview, opened } = props;
-  const { info } = opened;
+  const { overview, info } = props;
   const mine = overview.profiles.find(p => p.current)?.path ?? '';
   // A profile goes into the signed-in user's profile unless the user picks another;
   // any other folder goes back where it was.
@@ -153,14 +271,11 @@ function Contents(props: {
   const start = async () => {
     setProblem('');
     try {
-      await api.startRestore({
-        folder: opened.folder,
-        password: opened.password,
+      await props.start({
         targets: targets.map(t => (t === '' ? null : t)),
         replace_existing: replace,
         settings,
       });
-      props.onStarted();
     } catch (failed) {
       setProblem(message(failed));
     }
@@ -171,7 +286,7 @@ function Contents(props: {
       title="What should be put back?"
       lead={`Backup of ${info.computer}, made ${new Date(info.created * 1000).toLocaleDateString('en-US', { dateStyle: 'long' })}.`}
       actions={<>
-        <button onClick={props.onBack}>Back</button>
+        <button onClick={props.onBack}>{props.backLabel ?? 'Back'}</button>
         <button className="primary" disabled={!anything} onClick={start}>
           Start restore
         </button>

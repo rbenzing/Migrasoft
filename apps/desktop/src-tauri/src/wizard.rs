@@ -10,7 +10,7 @@ use migrasoft_core::{
     job::{self, Document, Plan, Source},
     preference_restore::{self, Carried},
     profiles::{self, Profile},
-    settings,
+    settings, transfer,
 };
 use serde::{Deserialize, Serialize};
 use std::{
@@ -47,9 +47,21 @@ enum State {
 /// What a finished backup made.
 #[derive(Debug, Clone, Serialize)]
 pub struct BackupDone {
+    /// The backup's folder on a drive, or empty when it was sent to another PC.
     folder: String,
+    /// The PC the backup was sent to, when it was sent.
+    sent_to: Option<String>,
     protected: bool,
     totals: Totals,
+}
+
+/// What the new PC shows while it waits for the old one.
+#[derive(Debug, Clone, Serialize)]
+pub struct Receiving {
+    /// The code to type on the old PC.
+    code: String,
+    /// This PC's addresses, for typing on the old PC if it does not find this one.
+    addresses: Vec<String>,
 }
 
 /// What a finished restore did.
@@ -76,6 +88,12 @@ pub struct Status {
     measuring: bool,
     /// Bytes the job expects to handle, or 0 if that is not known.
     total_bytes: u64,
+    /// Set while this PC waits to receive, and until the transfer ends.
+    receiving: Option<Receiving>,
+    /// What the arriving backup holds, once the old PC has connected.
+    incoming: Option<BackupInfo>,
+    /// True while the arriving backup waits for the user to choose what to put back.
+    choosing: bool,
     /// Why the job failed, when it did.
     message: String,
     backup: Option<BackupDone>,
@@ -106,23 +124,62 @@ enum Finished {
     Restore(Box<RestoreDone>),
 }
 
+/// Why a job ended without finishing.
+enum Stopped {
+    Cancelled,
+    Failed(String),
+}
+
+impl From<backup::Error> for Stopped {
+    fn from(error: backup::Error) -> Self {
+        match error {
+            backup::Error::Cancelled => Self::Cancelled,
+            other => Self::Failed(other.to_string()),
+        }
+    }
+}
+
+impl From<transfer::Error> for Stopped {
+    fn from(error: transfer::Error) -> Self {
+        match error {
+            transfer::Error::Cancelled | transfer::Error::Backup(backup::Error::Cancelled) => {
+                Self::Cancelled
+            }
+            other => Self::Failed(other.to_string()),
+        }
+    }
+}
+
+impl From<std::io::Error> for Stopped {
+    fn from(error: std::io::Error) -> Self {
+        Self::Failed(error.to_string())
+    }
+}
+
+fn cancelled() -> bool {
+    CANCEL.load(Ordering::Relaxed)
+}
+
+/// Marks the one job as running, or refuses if one already is.
+fn claim(first: Status) -> CommandResult<()> {
+    let mut status = status();
+    if status.state == State::Running {
+        return Err("A backup or restore is already running.".into());
+    }
+    *status = Status {
+        state: State::Running,
+        ..first
+    };
+    CANCEL.store(false, Ordering::Relaxed);
+    Ok(())
+}
+
 /// Starts `work` as the one running job.
 fn start(
-    restoring: bool,
-    work: impl FnOnce() -> backup::Result<Finished> + Send + 'static,
+    first: Status,
+    work: impl FnOnce() -> Result<Finished, Stopped> + Send + 'static,
 ) -> CommandResult<()> {
-    {
-        let mut status = status();
-        if status.state == State::Running {
-            return Err("A backup or restore is already running.".into());
-        }
-        *status = Status {
-            state: State::Running,
-            restoring,
-            ..Status::default()
-        };
-    }
-    CANCEL.store(false, Ordering::Relaxed);
+    claim(first)?;
     std::thread::spawn(move || {
         let result = work();
         let mut status = status();
@@ -135,13 +192,15 @@ fn start(
                 status.state = State::Done;
                 status.restore = Some(*done);
             }
-            Err(backup::Error::Cancelled) => status.state = State::Cancelled,
-            Err(error) => {
+            Err(Stopped::Cancelled) => status.state = State::Cancelled,
+            Err(Stopped::Failed(message)) => {
                 status.state = State::Failed;
-                status.message = error.to_string();
+                status.message = message;
             }
         }
         status.current.clear();
+        status.measuring = false;
+        status.choosing = false;
     });
     Ok(())
 }
@@ -403,6 +462,81 @@ fn free_space(destination: &Path) -> Option<u64> {
     }
 }
 
+/// Counts what the plan will carry, for the progress total and the room check.
+fn measure(plan: &mut Plan) -> backup::Result<()> {
+    status().measuring = true;
+    let measured = plan.measure(&mut || !cancelled());
+    let mut status = status();
+    status.measuring = false;
+    plan.expected = measured?;
+    status.total_bytes = plan.expected.bytes;
+    Ok(())
+}
+
+/// A PC found waiting to receive.
+#[derive(Debug, Serialize)]
+pub struct FoundPc {
+    name: String,
+    address: String,
+}
+
+#[tauri::command]
+pub async fn wizard_find_pcs() -> CommandResult<Vec<FoundPc>> {
+    tauri::async_runtime::spawn_blocking(|| {
+        transfer::find(std::time::Duration::from_millis(1500))
+            .into_iter()
+            .map(|found| FoundPc {
+                name: found.name,
+                address: found.address.to_string(),
+            })
+            .collect()
+    })
+    .await
+    .map_err(text)
+}
+
+/// An address as typed or as found: `192.168.1.20` or `192.168.1.20:47474`.
+fn pc_address(typed: &str) -> CommandResult<std::net::SocketAddrV4> {
+    let typed = typed.trim();
+    typed
+        .parse()
+        .or_else(|_| {
+            typed
+                .parse()
+                .map(|ip| std::net::SocketAddrV4::new(ip, transfer::PORT))
+        })
+        .map_err(|_| {
+            "Enter the new PC's address as it is shown there, such as 192.168.1.20.".into()
+        })
+}
+
+/// Sends a backup to the PC at `address` that shows `code`.
+#[tauri::command]
+pub fn wizard_start_send(
+    request: BackupRequest,
+    address: String,
+    code: String,
+) -> CommandResult<()> {
+    let mut plan = plan(&request, now())?;
+    let address = pc_address(&address)?;
+    let code =
+        transfer::tidy_code(&code).ok_or("The code is the eight digits shown on the new PC.")?;
+    start(Status::default(), move || {
+        // Connect first: a wrong code is found out in a moment, not after counting.
+        let outgoing = transfer::connect(address, &code)?;
+        measure(&mut plan)?;
+        let protection = Protection::Key(outgoing.key());
+        let totals = plan.run(outgoing.sink()?, &protection, &mut report)?;
+        outgoing.finish()?;
+        Ok(Finished::Backup(BackupDone {
+            folder: String::new(),
+            sent_to: Some(address.ip().to_string()),
+            protected: true,
+            totals,
+        }))
+    })
+}
+
 #[tauri::command]
 pub fn wizard_start_backup(request: BackupRequest) -> CommandResult<()> {
     let created = now();
@@ -416,26 +550,21 @@ pub fn wizard_start_backup(request: BackupRequest) -> CommandResult<()> {
         .password
         .filter(|password| !password.is_empty())
         .map(Zeroizing::new);
-    start(false, move || {
+    start(Status::default(), move || {
         let protection = match &password {
             Some(password) => Protection::Password(password.as_bytes()),
             None => Protection::None,
         };
         // Count first: it gives the progress its total, and a backup that will not
         // fit is refused before anything is written.
-        status().measuring = true;
-        plan.expected = plan.measure(&mut || !CANCEL.load(Ordering::Relaxed))?;
-        {
-            let mut status = status();
-            status.measuring = false;
-            status.total_bytes = plan.expected.bytes;
-        }
+        measure(&mut plan)?;
         if let Some(free) = free_space(&destination) {
             job::check_room(plan.expected, free)?;
         }
         let (folder, totals) = plan.run_to_folder(&destination, &name, &protection, &mut report)?;
         Ok(Finished::Backup(BackupDone {
             folder: folder.display().to_string(),
+            sent_to: None,
             protected: password.is_some(),
             totals,
         }))
@@ -493,7 +622,7 @@ pub async fn wizard_find_backups() -> CommandResult<Vec<Found>> {
     .map_err(text)
 }
 
-#[derive(Debug, Serialize)]
+#[derive(Debug, Clone, Serialize)]
 pub struct RootInfo {
     kind: RootKind,
     label: String,
@@ -502,7 +631,7 @@ pub struct RootInfo {
 }
 
 /// What a backup holds, for the restore screens.
-#[derive(Debug, Serialize)]
+#[derive(Debug, Clone, Serialize)]
 pub struct BackupInfo {
     computer: String,
     /// Seconds since 1970-01-01 UTC.
@@ -521,6 +650,30 @@ fn secret(password: Option<String>) -> Option<Zeroizing<String>> {
     password.filter(|p| !p.is_empty()).map(Zeroizing::new)
 }
 
+/// What a backup's description and documents say it holds.
+fn backup_info(begin: backup::Begin, documents: &[Document]) -> BackupInfo {
+    let document = |name: &str| documents.iter().find(|d| d.name == name);
+    BackupInfo {
+        computer: begin.computer,
+        created: begin.created,
+        roots: begin
+            .roots
+            .into_iter()
+            .map(|root| RootInfo {
+                kind: root.kind,
+                label: root.label,
+                origin: root.origin,
+            })
+            .collect(),
+        applications: document(applications::DOCUMENT)
+            .and_then(|d| applications::from_document(&d.bytes))
+            .unwrap_or_default(),
+        settings: document(preference_restore::DOCUMENT)
+            .and_then(|d| preference_restore::from_document(&d.bytes).ok())
+            .map(|snapshot| snapshot.values.len()),
+    }
+}
+
 #[tauri::command]
 pub async fn wizard_open_backup(
     folder: String,
@@ -530,26 +683,7 @@ pub async fn wizard_open_backup(
     tauri::async_runtime::spawn_blocking(move || {
         let (begin, documents) =
             job::describe(Path::new(&folder), password_bytes(&password)).map_err(text)?;
-        let document = |name: &str| documents.iter().find(|d| d.name == name);
-        Ok(BackupInfo {
-            computer: begin.computer,
-            created: begin.created,
-            roots: begin
-                .roots
-                .into_iter()
-                .map(|root| RootInfo {
-                    kind: root.kind,
-                    label: root.label,
-                    origin: root.origin,
-                })
-                .collect(),
-            applications: document(applications::DOCUMENT)
-                .and_then(|d| applications::from_document(&d.bytes))
-                .unwrap_or_default(),
-            settings: document(preference_restore::DOCUMENT)
-                .and_then(|d| preference_restore::from_document(&d.bytes).ok())
-                .map(|snapshot| snapshot.values.len()),
-        })
+        Ok(backup_info(begin, &documents))
     })
     .await
     .map_err(text)?
@@ -603,6 +737,63 @@ fn restore_targets(
         .collect()
 }
 
+/// Puts back the rest of an open backup, then applies its settings and works out
+/// what to install again. `documents` are the ones already read from it.
+fn restore_from<S: backup::Source>(
+    reader: &mut backup::BackupReader<S>,
+    documents: Vec<Document>,
+    targets: &[Option<PathBuf>],
+    existing: Existing,
+    apply_settings: bool,
+) -> backup::Result<RestoreDone> {
+    let mut documents = documents;
+    let mut keep = |name: &str, bytes: &[u8]| {
+        documents.push(Document {
+            name: name.to_owned(),
+            bytes: bytes.to_vec(),
+        });
+    };
+    let target = |root: u32| targets.get(root as usize).cloned().flatten();
+    let report = backup::restore(reader, &target, existing, &mut keep, &mut report)?;
+
+    let document = |name: &str| documents.iter().find(|d| d.name == name);
+    let applied = document(preference_restore::DOCUMENT)
+        .filter(|_| apply_settings)
+        .map(|saved| {
+            preference_restore::from_document(&saved.bytes)
+                .and_then(|snapshot| preference_restore::carry_settings(&snapshot))
+        });
+    let (settings, settings_error) = match applied {
+        Some(Ok(carried)) => (Some(carried), None),
+        Some(Err(error)) => (None, Some(error.to_string())),
+        None => (None, None),
+    };
+    let here = applications::installed();
+    let reinstall = document(applications::DOCUMENT)
+        .and_then(|saved| applications::from_document(&saved.bytes))
+        .map(|saved| {
+            applications::to_reinstall(&saved, &here)
+                .into_iter()
+                .cloned()
+                .collect()
+        })
+        .unwrap_or_default();
+    Ok(RestoreDone {
+        report,
+        settings,
+        settings_error,
+        reinstall,
+    })
+}
+
+fn existing(replace: bool) -> Existing {
+    if replace {
+        Existing::Replace
+    } else {
+        Existing::Keep
+    }
+}
+
 #[tauri::command]
 pub fn wizard_start_restore(request: RestoreRequest) -> CommandResult<()> {
     let password = secret(request.password);
@@ -613,50 +804,141 @@ pub fn wizard_start_restore(request: RestoreRequest) -> CommandResult<()> {
         .roots
         .clone();
     let targets = restore_targets(&roots, &request.targets)?;
-    let existing = if request.replace_existing {
-        Existing::Replace
-    } else {
-        Existing::Keep
+    let first = Status {
+        restoring: true,
+        ..Status::default()
     };
-    start(true, move || {
+    start(first, move || {
         let mut reader = job::open_folder(&folder, password_bytes(&password))?;
         status().total_bytes = reader.begin().expected.bytes;
-        let (mut saved_settings, mut saved_applications) = (None, None);
-        let mut keep = |name: &str, bytes: &[u8]| {
-            if name == preference_restore::DOCUMENT {
-                saved_settings = Some(bytes.to_vec());
-            } else if name == applications::DOCUMENT {
-                saved_applications = applications::from_document(bytes);
-            }
-        };
-        let target = |root: u32| targets.get(root as usize).cloned().flatten();
-        let report = backup::restore(&mut reader, &target, existing, &mut keep, &mut report)?;
-
-        let applied = saved_settings.filter(|_| request.settings).map(|bytes| {
-            preference_restore::from_document(&bytes)
-                .and_then(|snapshot| preference_restore::carry_settings(&snapshot))
-        });
-        let (settings, settings_error) = match applied {
-            Some(Ok(carried)) => (Some(carried), None),
-            Some(Err(error)) => (None, Some(error.to_string())),
-            None => (None, None),
-        };
-        let here = applications::installed();
-        let reinstall = saved_applications
-            .map(|saved| {
-                applications::to_reinstall(&saved, &here)
-                    .into_iter()
-                    .cloned()
-                    .collect()
-            })
-            .unwrap_or_default();
-        Ok(Finished::Restore(Box::new(RestoreDone {
-            report,
-            settings,
-            settings_error,
-            reinstall,
-        })))
+        let done = restore_from(
+            &mut reader,
+            Vec::new(),
+            &targets,
+            existing(request.replace_existing),
+            request.settings,
+        )?;
+        Ok(Finished::Restore(Box::new(done)))
     })
+}
+
+/// What the user chose to do with an arriving backup.
+struct Choice {
+    targets: Vec<Option<PathBuf>>,
+    existing: Existing,
+    settings: bool,
+}
+
+/// The top-level folders of the arriving backup, while it waits for a choice.
+static ARRIVING: LazyLock<Mutex<Option<Vec<backup::Root>>>> = LazyLock::new(Mutex::default);
+static CHOICE: LazyLock<Mutex<Option<Choice>>> = LazyLock::new(Mutex::default);
+
+fn locked<T>(mutex: &'static Mutex<T>) -> MutexGuard<'static, T> {
+    mutex
+        .lock()
+        .unwrap_or_else(|poisoned| poisoned.into_inner())
+}
+
+/// This PC's addresses on private networks and cable links, for the user to read out.
+fn own_addresses() -> Vec<String> {
+    migrasoft_core::network::addresses()
+        .map(|addresses| {
+            addresses
+                .into_iter()
+                .filter_map(|a| a.address.parse::<std::net::Ipv4Addr>().ok())
+                .filter(|ip| (ip.is_private() || ip.is_link_local()) && !ip.is_loopback())
+                .map(|ip| ip.to_string())
+                .collect()
+        })
+        .unwrap_or_default()
+}
+
+/// Waits for the old PC, shows what it is sending, waits for the user's choice
+/// and restores straight from the connection.
+fn receive(listener: transfer::Listener, code: &str) -> Result<Finished, Stopped> {
+    let incoming = listener.accept(code, &|| !cancelled())?;
+    // One transfer per code: nobody else is answered from here on.
+    drop(listener);
+    let mut reader = incoming.reader()?;
+    let documents = job::leading_documents(&mut reader)?;
+    let begin = reader.begin().clone();
+    *locked(&ARRIVING) = Some(begin.roots.clone());
+    {
+        let mut status = status();
+        status.total_bytes = begin.expected.bytes;
+        status.incoming = Some(backup_info(begin, &documents));
+        status.choosing = true;
+    }
+    let choice = loop {
+        if cancelled() {
+            return Err(Stopped::Cancelled);
+        }
+        if let Some(choice) = locked(&CHOICE).take() {
+            break choice;
+        }
+        std::thread::sleep(std::time::Duration::from_millis(100));
+    };
+    status().choosing = false;
+    let done = restore_from(
+        &mut reader,
+        documents,
+        &choice.targets,
+        choice.existing,
+        choice.settings,
+    )?;
+    incoming.acknowledge()?;
+    Ok(Finished::Restore(Box::new(done)))
+}
+
+/// Starts waiting on `listener` for a backup from another PC. The status then
+/// carries the code to type there.
+fn start_receive(listener: transfer::Listener) -> CommandResult<()> {
+    let code = transfer::new_code().map_err(text)?;
+    *locked(&ARRIVING) = None;
+    *locked(&CHOICE) = None;
+    let first = Status {
+        restoring: true,
+        receiving: Some(Receiving {
+            code: code.clone(),
+            addresses: own_addresses(),
+        }),
+        ..Status::default()
+    };
+    start(first, move || {
+        let result = receive(listener, &code);
+        *locked(&ARRIVING) = None;
+        *locked(&CHOICE) = None;
+        result
+    })
+}
+
+#[tauri::command]
+pub fn wizard_start_receive() -> CommandResult<()> {
+    let listener = transfer::Listener::open(&computer())
+        .map_err(|error| format!("This PC could not start listening for the old PC: {error}"))?;
+    start_receive(listener)
+}
+
+#[derive(Debug, Deserialize)]
+pub struct ReceiveRequest {
+    targets: Vec<Option<String>>,
+    replace_existing: bool,
+    settings: bool,
+}
+
+/// Says what to do with the backup that is arriving, so that it is put back.
+#[tauri::command]
+pub fn wizard_continue_receive(request: ReceiveRequest) -> CommandResult<()> {
+    let roots = locked(&ARRIVING)
+        .clone()
+        .ok_or("No backup is arriving from another PC.")?;
+    let targets = restore_targets(&roots, &request.targets)?;
+    *locked(&CHOICE) = Some(Choice {
+        targets,
+        existing: existing(request.replace_existing),
+        settings: request.settings,
+    });
+    Ok(())
 }
 
 /// Starts a copy of the app with administrator rights and closes this one.
@@ -699,9 +981,136 @@ mod tests {
         }
     }
 
-    /// The commands share one job, so everything that starts one is in this test.
+    /// The commands share one job, so the tests that start one take turns.
+    static ONE_JOB: Mutex<()> = Mutex::new(());
+
+    #[test]
+    fn a_backup_from_another_pc_is_shown_then_put_back_where_the_user_chooses() {
+        use std::net::{Ipv4Addr, SocketAddrV4};
+        let _turn = ONE_JOB
+            .lock()
+            .unwrap_or_else(|poisoned| poisoned.into_inner());
+        let (old_pc, new_pc) = (tempfile::tempdir().unwrap(), tempfile::tempdir().unwrap());
+        let music = old_pc.path().join("Music");
+        fs::create_dir_all(music.join("Album")).unwrap();
+        fs::write(music.join("Album/track.flac"), vec![9u8; 400_000]).unwrap();
+
+        // Nothing is arriving yet, so there is nothing to choose.
+        let choice = |target: &Path| ReceiveRequest {
+            targets: vec![Some(target.display().to_string())],
+            replace_existing: false,
+            settings: true,
+        };
+        assert!(wizard_continue_receive(choice(new_pc.path())).is_err());
+
+        // Listen on this PC only, so the test opens nothing to the network.
+        let local = SocketAddrV4::new(Ipv4Addr::LOCALHOST, 0);
+        let listener = transfer::Listener::bind(local, local, "NEW-PC").unwrap();
+        let address = SocketAddrV4::new(Ipv4Addr::LOCALHOST, listener.port().unwrap());
+        start_receive(listener).unwrap();
+        let waiting = wizard_status();
+        assert!(waiting.state == State::Running && waiting.incoming.is_none());
+        let code = waiting.receiving.expect("the new PC shows a code").code;
+        assert_eq!(transfer::tidy_code(&code).as_deref(), Some(code.as_str()));
+
+        // The old PC, played by the engine: the commands on this side are the ones under test.
+        let sender = std::thread::spawn(move || {
+            let plan = Plan {
+                computer: "OLD-PC".into(),
+                created: 1_800_000_000,
+                sources: vec![Source {
+                    kind: RootKind::Folder,
+                    label: "Music".into(),
+                    path: music,
+                    app_data: Vec::new(),
+                }],
+                documents: Vec::new(),
+                expected: backup::Size::default(),
+            };
+            let outgoing = transfer::connect(address, &code).unwrap();
+            let sink = outgoing.sink().unwrap();
+            let totals = plan
+                .run(sink, &Protection::Key(outgoing.key()), &mut |_| true)
+                .unwrap();
+            outgoing.finish().unwrap();
+            totals
+        });
+
+        let deadline = Instant::now() + Duration::from_secs(60);
+        let arrived = loop {
+            let status = wizard_status();
+            assert_eq!(status.state, State::Running, "{}", status.message);
+            if status.choosing {
+                break status;
+            }
+            assert!(Instant::now() < deadline, "the backup did not arrive");
+            std::thread::sleep(Duration::from_millis(20));
+        };
+        let info = arrived.incoming.expect("the arriving backup is described");
+        assert_eq!((info.computer.as_str(), info.roots.len()), ("OLD-PC", 1));
+        assert_eq!(info.roots[0].label, "Music");
+
+        // Choices that do not match the backup are refused, and it keeps waiting.
+        let wrong = ReceiveRequest {
+            targets: Vec::new(),
+            replace_existing: false,
+            settings: false,
+        };
+        assert!(wizard_continue_receive(wrong).is_err());
+        assert!(wizard_status().choosing);
+
+        let target = new_pc.path().join("Music from the old PC");
+        wizard_continue_receive(choice(&target)).unwrap();
+        let status = finished();
+        assert_eq!(status.state, State::Done, "{}", status.message);
+        let result = status
+            .restore
+            .expect("a finished transfer reports what it did");
+        let sent = sender.join().unwrap();
+        assert_eq!((result.report.files, sent.files), (1, 1));
+        assert_eq!(
+            fs::read(target.join("Album/track.flac")).unwrap(),
+            vec![9u8; 400_000]
+        );
+        assert!(
+            wizard_continue_receive(choice(&target)).is_err(),
+            "nothing is arriving any more"
+        );
+    }
+
+    #[test]
+    fn waiting_for_another_pc_can_be_stopped() {
+        use std::net::{Ipv4Addr, SocketAddrV4};
+        let _turn = ONE_JOB
+            .lock()
+            .unwrap_or_else(|poisoned| poisoned.into_inner());
+        let local = SocketAddrV4::new(Ipv4Addr::LOCALHOST, 0);
+        start_receive(transfer::Listener::bind(local, local, "NEW-PC").unwrap()).unwrap();
+        assert!(wizard_status().receiving.is_some());
+        wizard_cancel();
+        assert_eq!(finished().state, State::Cancelled);
+    }
+
+    #[test]
+    fn an_address_is_taken_with_or_without_its_port_and_nonsense_is_refused() {
+        assert_eq!(
+            pc_address(" 192.168.1.20 ").unwrap().to_string(),
+            "192.168.1.20:47474"
+        );
+        assert_eq!(
+            pc_address("169.254.7.7:5000").unwrap().to_string(),
+            "169.254.7.7:5000"
+        );
+        for typed in ["", "new-pc", "192.168.1", "192.168.1.20:port"] {
+            assert!(pc_address(typed).is_err(), "{typed}");
+        }
+    }
+
     #[test]
     fn a_folder_goes_through_the_backup_and_restore_commands_and_comes_back_the_same() {
+        let _turn = ONE_JOB
+            .lock()
+            .unwrap_or_else(|poisoned| poisoned.into_inner());
         let (old_pc, drive, new_pc) = (
             tempfile::tempdir().unwrap(),
             tempfile::tempdir().unwrap(),
@@ -722,9 +1131,10 @@ mod tests {
         };
 
         // A destination that does not exist is refused before a job starts.
+        let before = wizard_status().state;
         let missing = wizard_start_backup(request(&drive.path().join("missing"), "pw"));
         assert!(missing.is_err());
-        assert_eq!(wizard_status().state, State::Idle);
+        assert_eq!(wizard_status().state, before);
 
         wizard_start_backup(request(drive.path(), "correct horse")).unwrap();
         let status = finished();

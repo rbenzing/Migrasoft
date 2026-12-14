@@ -5,7 +5,7 @@ import { openScreen } from './screens';
 test.skip(!process.env.MIGRASOFT_SCREENSHOTS, 'only when regenerating the README screenshots');
 test.use({ viewport: { width: 1280, height: 800 }, timezoneId: 'UTC', locale: 'en-US' });
 
-const shown = ['home', 'backup-profiles', 'backup-applications', 'backup-destination', 'backup-complete', 'restore-contents', 'restore-complete'];
+const shown = ['home', 'backup-profiles', 'backup-applications', 'backup-destination', 'backup-another-pc', 'backup-complete', 'restore-receive', 'restore-contents', 'restore-complete'];
 
 for (const scheme of ['light', 'dark'] as const) {
   for (const name of shown) {

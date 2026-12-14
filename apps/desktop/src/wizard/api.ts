@@ -58,7 +58,10 @@ export interface Totals {
 }
 
 export interface BackupDone {
+  /** The backup's folder on a drive, or empty when it was sent to another PC. */
   folder: string;
+  /** The PC the backup was sent to, when it was sent. */
+  sent_to: string | null;
   protected: boolean;
   totals: Totals;
 }
@@ -103,9 +106,26 @@ export interface Status {
   measuring: boolean;
   /** Bytes the job expects to handle, or 0 if that is not known. */
   total_bytes: number;
+  /** Set while this PC waits to receive, and until the transfer ends. */
+  receiving: { code: string; addresses: string[] } | null;
+  /** What the arriving backup holds, once the old PC has connected. */
+  incoming: BackupInfo | null;
+  /** True while the arriving backup waits for the user to choose what to put back. */
+  choosing: boolean;
   message: string;
   backup: BackupDone | null;
   restore: RestoreDone | null;
+}
+
+export interface FoundPc {
+  name: string;
+  address: string;
+}
+
+export interface ReceiveRequest {
+  targets: (string | null)[];
+  replace_existing: boolean;
+  settings: boolean;
 }
 
 export interface Found {
@@ -153,6 +173,11 @@ export const api = {
     invoke<BackupInfo>('wizard_open_backup', { folder, password }),
   startRestore: (request: RestoreRequest) => invoke<void>('wizard_start_restore', { request }),
   restartAsAdministrator: () => invoke<boolean>('wizard_restart_as_administrator'),
+  findPcs: () => invoke<FoundPc[]>('wizard_find_pcs'),
+  startSend: (request: BackupRequest, address: string, code: string) =>
+    invoke<void>('wizard_start_send', { request, address, code }),
+  startReceive: () => invoke<void>('wizard_start_receive'),
+  continueReceive: (request: ReceiveRequest) => invoke<void>('wizard_continue_receive', { request }),
 };
 
 /** A native command's failure as text for the user. */

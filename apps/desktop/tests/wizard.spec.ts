@@ -152,6 +152,111 @@ test.describe('back up', () => {
   });
 });
 
+test.describe('send to another PC', () => {
+  async function toAnotherPc(page: Page) {
+    await toDestination(page);
+    await page.getByRole('radio', { name: 'Another PC' }).check();
+  }
+
+  test('the PC that is found is chosen, and the code sends the backup to it', async ({ page }) => {
+    await openWithMockIpc(page);
+    await toAnotherPc(page);
+    const start = page.getByRole('button', { name: 'Start sending' });
+    await expect(page.getByRole('radio', { name: /NEW-PC/ })).toBeChecked();
+    await expect(page.getByLabel('Address of the new PC')).toHaveValue('192.168.1.20:47474');
+    await expect(start).toBeDisabled();
+    await page.getByLabel('Code shown on the new PC').fill('4821');
+    await expect(page.getByText('The code is eight digits.')).toBeVisible();
+    await expect(start).toBeDisabled();
+    await page.getByLabel('Code shown on the new PC').fill('4821 7736');
+    await start.click();
+
+    await expect(page.getByRole('heading', { name: 'Sending' })).toBeVisible();
+    await expect(page.getByRole('heading', { name: 'Everything was sent' })).toBeVisible();
+    await expect(page.getByText('192.168.1.20', { exact: true })).toBeVisible();
+    await expect(page.getByText('48,213 files in 3,120 folders, 57.3 GB')).toBeVisible();
+
+    const sent = await lastCall(page, 'wizard_start_send');
+    expect(sent.address).toBe('192.168.1.20:47474');
+    expect(sent.code).toBe('4821 7736');
+    // No drive and no password: the code is what protects a transfer.
+    expect(sent.request.destination).toBe('');
+    expect(sent.request.password).toBeNull();
+    expect(sent.request.profiles).toEqual(['C:\\Users\\Ann']);
+    expect(await lastCall(page, 'wizard_start_backup')).toBeUndefined();
+  });
+
+  test('a wrong code is reported and nothing is called sent', async ({ page }) => {
+    await openWithMockIpc(page);
+    await toAnotherPc(page);
+    await page.getByLabel('Code shown on the new PC').fill('00000000');
+    await page.getByRole('button', { name: 'Start sending' }).click();
+    await expect(page.getByRole('heading', { name: 'Sending did not finish' })).toBeVisible();
+    await expect(page.getByRole('alert')).toContainText('not the one shown on the new PC');
+    await expect(page.getByRole('heading', { name: 'Everything was sent' })).toHaveCount(0);
+  });
+
+  test('when no PC is found the address is typed, and a bad one keeps the user on the step', async ({ page }) => {
+    await openWithMockIpc(page, { noPcs: true });
+    await toAnotherPc(page);
+    await expect(page.getByText('No PC is waiting yet.')).toBeVisible();
+    await page.getByLabel('Code shown on the new PC').fill('48217736');
+    await expect(page.getByRole('button', { name: 'Start sending' })).toBeDisabled();
+    await page.getByLabel('Address of the new PC').fill('the new laptop');
+    await page.getByRole('button', { name: 'Start sending' }).click();
+    await expect(page.getByRole('alert')).toContainText("Enter the new PC's address");
+    await expect(page.getByRole('heading', { name: 'Where should the backup go?' })).toBeVisible();
+    await page.getByLabel('Address of the new PC').fill('169.254.7.7');
+    await page.getByRole('button', { name: 'Start sending' }).click();
+    await expect(page.getByRole('heading', { name: 'Everything was sent' })).toBeVisible();
+    await page.getByRole('button', { name: 'Look again' }).isHidden();
+  });
+});
+
+test.describe('receive from another PC', () => {
+  test('the code is shown, the arriving backup is described, and it is put back as chosen', async ({ page }) => {
+    await openWithMockIpc(page);
+    await page.getByRole('button', { name: 'Restore to this PC' }).click();
+    await page.getByRole('button', { name: 'Receive from another PC' }).click();
+    await expect(page.getByRole('heading', { name: 'Waiting for the old PC' })).toBeVisible();
+    await expect(page.getByRole('status')).toHaveText('4821 7736');
+    await expect(page.getByText('169.254.7.7')).toBeVisible();
+
+    await expect(page.getByRole('heading', { name: 'What should be put back?' })).toBeVisible();
+    await expect(page.getByText('Backup of OLD-PC, made December 14, 2026.')).toBeVisible();
+    await page.getByRole('checkbox', { name: /Projects/ }).uncheck();
+    await page.getByRole('button', { name: 'Start restore' }).click();
+    await expect(page.getByRole('heading', { name: 'The restore is complete' })).toBeVisible();
+
+    expect((await lastCall(page, 'wizard_continue_receive')).request).toEqual({
+      targets: ['C:\\Users\\Ann', null],
+      replace_existing: false,
+      settings: true,
+    });
+    // Asked to listen once, however often the screen was drawn.
+    const starts = await page.evaluate(() => (window as any).__calls.filter((c: { cmd: string }) => c.cmd === 'wizard_start_receive').length);
+    expect(starts).toBe(1);
+  });
+
+  test('waiting can be cancelled, which stops this PC listening', async ({ page }) => {
+    await openWithMockIpc(page);
+    await page.getByRole('button', { name: 'Restore to this PC' }).click();
+    await page.getByRole('button', { name: 'Receive from another PC' }).click();
+    await expect(page.getByRole('status')).toHaveText('4821 7736');
+    await page.getByRole('button', { name: 'Cancel' }).click();
+    await expect(page.getByRole('heading', { name: 'Move to a new PC' })).toBeVisible();
+    expect(await lastCall(page, 'wizard_cancel')).toBeDefined();
+  });
+
+  test('a PC that cannot listen says so', async ({ page }) => {
+    await openWithMockIpc(page, { cannotReceive: true });
+    await page.getByRole('button', { name: 'Restore to this PC' }).click();
+    await page.getByRole('button', { name: 'Receive from another PC' }).click();
+    await expect(page.getByRole('heading', { name: 'This PC could not start receiving' })).toBeVisible();
+    await expect(page.getByRole('alert')).toContainText('could not start listening');
+  });
+});
+
 test.describe('restore', () => {
   test('a protected backup opens with its password and is put back with the defaults', async ({ page }) => {
     await openWithMockIpc(page);

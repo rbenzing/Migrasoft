@@ -23,7 +23,7 @@ The owner reviewed the app and reset its scope; [PRODUCT.md](PRODUCT.md) is the 
 | 4. Applications: data to carry and a reinstall list | Done in the engine: `applications.rs`. Restoring onto a different account name and the wizard's lists come with steps 6 |
 | 5. Windows settings carried in the same backup | Done in the engine: `carry_settings` in `preference_restore.rs` |
 | 6. The wizard, replacing the current 18 screens | Done: `apps/desktop/src/wizard/` and `src-tauri/src/wizard.rs`. Not yet run as the real app by a person |
-| 7. Direct transfer: discovery, pairing code, the same stream over the network | Engine done: `transfer.rs`, 9 tests over a local connection. Not in the wizard yet |
+| 7. Direct transfer: discovery, pairing code, the same stream over the network | Done in the engine and the wizard. Not yet run between two real PCs |
 | 8. Delete the old engine, its screens, tests and documents | Not started |
 | 9. Run it on real hardware | Not started |
 
@@ -80,7 +80,11 @@ Not yet done: nobody has clicked through the real app window, and the interface 
 
 The key exchange needs `spake2`, whose curve library (`curve25519-dalek` 4.1.3) has an advisory, RUSTSEC-2026-0620: a bug in its AVX-512 backend. That version can only select the backend on a nightly compiler and releases are built on stable, so the advisory does not apply to them; `.cargo/config.toml` also forces the portable backend on any compiler, as the advisory recommends, and `deny.toml` records the exception and when to remove it. The alternative was a pre-release of `spake2` on the fixed curve library, which is a worse trade for a security path.
 
-Not yet done for direct transfer: the wizard's screens for it, a test between two real PCs and over a real cable, and the Windows Firewall prompt the new PC will show the first time it listens.
+**Direct transfer in the wizard (step 7, continued).** The destination step now offers A drive or Another PC. For another PC it lists the PCs found waiting, takes an address typed by hand if none is found, and takes the code; no password is asked, because the code is what protects a transfer. On the new PC, Restore has Receive from another PC: it shows the code and this PC's addresses, then, once the old PC has connected, the same "what should be put back" screen as a restore from a drive, fed by the description at the start of the arriving backup. The old PC's progress pauses while the user chooses.
+
+Checked by test: six interface tests (the PC found and chosen, a wrong code, an address typed by hand, a refused address, the code shown and the arriving backup put back as chosen, cancelling, a PC that cannot listen), accessibility scans of both new screens in both themes, and a native test in which a backup arrives over a local connection through the real receive commands, is described, and is restored where chosen.
+
+Not yet done for direct transfer: a run between two real PCs and over a real cable. The new PC shows a Windows Firewall prompt the first time it listens, and the app can only tell the user to allow it. A transfer that stops part-way leaves the files already restored in place and is started again from the beginning; there is no resume. The sending side is exercised through its command only by the interface tests with mocked commands, because one process holds one job and cannot be both ends.
 
 Checked by test: round trips with and without a password; wrong and missing passwords told apart from damage; any changed byte, swapped blocks, a missing part, a part from another backup and a stream cut short are all detected; 60,000 files in one backup; forged backups that name paths outside their roots or lie about counts and digests are refused; keep or replace existing files; cancelling.
 

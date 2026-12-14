@@ -11,6 +11,10 @@ export interface Scenario {
   outcome?: 'done' | 'failed' | 'cancelled';
   /** The password that opens the protected backup. */
   password?: string;
+  /** No PC is found waiting to receive. */
+  noPcs?: boolean;
+  /** This PC cannot listen for another one. */
+  cannotReceive?: boolean;
 }
 
 /**
@@ -38,6 +42,23 @@ export async function openWithMockIpc(page: Page, scenario: Scenario = {}) {
     let started = 0;
     let restoring = false;
     let cancelled = false;
+    // Sending: the code the new PC shows, and what the old PC's user typed.
+    const shownCode = '48217736';
+    let sentTo = '';
+    let typedCode = '';
+    // Receiving: when this PC began waiting, and when the user chose what to put back.
+    let waitingSince = 0;
+    let chose = 0;
+    const info = {
+      computer: 'OLD-PC',
+      created: 1_797_206_400,
+      roots: [
+        { kind: 'profile', label: 'Ann', origin: 'C:\\Users\\Ann' },
+        { kind: 'folder', label: 'Projects', origin: 'D:\\Projects' },
+      ],
+      applications,
+      settings: 27,
+    };
     const invoke = async (cmd: string, args?: Record<string, any>) => {
       calls.push({ cmd, args });
       switch (cmd) {
@@ -74,31 +95,51 @@ export async function openWithMockIpc(page: Page, scenario: Scenario = {}) {
           if (args?.folder.endsWith('2026-12-14') && args.password !== (scenario.password ?? 'correct horse')) {
             throw args.password ? 'The password is not correct for this backup.' : 'This backup needs its password.';
           }
-          return {
-            computer: 'OLD-PC',
-            created: 1_797_206_400,
-            roots: [
-              { kind: 'profile', label: 'Ann', origin: 'C:\\Users\\Ann' },
-              { kind: 'folder', label: 'Projects', origin: 'D:\\Projects' },
-            ],
-            applications,
-            settings: 27,
-          };
+          return info;
+        case 'wizard_find_pcs':
+          return scenario.noPcs ? [] : [{ name: 'NEW-PC', address: '192.168.1.20:47474' }];
+        case 'wizard_start_send':
+          if (!/^[\d.]+(:\d+)?$/.test(args?.address.trim())) {
+            throw "Enter the new PC's address as it is shown there, such as 192.168.1.20.";
+          }
+          started = Date.now(); restoring = false; cancelled = false; waitingSince = 0;
+          sentTo = args?.address.split(':')[0]; typedCode = args?.code.replace(/[\s-]/g, '');
+          return null;
+        case 'wizard_start_receive':
+          if (scenario.cannotReceive) throw 'This PC could not start listening for the old PC: the address is in use.';
+          waitingSince = Date.now(); chose = 0; restoring = true; cancelled = false;
+          return null;
+        case 'wizard_continue_receive':
+          chose = Date.now(); started = chose;
+          return null;
         case 'wizard_start_backup':
           if (args?.request.destination === 'C:\\' && scenario.outcome === 'failed') {
             throw 'The destination is inside a folder that is being backed up.';
           }
-          started = Date.now(); restoring = false; cancelled = false;
+          started = Date.now(); restoring = false; cancelled = false; waitingSince = 0; sentTo = '';
           return null;
         case 'wizard_start_restore':
-          started = Date.now(); restoring = true; cancelled = false;
+          started = Date.now(); restoring = true; cancelled = false; waitingSince = 0;
           return null;
         case 'wizard_cancel':
           cancelled = true;
           return null;
         case 'wizard_status': {
-          const base = { restoring, files: 0, bytes: 0, current: '', measuring: false, total_bytes: 0, message: '', backup: null, restore: null };
+          const receiving = waitingSince ? { code: shownCode, addresses: ['192.168.1.20', '169.254.7.7'] } : null;
+          const base = {
+            restoring, files: 0, bytes: 0, current: '', measuring: false, total_bytes: 0,
+            receiving, incoming: null, choosing: false, message: '', backup: null, restore: null,
+          };
           if (cancelled || scenario.outcome === 'cancelled') return { ...base, state: 'cancelled' };
+          if (sentTo && typedCode !== shownCode) {
+            return { ...base, state: 'failed', message: 'The code is not the one shown on the new PC.' };
+          }
+          // The old PC connects 0.7 seconds after this one starts waiting.
+          if (waitingSince && !chose) {
+            const arrived = Date.now() - waitingSince > 700;
+            return { ...base, state: 'running', incoming: arrived ? info : null, choosing: arrived, total_bytes: arrived ? 61_500_000_000 : 0 };
+          }
+          if (waitingSince) base.incoming = info as any;
           // A backup counts first; then both show how far they are through the total.
           const elapsed = Date.now() - started;
           const counting = restoring ? 0 : 600;
@@ -128,7 +169,8 @@ export async function openWithMockIpc(page: Page, scenario: Scenario = {}) {
               },
             };
           }
-          return { ...base, state: 'done', backup: { folder: 'E:\\Migrasoft Backup OLD-PC 2026-12-14', protected: true, totals } };
+          if (sentTo) return { ...base, state: 'done', backup: { folder: '', sent_to: sentTo, protected: true, totals } };
+          return { ...base, state: 'done', backup: { folder: 'E:\\Migrasoft Backup OLD-PC 2026-12-14', sent_to: null, protected: true, totals } };
         }
         default:
           throw `Unexpected command ${cmd}`;

@@ -8,7 +8,7 @@ use crate::{
     adapter::valid_component,
     applications,
     backup::{
-        BackupReader, BackupWriter, Begin, Error, FolderSink, FolderSource, Item, PART_BYTES,
+        self, BackupReader, BackupWriter, Begin, Error, FolderSink, FolderSource, Item, PART_BYTES,
         Progress, Protection, Result, Root, RootKind, Sink, Size, Totals, add_tree, is_part_name,
         measure,
     },
@@ -257,18 +257,29 @@ fn remove_parts(folder: &Path) -> io::Result<()> {
     fs::remove_dir(folder)
 }
 
-/// What a backup says it holds, and its documents, read from the start of the
-/// backup without going through the files.
-pub fn describe(folder: &Path, password: Option<&[u8]>) -> Result<(Begin, Vec<Document>)> {
-    let mut reader = open_folder(folder, password)?;
+/// Reads the documents at the start of a backup that has just been opened,
+/// leaving the reader at its first file or folder. Documents are written before
+/// anything else, so this never reads past them.
+pub fn leading_documents<S: backup::Source>(reader: &mut BackupReader<S>) -> Result<Vec<Document>> {
     let mut documents = Vec::new();
     while documents.len() < reader.begin().documents.len() {
         match reader.next_item()? {
             Item::Document { name, bytes } => documents.push(Document { name, bytes }),
-            // Documents are written before any file, so the rest come later or never.
-            _ => break,
+            _ => {
+                return Err(Error::Damaged(
+                    "the backup's documents are not at its start",
+                ));
+            }
         }
     }
+    Ok(documents)
+}
+
+/// What a backup says it holds, and its documents, read from the start of the
+/// backup without going through the files.
+pub fn describe(folder: &Path, password: Option<&[u8]>) -> Result<(Begin, Vec<Document>)> {
+    let mut reader = open_folder(folder, password)?;
+    let documents = leading_documents(&mut reader)?;
     Ok((reader.begin().clone(), documents))
 }
 
