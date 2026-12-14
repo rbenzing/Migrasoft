@@ -26,7 +26,11 @@ struct Parameter {
 
 impl Parameter {
     const fn new(get: u32, input: Input) -> Self {
-        Self { get, set: get + 1, input }
+        Self {
+            get,
+            set: get + 1,
+            input,
+        }
     }
 
     const fn flag(get: u32, words: usize, bit: u32) -> Self {
@@ -43,9 +47,16 @@ impl Parameter {
         // SAFETY: the fixed GET operations write a scalar or a counted C struct
         // of DWORD fields. The writable stack buffer fits each supported layout.
         let success = unsafe { SystemParametersInfoW(self.get, size, data.as_mut_ptr().cast(), 0) };
-        if success == 0 { return Err(io::Error::other("Windows could not read the system setting")); }
+        if success == 0 {
+            return Err(io::Error::other(
+                "Windows could not read the system setting",
+            ));
+        }
         if matches!(self.input, Input::Flag { .. }) && data[1] & FEATURE_AVAILABLE == 0 {
-            return Err(io::Error::new(io::ErrorKind::Unsupported, "Windows reports that the accessibility feature is unavailable"));
+            return Err(io::Error::new(
+                io::ErrorKind::Unsupported,
+                "Windows reports that the accessibility feature is unavailable",
+            ));
         }
         Ok(data)
     }
@@ -59,7 +70,9 @@ impl Parameter {
 
     fn replace(self, expected: u32, new: u32) -> io::Result<()> {
         let mut data = self.get()?;
-        if self.value(&data) != expected { return Err(io::Error::other("System setting changed before write")); }
+        if self.value(&data) != expected {
+            return Err(io::Error::other("System setting changed before write"));
+        }
         let (size, payload) = match self.input {
             Input::Scalar => (new, std::ptr::null_mut()),
             Input::Pointer => {
@@ -68,7 +81,9 @@ impl Parameter {
             }
             Input::Flag { bit, .. } => {
                 if self.get == 0x003a && data[1] & 0xffff_0000 != 0 {
-                    return Err(io::Error::other("Release latched or locked modifier keys and preview again"));
+                    return Err(io::Error::other(
+                        "Release latched or locked modifier keys and preview again",
+                    ));
                 }
                 data[1] = (data[1] & !bit) | if new == 0 { 0 } else { bit };
                 (data[0], data.as_mut_ptr().cast())
@@ -76,9 +91,16 @@ impl Parameter {
         };
         // SAFETY: the fixed SET calls use either uiParam with a null pointer, a
         // DWORD pointer, or a correctly sized, currently observed Win32 struct.
-        let success = unsafe { SystemParametersInfoW(self.set, size, payload, UPDATE_AND_BROADCAST) };
-        if success == 0 { return Err(io::Error::other("Windows could not apply the system setting")); }
-        if self.value(&self.get()?) != new { return Err(io::Error::other("System setting readback differs")); }
+        let success =
+            unsafe { SystemParametersInfoW(self.set, size, payload, UPDATE_AND_BROADCAST) };
+        if success == 0 {
+            return Err(io::Error::other(
+                "Windows could not apply the system setting",
+            ));
+        }
+        if self.value(&self.get()?) != new {
+            return Err(io::Error::other("System setting readback differs"));
+        }
         Ok(())
     }
 }
@@ -116,10 +138,10 @@ fn metric(index: i32) -> i32 {
 pub fn input_capabilities() -> InputCapabilities {
     let flags = metric(94); // SM_DIGITIZER
     InputCapabilities {
-        mouse: metric(19) != 0, // SM_MOUSEPRESENT
-        touch: flags & 0x80 != 0 && flags & 3 != 0, // NID_READY and a touch digitizer
+        mouse: metric(19) != 0,                      // SM_MOUSEPRESENT
+        touch: flags & 0x80 != 0 && flags & 3 != 0,  // NID_READY and a touch digitizer
         pen: flags & 0x80 != 0 && flags & 0x0c != 0, // NID_READY and a pen digitizer
-        displays: metric(80), // SM_CMONITORS
+        displays: metric(80),                        // SM_CMONITORS
     }
 }
 
@@ -132,7 +154,10 @@ impl Preference {
             _ => true,
         };
         if !available {
-            return Err(io::Error::new(io::ErrorKind::Unsupported, "Required input hardware was not detected"));
+            return Err(io::Error::new(
+                io::ErrorKind::Unsupported,
+                "Required input hardware was not detected",
+            ));
         }
         Ok(match self {
             Self::WheelLines => Parameter::new(0x0068, Input::Scalar),
@@ -157,7 +182,7 @@ impl Preference {
         Ok(parameter.value(&parameter.get()?))
     }
 
-    pub fn replace(self, expected:u32, new:u32) -> io::Result<()> {
+    pub fn replace(self, expected: u32, new: u32) -> io::Result<()> {
         let valid = |value| match self {
             Self::WheelLines => value <= 100 || value == u32::MAX,
             Self::WheelCharacters => value <= 100,
@@ -165,7 +190,10 @@ impl Preference {
             _ => value <= 1,
         };
         if !valid(expected) || !valid(new) {
-            return Err(io::Error::new(io::ErrorKind::InvalidInput, "Invalid system setting value"));
+            return Err(io::Error::new(
+                io::ErrorKind::InvalidInput,
+                "Invalid system setting value",
+            ));
         }
         self.parameter()?.replace(expected, new)
     }

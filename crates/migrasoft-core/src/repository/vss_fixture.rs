@@ -30,8 +30,12 @@ impl VssFixturePayload {
         Ok(Self {
             main_times: decode_times(main_times)?,
             nested_times: decode_times(nested_times)?,
-            main: main.try_into().map_err(|_| bad("Invalid main synthetic payload size"))?,
-            nested: nested.try_into().map_err(|_| bad("Invalid nested synthetic payload size"))?,
+            main: main
+                .try_into()
+                .map_err(|_| bad("Invalid main synthetic payload size"))?,
+            nested: nested
+                .try_into()
+                .map_err(|_| bad("Invalid nested synthetic payload size"))?,
         })
     }
     #[cfg(all(windows, feature = "vss-lab"))]
@@ -43,8 +47,13 @@ impl VssFixturePayload {
             let metadata = checked_meta(&root.join(name))?;
             let actual = timestamps::capture(&metadata)?
                 .ok_or_else(|| bad("Missing restored fixture timestamps"))?;
-            if !metadata.is_file() || actual.created != expected.created || actual.modified != expected.modified {
-                return Err(bad("Restored synthetic fixture timestamps differ from the snapshot"));
+            if !metadata.is_file()
+                || actual.created != expected.created
+                || actual.modified != expected.modified
+            {
+                return Err(bad(
+                    "Restored synthetic fixture timestamps differ from the snapshot",
+                ));
             }
         }
         Ok(())
@@ -52,8 +61,11 @@ impl VssFixturePayload {
 }
 
 fn decode_times(bytes: &[u8]) -> io::Result<BasicTimes> {
-    let ticks = |raw: &[u8]| raw.try_into().map(u64::from_be_bytes)
-        .map_err(|_| bad("Invalid FILETIME field size"));
+    let ticks = |raw: &[u8]| {
+        raw.try_into()
+            .map(u64::from_be_bytes)
+            .map_err(|_| bad("Invalid FILETIME field size"))
+    };
     let (created, modified) = bytes.split_at(8);
     let times = BasicTimes {
         created: ticks(created)?,
@@ -66,7 +78,13 @@ fn decode_times(bytes: &[u8]) -> io::Result<BasicTimes> {
     Ok(times)
 }
 
-#[cfg(any(test, all(windows, any(feature = "vss-lab", feature = "vss-broker-transport-lab"))))]
+#[cfg(any(
+    test,
+    all(
+        windows,
+        any(feature = "vss-lab", feature = "vss-broker-transport-lab")
+    )
+))]
 impl Repository {
     /// Publish one synthetic fixture from bytes read and verified by the requester.
     /// No source path or Windows handle is accepted by this repository API.
@@ -76,8 +94,13 @@ impl Repository {
         self.backup_vss_fixture_locked(payload)
     }
 
-    pub(super) fn backup_vss_fixture_locked(&self, payload: &VssFixturePayload) -> io::Result<BackupReport> {
-        if self.list_locked()?.len() >= MAX_GENERATIONS { return Err(bad("generation limit")); }
+    pub(super) fn backup_vss_fixture_locked(
+        &self,
+        payload: &VssFixturePayload,
+    ) -> io::Result<BackupReport> {
+        if self.list_locked()?.len() >= MAX_GENERATIONS {
+            return Err(bad("generation limit"));
+        }
 
         let mut new_chunks = 0;
         let mut file = |path: &[&str], bytes: &[u8], times: &BasicTimes| -> io::Result<Entry> {
@@ -85,9 +108,13 @@ impl Repository {
             new_chunks += u64::from(created);
             Ok(Entry {
                 path: path.iter().map(|name| (*name).to_owned()).collect(),
-                directory: false, size: bytes.len() as u64, chunks: vec![id],
+                directory: false,
+                size: bytes.len() as u64,
+                chunks: vec![id],
                 digest: blake3::hash(bytes).to_hex().to_string(),
-                times: Some(times.clone()), named_streams: vec![], permissions: None,
+                times: Some(times.clone()),
+                named_streams: vec![],
+                permissions: None,
             })
         };
         let id = hex::encode(crypt(crypto::random::<16>())?);
@@ -95,20 +122,41 @@ impl Repository {
         let entries = vec![
             file(&["fixture.txt"], &payload.main, &payload.main_times)?,
             Entry {
-                path: vec!["nested".into()], directory: true, size: 0,
-                chunks: vec![], digest: String::new(),
-                times: None, named_streams: vec![], permissions: None,
+                path: vec!["nested".into()],
+                directory: true,
+                size: 0,
+                chunks: vec![],
+                digest: String::new(),
+                times: None,
+                named_streams: vec![],
+                permissions: None,
             },
-            file(&["nested", "second.txt"], &payload.nested, &payload.nested_times)?,
+            file(
+                &["nested", "second.txt"],
+                &payload.nested,
+                &payload.nested_times,
+            )?,
         ];
-        let generation = Generation { usn_index: None, hard_links: vec![], personal_origin: None, id, timestamp, entries };
+        let generation = Generation {
+            usn_index: None,
+            hard_links: vec![],
+            personal_origin: None,
+            id,
+            timestamp,
+            entries,
+        };
         generation.validate(&generation.id)?;
         self.verify_loaded(&generation)?;
         let data = json(serde_json::to_vec(&generation))?;
-        publish(&self.root.join("commits"), &generation.id,
-            &crypt(crypto::seal(&self.key, &self.repo, &data))?)?;
+        publish(
+            &self.root.join("commits"),
+            &generation.id,
+            &crypt(crypto::seal(&self.key, &self.repo, &data))?,
+        )?;
         Ok(BackupReport {
-            generation: generation.summary(), new_chunks, reused_chunks: 2 - new_chunks,
+            generation: generation.summary(),
+            new_chunks,
+            reused_chunks: 2 - new_chunks,
         })
     }
 }
@@ -121,21 +169,30 @@ mod tests {
     fn accepts_only_the_exact_synthetic_frame() {
         let values = [133_900_000_000_000_001u64, 133_900_000_000_000_002, 31, 47];
         let mut frame = b"MVF2".to_vec();
-        for value in values { frame.extend(value.to_be_bytes()); }
+        for value in values {
+            frame.extend(value.to_be_bytes());
+        }
         frame.extend(MAIN);
         frame.extend(NESTED);
         let parsed = VssFixturePayload::read_frame(&mut frame.as_slice()).unwrap();
         assert_eq!(parsed.main.as_slice(), MAIN);
         assert_eq!(parsed.nested.as_slice(), NESTED);
-        assert_eq!([parsed.main_times.created, parsed.main_times.modified,
-                    parsed.nested_times.created, parsed.nested_times.modified], values);
+        assert_eq!(
+            [
+                parsed.main_times.created,
+                parsed.main_times.modified,
+                parsed.nested_times.created,
+                parsed.nested_times.modified
+            ],
+            values
+        );
         for (index, invalid) in [0u64, u64::MAX, 1u64 << 63].into_iter().enumerate() {
             let mut changed = frame.clone();
             let offset = 4 + index * 8;
             changed[offset..offset + 8].copy_from_slice(&invalid.to_be_bytes());
             assert!(VssFixturePayload::read_frame(&mut changed.as_slice()).is_err());
         }
-        assert!(VssFixturePayload::read_frame(&mut &frame[..frame.len()-1]).is_err());
+        assert!(VssFixturePayload::read_frame(&mut &frame[..frame.len() - 1]).is_err());
 
         let mut tailed = frame.clone();
         tailed.push(0);
@@ -153,19 +210,29 @@ mod tests {
     #[test]
     fn locked_fixture_commit_preserves_the_frame_and_releases_for_verification() {
         let dir = tempfile::tempdir().unwrap();
-        let (repo, _) = Repository::create(&dir.path().join("repo"), b"disposable test password", false).unwrap();
+        let (repo, _) =
+            Repository::create(&dir.path().join("repo"), b"disposable test password", false)
+                .unwrap();
         let ticks = [133_900_000_000_000_001u64, 133_900_000_000_000_002, 31, 47];
         let mut frame = b"MVF2".to_vec();
-        for tick in ticks { frame.extend(tick.to_be_bytes()); }
+        for tick in ticks {
+            frame.extend(tick.to_be_bytes());
+        }
         frame.extend(MAIN);
         frame.extend(NESTED);
         let fixture = VssFixturePayload::read_frame(&mut frame.as_slice()).unwrap();
         let writer = Writer::acquire(&repo.root).unwrap();
         let report = repo.backup_vss_fixture_locked(&fixture).unwrap();
-        assert!(repo.verify(&report.generation.id).is_err(), "writer must still lock out readers");
+        assert!(
+            repo.verify(&report.generation.id).is_err(),
+            "writer must still lock out readers"
+        );
         drop(writer);
         let summary = repo.verify(&report.generation.id).unwrap();
-        assert_eq!((summary.files, summary.directories, summary.bytes), (2, 1, 60));
+        assert_eq!(
+            (summary.files, summary.directories, summary.bytes),
+            (2, 1, 60)
+        );
         let generation = {
             let _reader = Reader::acquire(&repo.root).unwrap();
             repo.generation_locked(&summary.id).unwrap()
@@ -175,5 +242,4 @@ mod tests {
         assert_eq!(stored[1].times.as_ref().unwrap().modified, ticks[3]);
         assert_eq!(repo.list().unwrap().len(), 1);
     }
-
 }

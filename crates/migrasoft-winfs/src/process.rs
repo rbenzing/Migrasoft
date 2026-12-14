@@ -1,5 +1,10 @@
 //! Read-only process-name checks for live application adapters.
-use std::{ffi::c_void, fs::File, io, os::windows::io::{AsRawHandle, FromRawHandle}};
+use std::{
+    ffi::c_void,
+    fs::File,
+    io,
+    os::windows::io::{AsRawHandle, FromRawHandle},
+};
 
 #[repr(C)]
 struct ProcessEntry {
@@ -31,16 +36,31 @@ unsafe extern "system" {
 pub fn vscode_running() -> io::Result<bool> {
     // SAFETY: fixed TH32CS_SNAPPROCESS flag, no process-specific handle.
     let handle = unsafe { CreateToolhelp32Snapshot(2, 0) };
-    if handle as isize == -1 || handle.is_null() { return Err(io::Error::last_os_error()); }
+    if handle as isize == -1 || handle.is_null() {
+        return Err(io::Error::last_os_error());
+    }
     // SAFETY: a successful snapshot is an owned kernel handle released by CloseHandle.
     let snapshot = unsafe { File::from_raw_handle(handle) };
-    let mut entry = ProcessEntry { size: std::mem::size_of::<ProcessEntry>() as u32,
-        usage: 0, process: 0, default_heap: 0, module: 0, threads: 0, parent: 0, priority: 0,
-        flags: 0, executable: [0; 260] };
+    let mut entry = ProcessEntry {
+        size: std::mem::size_of::<ProcessEntry>() as u32,
+        usage: 0,
+        process: 0,
+        default_heap: 0,
+        module: 0,
+        threads: 0,
+        parent: 0,
+        priority: 0,
+        flags: 0,
+        executable: [0; 260],
+    };
     // SAFETY: live snapshot handle and initialized PROCESSENTRY32W with matching size.
     let mut available = unsafe { Process32FirstW(snapshot.as_raw_handle(), &mut entry) };
     while available != 0 {
-        let end = entry.executable.iter().position(|&word| word == 0).unwrap_or(entry.executable.len());
+        let end = entry
+            .executable
+            .iter()
+            .position(|&word| word == 0)
+            .unwrap_or(entry.executable.len());
         if String::from_utf16_lossy(&entry.executable[..end]).eq_ignore_ascii_case("Code.exe") {
             return Ok(true);
         }
@@ -48,5 +68,9 @@ pub fn vscode_running() -> io::Result<bool> {
         available = unsafe { Process32NextW(snapshot.as_raw_handle(), &mut entry) };
     }
     let error = io::Error::last_os_error();
-    if error.raw_os_error() == Some(18) { Ok(false) } else { Err(error) } // ERROR_NO_MORE_FILES
+    if error.raw_os_error() == Some(18) {
+        Ok(false)
+    } else {
+        Err(error)
+    } // ERROR_NO_MORE_FILES
 }

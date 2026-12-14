@@ -4,9 +4,9 @@ use crate::settings::Snapshot;
 #[cfg(any(windows, test))]
 use crate::settings::{self, RULES};
 use serde::Serialize;
-use std::io;
 #[cfg(any(windows, test))]
 use std::collections::{BTreeMap, BTreeSet};
+use std::io;
 
 #[cfg(any(windows, test))]
 const DATA: &str = include_str!("../catalog/windows-backup-11.txt");
@@ -15,11 +15,25 @@ const MIN_BUILD: u32 = 22621;
 
 #[cfg(any(windows, test))]
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
-enum Gate { Any, Review, Touch, Pen, Mouse, Displays }
+enum Gate {
+    Any,
+    Review,
+    Touch,
+    Pen,
+    Mouse,
+    Displays,
+}
 
 #[cfg(any(windows, test))]
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
-enum Workflow { Manual, Apps, Policy, Privacy, Identity, Credentials }
+enum Workflow {
+    Manual,
+    Apps,
+    Policy,
+    Privacy,
+    Identity,
+    Credentials,
+}
 
 #[cfg(any(windows, test))]
 #[derive(Clone, Copy, Debug)]
@@ -41,12 +55,18 @@ struct Item {
 
 #[cfg(any(windows, test))]
 fn invalid() -> io::Error {
-    io::Error::new(io::ErrorKind::InvalidData, "Invalid Windows settings catalog")
+    io::Error::new(
+        io::ErrorKind::InvalidData,
+        "Invalid Windows settings catalog",
+    )
 }
 
 #[cfg(any(windows, test))]
 fn identifier(text: &str) -> bool {
-    !text.is_empty() && text.bytes().all(|c| c.is_ascii_lowercase() || c.is_ascii_digit() || c == b'_')
+    !text.is_empty()
+        && text
+            .bytes()
+            .all(|c| c.is_ascii_lowercase() || c.is_ascii_digit() || c == b'_')
 }
 
 #[cfg(any(windows, test))]
@@ -55,31 +75,58 @@ fn items() -> io::Result<Vec<Item>> {
     let mut group = None;
     let mut ids = BTreeSet::new();
     let mut groups = BTreeSet::new();
-    for line in DATA.lines().filter(|line| !line.is_empty() && !line.starts_with('#')) {
+    for line in DATA
+        .lines()
+        .filter(|line| !line.is_empty() && !line.starts_with('#'))
+    {
         let fields: Vec<_> = line.split('|').collect();
         if let [heading, location, gate, workflow] = fields.as_slice() {
             let id = heading.strip_prefix('@').ok_or_else(invalid)?;
-            if !identifier(id) || location.is_empty() || !groups.insert(id) { return Err(invalid()); }
+            if !identifier(id) || location.is_empty() || !groups.insert(id) {
+                return Err(invalid());
+            }
             let gate = match *gate {
-                "any" => Gate::Any, "review" => Gate::Review, "touch" => Gate::Touch,
-                "pen" => Gate::Pen, "mouse" => Gate::Mouse, "displays" => Gate::Displays,
+                "any" => Gate::Any,
+                "review" => Gate::Review,
+                "touch" => Gate::Touch,
+                "pen" => Gate::Pen,
+                "mouse" => Gate::Mouse,
+                "displays" => Gate::Displays,
                 _ => return Err(invalid()),
             };
             let workflow = match *workflow {
-                "manual" => Workflow::Manual, "inventory" => Workflow::Apps, "policy" => Workflow::Policy,
-                "privacy" => Workflow::Privacy, "identity" => Workflow::Identity, "credentials" => Workflow::Credentials,
+                "manual" => Workflow::Manual,
+                "inventory" => Workflow::Apps,
+                "policy" => Workflow::Policy,
+                "privacy" => Workflow::Privacy,
+                "identity" => Workflow::Identity,
+                "credentials" => Workflow::Credentials,
                 _ => return Err(invalid()),
             };
-            group = Some(Group { id, location, gate, workflow });
+            group = Some(Group {
+                id,
+                location,
+                gate,
+                workflow,
+            });
         } else {
             let (key, label, rule) = match fields.as_slice() {
                 [key, label] => (*key, *label, None),
-                [key, label, rule] if RULES.iter().any(|r| r.id == *rule) => (*key, *label, Some(*rule)),
+                [key, label, rule] if RULES.iter().any(|r| r.id == *rule) => {
+                    (*key, *label, Some(*rule))
+                }
                 _ => return Err(invalid()),
             };
             let group = group.ok_or_else(invalid)?;
-            if !identifier(key) || label.is_empty() || !ids.insert((group.id,key)) { return Err(invalid()); }
-            result.push(Item { group, key, label, rule });
+            if !identifier(key) || label.is_empty() || !ids.insert((group.id, key)) {
+                return Err(invalid());
+            }
+            result.push(Item {
+                group,
+                key,
+                label,
+                rule,
+            });
         }
     }
     Ok(result)
@@ -87,11 +134,24 @@ fn items() -> io::Result<Vec<Item>> {
 
 #[derive(Debug, Clone, Copy, Serialize, PartialEq, Eq)]
 #[serde(rename_all = "snake_case")]
-pub enum Disposition { Restorable, CaptureOnly, Manual, OtherWorkflow, Excluded }
+pub enum Disposition {
+    Restorable,
+    CaptureOnly,
+    Manual,
+    OtherWorkflow,
+    Excluded,
+}
 
 #[derive(Debug, Clone, Copy, Serialize, PartialEq, Eq)]
 #[serde(rename_all = "snake_case")]
-pub enum Applicability { Available, HardwareUnavailable, NeedsReview, UnsupportedBuild, Unavailable, PolicyOrProfile }
+pub enum Applicability {
+    Available,
+    HardwareUnavailable,
+    NeedsReview,
+    UnsupportedBuild,
+    Unavailable,
+    PolicyOrProfile,
+}
 
 #[derive(Debug, Serialize)]
 pub struct CatalogRow {
@@ -130,7 +190,9 @@ struct Target {
 impl Target {
     fn applicability(&self, gate: Gate) -> Applicability {
         use Applicability::*;
-        if self.build.is_none_or(|b| b < MIN_BUILD) { return UnsupportedBuild; }
+        if self.build.is_none_or(|b| b < MIN_BUILD) {
+            return UnsupportedBuild;
+        }
         match gate {
             Gate::Touch if !self.touch => HardwareUnavailable,
             Gate::Pen if !self.pen => HardwareUnavailable,
@@ -143,8 +205,13 @@ impl Target {
 }
 
 #[cfg(any(windows, test))]
-fn report(items: &[Item], target: &Target, archived: Option<&Snapshot>, local: &Snapshot,
-    eligibility: &BTreeMap<&str, Applicability>) -> Coverage {
+fn report(
+    items: &[Item],
+    target: &Target,
+    archived: Option<&Snapshot>,
+    local: &Snapshot,
+    eligibility: &BTreeMap<&str, Applicability>,
+) -> Coverage {
     let rows = items.iter().map(|item| {
         let rule = item.rule.and_then(|id| RULES.iter().find(|rule| rule.id == id));
         let (disposition, action) = if let Some(rule) = rule {
@@ -177,8 +244,13 @@ fn report(items: &[Item], target: &Target, archived: Option<&Snapshot>, local: &
         CatalogRow { id: format!("{}.{}", item.group.id, item.key), group: item.group.id, label: item.label,
             location: item.group.location, disposition, applicability, action, setting_id: item.rule, archived_value, local_value }
     }).collect();
-    Coverage { build: target.build, archive_schema: archived.map(|s| s.schema), captured_rules: RULES.len(),
-        writable_rules: RULES.iter().filter(|rule| settings::writable(rule)).count(), rows }
+    Coverage {
+        build: target.build,
+        archive_schema: archived.map(|s| s.schema),
+        captured_rules: RULES.len(),
+        writable_rules: RULES.iter().filter(|rule| settings::writable(rule)).count(),
+        rows,
+    }
 }
 
 pub fn coverage(archived: Option<&Snapshot>) -> io::Result<Coverage> {
@@ -186,11 +258,16 @@ pub fn coverage(archived: Option<&Snapshot>) -> io::Result<Coverage> {
     {
         let items = items()?;
         let local = settings::capture()?;
-        if let Some(archived) = archived { archived.validate()?; }
+        if let Some(archived) = archived {
+            archived.validate()?;
+        }
         let inputs = migrasoft_winfs::user_preferences::input_capabilities();
         let target = Target {
-            build: settings::windows_build().ok(), mouse: inputs.mouse,
-            touch: inputs.touch, pen: inputs.pen, displays: inputs.displays,
+            build: settings::windows_build().ok(),
+            mouse: inputs.mouse,
+            touch: inputs.touch,
+            pen: inputs.pen,
+            displays: inputs.displays,
         };
         let eligibility = crate::preference_restore::destination_eligibility(&local);
         Ok(report(&items, &target, archived, &local, &eligibility))
@@ -198,7 +275,10 @@ pub fn coverage(archived: Option<&Snapshot>) -> io::Result<Coverage> {
     #[cfg(not(windows))]
     {
         let _ = archived;
-        Err(io::Error::new(io::ErrorKind::Unsupported, "Windows settings coverage requires Windows"))
+        Err(io::Error::new(
+            io::ErrorKind::Unsupported,
+            "Windows settings coverage requires Windows",
+        ))
     }
 }
 
@@ -212,29 +292,62 @@ mod tests {
         let items = items().unwrap();
         assert_eq!(items.len(), 281);
         for rule in RULES {
-            assert!(items.iter().any(|item| item.rule == Some(rule.id)), "Missing {}", rule.id);
+            assert!(
+                items.iter().any(|item| item.rule == Some(rule.id)),
+                "Missing {}",
+                rule.id
+            );
         }
-        assert!(items.iter().filter(|item| item.group.workflow==Workflow::Credentials).all(|item| item.rule.is_none()));
+        assert!(
+            items
+                .iter()
+                .filter(|item| item.group.workflow == Workflow::Credentials)
+                .all(|item| item.rule.is_none())
+        );
     }
 
     #[test]
     fn review_separates_capture_hardware_policy_and_manual_workflows() {
         let items = items().unwrap();
-        let mut local = Snapshot { schema:CURRENT_SCHEMA, values:BTreeMap::new(),
-            omitted:RULES.iter().map(|rule| (rule.id.into(), Observation::Unavailable)).collect() };
-        for id in ["theme.apps_light","touch.feedback","gaming.game_mode"] {
+        let mut local = Snapshot {
+            schema: CURRENT_SCHEMA,
+            values: BTreeMap::new(),
+            omitted: RULES
+                .iter()
+                .map(|rule| (rule.id.into(), Observation::Unavailable))
+                .collect(),
+        };
+        for id in ["theme.apps_light", "touch.feedback", "gaming.game_mode"] {
             local.omitted.remove(id);
             local.values.insert(id.into(), 1);
         }
-        let target = Target { build:Some(26100), ..Target::default() };
+        let target = Target {
+            build: Some(26100),
+            ..Target::default()
+        };
         let state = BTreeMap::from([("theme.apps_light", Applicability::PolicyOrProfile)]);
         let coverage = report(&items, &target, Some(&local), &local, &state);
-        let row = |id: &str| coverage.rows.iter().find(|row| row.id==id).unwrap();
-        assert_eq!(row("colors.apps").applicability, Applicability::PolicyOrProfile);
-        assert_eq!(row("touch_feedback.indicator").applicability, Applicability::HardwareUnavailable);
-        assert_eq!(row("game_mode.enabled").disposition, Disposition::CaptureOnly);
-        assert_eq!(row("wifi_credentials.profiles").disposition, Disposition::OtherWorkflow);
-        assert_eq!(row("updates.early_updates").disposition, Disposition::Excluded);
+        let row = |id: &str| coverage.rows.iter().find(|row| row.id == id).unwrap();
+        assert_eq!(
+            row("colors.apps").applicability,
+            Applicability::PolicyOrProfile
+        );
+        assert_eq!(
+            row("touch_feedback.indicator").applicability,
+            Applicability::HardwareUnavailable
+        );
+        assert_eq!(
+            row("game_mode.enabled").disposition,
+            Disposition::CaptureOnly
+        );
+        assert_eq!(
+            row("wifi_credentials.profiles").disposition,
+            Disposition::OtherWorkflow
+        );
+        assert_eq!(
+            row("updates.early_updates").disposition,
+            Disposition::Excluded
+        );
         assert_eq!(row("colors.apps").archived_value, Some(1));
         assert_ne!(row("history.tracking").disposition, Disposition::Restorable);
     }

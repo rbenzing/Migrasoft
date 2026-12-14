@@ -19,7 +19,12 @@ fn parameter(id: &str) -> io::Result<Preference> {
         "keys.filter_indicator" => Preference::FilterIndicator,
         "keys.filter_audio" => Preference::FilterSound,
         "keys.toggle_on" => Preference::ToggleOn,
-        _ => return Err(io::Error::new(io::ErrorKind::InvalidInput, "Unknown Windows system setting")),
+        _ => {
+            return Err(io::Error::new(
+                io::ErrorKind::InvalidInput,
+                "Unknown Windows system setting",
+            ));
+        }
     };
     Ok(parameter)
 }
@@ -27,14 +32,20 @@ fn parameter(id: &str) -> io::Result<Preference> {
 pub(super) fn read(rule: &Rule) -> io::Result<u32> {
     let value = parameter(rule.id)?.read()?;
     if !settings::valid_value(rule, value) {
-        return Err(io::Error::new(io::ErrorKind::InvalidData, "System setting is outside the supported domain"));
+        return Err(io::Error::new(
+            io::ErrorKind::InvalidData,
+            "System setting is outside the supported domain",
+        ));
     }
     Ok(value)
 }
 
 pub(super) fn replace(rule: &Rule, expected: u32, new: u32) -> io::Result<()> {
     if !settings::valid_value(rule, expected) || !settings::valid_value(rule, new) {
-        return Err(io::Error::new(io::ErrorKind::InvalidInput, "Invalid system setting value"));
+        return Err(io::Error::new(
+            io::ErrorKind::InvalidInput,
+            "Invalid system setting value",
+        ));
     }
     parameter(rule.id)?.replace(expected, new)
 }

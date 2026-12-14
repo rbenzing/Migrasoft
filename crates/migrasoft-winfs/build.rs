@@ -7,8 +7,14 @@ fn main() {
     {
         return;
     }
-    cc::Build::new().cpp(true).std("c++17").define("MIGRASOFT_PRODUCTION_VSS", None)
-        .flag_if_supported("/EHsc").warnings(false).file(requester).compile("migrasoft_vss_requester");
+    cc::Build::new()
+        .cpp(true)
+        .std("c++17")
+        .define("MIGRASOFT_PRODUCTION_VSS", None)
+        .flag_if_supported("/EHsc")
+        .warnings(false)
+        .file(requester)
+        .compile("migrasoft_vss_requester");
     for library in ["vssapi", "ole32", "oleaut32", "uuid", "advapi32"] {
         println!("cargo:rustc-link-lib={library}");
     }

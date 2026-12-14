@@ -36,6 +36,9 @@ jobs:
           fi
           exit "$status"
       - run: cargo clippy --locked --workspace --all-targets -- -D warnings
+      # Formatting is checked, not applied: run `cargo fmt --all` in the workspace and in apps/desktop/src-tauri before pushing.
+      - run: cargo fmt --all -- --check
+      - run: cargo fmt --manifest-path apps/desktop/src-tauri/Cargo.toml -- --check
       - name: Exercise native Git adapter on Linux
         if: runner.os == 'Linux'
         env:

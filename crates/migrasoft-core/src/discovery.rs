@@ -42,17 +42,27 @@ impl Interface {
         let mut matches = crate::network::addresses()?
             .into_iter()
             .filter(|row| row.address.parse::<Ipv4Addr>() == Ok(address));
-        let row = matches.next().ok_or_else(|| invalid("Choose an assigned local IPv4 address"))?;
+        let row = matches
+            .next()
+            .ok_or_else(|| invalid("Choose an assigned local IPv4 address"))?;
         if matches.next().is_some() {
             return Err(invalid("Choose an IPv4 address unique to one interface"));
         }
-        let mask = row.mask.parse::<Ipv4Addr>().map_err(|_| invalid("Invalid interface subnet mask"))?;
+        let mask = row
+            .mask
+            .parse::<Ipv4Addr>()
+            .map_err(|_| invalid("Invalid interface subnet mask"))?;
         let bits = u32::from(mask);
         let prefix = bits.leading_ones();
         if !private(address) || !(1..=31).contains(&prefix) || bits != u32::MAX << (32 - prefix) {
-            return Err(invalid("Discovery requires a private or link-local IPv4 subnet"));
+            return Err(invalid(
+                "Discovery requires a private or link-local IPv4 subnet",
+            ));
         }
-        let interface = Self { address, mask: bits };
+        let interface = Self {
+            address,
+            mask: bits,
+        };
         if !interface.host(address) {
             return Err(invalid("Discovery address cannot be a subnet endpoint"));
         }
@@ -66,8 +76,10 @@ impl Interface {
     }
 
     fn permits(self, address: Ipv4Addr) -> bool {
-        let local = private(address) || (cfg!(test) && self.address.is_loopback() && address.is_loopback());
-        local && address != self.address
+        let local =
+            private(address) || (cfg!(test) && self.address.is_loopback() && address.is_loopback());
+        local
+            && address != self.address
             && self.host(address)
             && u32::from(address) & self.mask == u32::from(self.address) & self.mask
     }
@@ -87,11 +99,22 @@ pub fn scan(address: Ipv4Addr) -> io::Result<Vec<Ipv4Addr>> {
     socket.set_multicast_if_v4(&address)?;
     socket.set_multicast_ttl_v4(1)?;
     socket.set_multicast_loop_v4(false)?;
-    scan_on(&socket.into(), SocketAddrV4::new(GROUP, PORT), interface, SURVEY)
+    scan_on(
+        &socket.into(),
+        SocketAddrV4::new(GROUP, PORT),
+        interface,
+        SURVEY,
+    )
 }
 
-fn scan_on(socket: &UdpSocket, target: SocketAddrV4, interface: Interface, duration: Duration) -> io::Result<Vec<Ipv4Addr>> {
-    let nonce = crate::crypto::random::<16>().map_err(|_| io::Error::other("Discovery random nonce unavailable"))?;
+fn scan_on(
+    socket: &UdpSocket,
+    target: SocketAddrV4,
+    interface: Interface,
+    duration: Duration,
+) -> io::Result<Vec<Ipv4Addr>> {
+    let nonce = crate::crypto::random::<16>()
+        .map_err(|_| io::Error::other("Discovery random nonce unavailable"))?;
     let query = packet(QUERY, &nonce);
     let expected = packet(REPLY, &nonce);
     let start = Instant::now();
@@ -109,7 +132,9 @@ fn scan_on(socket: &UdpSocket, target: SocketAddrV4, interface: Interface, durat
         }
         socket.set_read_timeout(Some(POLL))?;
         match socket.recv_from(&mut received) {
-            Ok((PACKET, SocketAddr::V4(peer))) if interface.permits(*peer.ip()) && received[..PACKET] == expected => {
+            Ok((PACKET, SocketAddr::V4(peer)))
+                if interface.permits(*peer.ip()) && received[..PACKET] == expected =>
+            {
                 peers.insert(*peer.ip());
             }
             Ok(_) => {}
@@ -142,10 +167,21 @@ impl Advertisement {
         responder.set_write_timeout(Some(POLL))?;
         let stopped = Arc::new(AtomicBool::new(false));
         let flag = stopped.clone();
-        let worker = thread::Builder::new().name("migrasoft-discovery".into()).spawn(move || {
-            respond(&listener, &responder, interface, Instant::now() + ADVERTISE, &flag);
-        })?;
-        Ok(Self { stopped, worker: Some(worker) })
+        let worker = thread::Builder::new()
+            .name("migrasoft-discovery".into())
+            .spawn(move || {
+                respond(
+                    &listener,
+                    &responder,
+                    interface,
+                    Instant::now() + ADVERTISE,
+                    &flag,
+                );
+            })?;
+        Ok(Self {
+            stopped,
+            worker: Some(worker),
+        })
     }
 }
 
@@ -158,12 +194,20 @@ impl Drop for Advertisement {
     }
 }
 
-fn respond(listener: &UdpSocket, responder: &UdpSocket, interface: Interface, deadline: Instant, stopped: &AtomicBool) {
+fn respond(
+    listener: &UdpSocket,
+    responder: &UdpSocket,
+    interface: Interface,
+    deadline: Instant,
+    stopped: &AtomicBool,
+) {
     let mut bytes = [0; PACKET + 1];
     let mut replies = 0;
     while Instant::now() < deadline && !stopped.load(Ordering::Relaxed) && replies < MAX_REPLIES {
         match listener.recv_from(&mut bytes) {
-            Ok((PACKET, SocketAddr::V4(peer))) if interface.permits(*peer.ip()) && &bytes[..4] == QUERY => {
+            Ok((PACKET, SocketAddr::V4(peer)))
+                if interface.permits(*peer.ip()) && &bytes[..4] == QUERY =>
+            {
                 if stopped.load(Ordering::Relaxed) {
                     break;
                 }
@@ -185,10 +229,18 @@ mod tests {
 
     #[test]
     fn subnet_limits_reject_public_network_and_broadcast_addresses() {
-        let interface = Interface { address: Ipv4Addr::new(192, 168, 4, 2), mask: 0xffff_ff00 };
+        let interface = Interface {
+            address: Ipv4Addr::new(192, 168, 4, 2),
+            mask: 0xffff_ff00,
+        };
         assert!(interface.permits(Ipv4Addr::new(192, 168, 4, 31)));
-        for address in [interface.address, Ipv4Addr::new(192, 168, 5, 31), Ipv4Addr::new(192, 168, 4, 0),
-            Ipv4Addr::new(192, 168, 4, 255), Ipv4Addr::new(8, 8, 8, 8)] {
+        for address in [
+            interface.address,
+            Ipv4Addr::new(192, 168, 5, 31),
+            Ipv4Addr::new(192, 168, 4, 0),
+            Ipv4Addr::new(192, 168, 4, 255),
+            Ipv4Addr::new(8, 8, 8, 8),
+        ] {
             assert!(!interface.permits(address));
         }
     }
@@ -199,9 +251,13 @@ mod tests {
         // Exercise real UDP sockets without relying on multicast support in CI.
         // The test worker sends over loopback; test scope maps loopback below.
         let server = UdpSocket::bind((Ipv4Addr::new(127, 0, 0, 2), 0)).unwrap();
-        server.set_read_timeout(Some(Duration::from_secs(2))).unwrap();
+        server
+            .set_read_timeout(Some(Duration::from_secs(2)))
+            .unwrap();
         let client = UdpSocket::bind((Ipv4Addr::LOCALHOST, 0)).unwrap();
-        let SocketAddr::V4(target) = server.local_addr().unwrap() else { panic!("expected IPv4") };
+        let SocketAddr::V4(target) = server.local_addr().unwrap() else {
+            panic!("expected IPv4")
+        };
         let worker = thread::spawn(move || {
             let mut query = [0; PACKET];
             let (size, peer) = server.recv_from(&mut query).unwrap();
@@ -213,11 +269,16 @@ mod tests {
             let wrong_nonce = UdpSocket::bind((Ipv4Addr::new(127, 0, 0, 3), 0)).unwrap();
             wrong_nonce.send_to(&wrong, peer).unwrap();
             let oversized = UdpSocket::bind((Ipv4Addr::new(127, 0, 0, 4), 0)).unwrap();
-            oversized.send_to(&[query.as_slice(), &[0]].concat(), peer).unwrap();
+            oversized
+                .send_to(&[query.as_slice(), &[0]].concat(), peer)
+                .unwrap();
             server.send_to(&query, peer).unwrap();
             server.send_to(&query, peer).unwrap();
         });
-        let interface = Interface { address: Ipv4Addr::LOCALHOST, mask: 0xff00_0000 };
+        let interface = Interface {
+            address: Ipv4Addr::LOCALHOST,
+            mask: 0xff00_0000,
+        };
         let peers = scan_on(&client, target, interface, Duration::from_millis(450)).unwrap();
         worker.join().unwrap();
         assert_eq!(peers, [Ipv4Addr::new(127, 0, 0, 2)]);
@@ -232,11 +293,25 @@ mod tests {
         listener.set_read_timeout(Some(POLL)).unwrap();
         let responder = UdpSocket::bind((advertise_address, 0)).unwrap();
         let target = listener.local_addr().unwrap();
-        let interface = Interface { address: advertise_address, mask: 0xff00_0000 };
+        let interface = Interface {
+            address: advertise_address,
+            mask: 0xff00_0000,
+        };
         let stopped = Arc::new(AtomicBool::new(false));
         let flag = stopped.clone();
-        let worker = thread::spawn(move || respond(&listener, &responder, interface, Instant::now() + SURVEY, &flag));
-        let advertisement = Advertisement { stopped, worker: Some(worker) };
+        let worker = thread::spawn(move || {
+            respond(
+                &listener,
+                &responder,
+                interface,
+                Instant::now() + SURVEY,
+                &flag,
+            )
+        });
+        let advertisement = Advertisement {
+            stopped,
+            worker: Some(worker),
+        };
         let scanner = UdpSocket::bind((scan_address, 0)).unwrap();
         scanner.set_read_timeout(Some(POLL)).unwrap();
         let nonce = [4; 16];
@@ -251,5 +326,4 @@ mod tests {
         drop(advertisement);
         assert!(UdpSocket::bind(target).is_ok());
     }
-
 }

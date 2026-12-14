@@ -18,7 +18,10 @@ pub struct ReviewPaths {
 }
 
 fn invalid() -> io::Error {
-    io::Error::new(io::ErrorKind::InvalidData, "Invalid snapshot lab path review")
+    io::Error::new(
+        io::ErrorKind::InvalidData,
+        "Invalid snapshot lab path review",
+    )
 }
 
 fn valid_path(path: &str) -> bool {
@@ -31,12 +34,19 @@ fn valid_path(path: &str) -> bool {
             !component.is_empty()
                 && component != "."
                 && component != ".."
-                && !component.chars().any(|c| c.is_control() || "/:\"<>|?*".contains(c))
+                && !component
+                    .chars()
+                    .any(|c| c.is_control() || "/:\"<>|?*".contains(c))
         })
 }
 
 impl ReviewPaths {
-    pub fn new(source: &str, repository: &str, entries: usize, identities: [ReviewFileId; 3]) -> io::Result<Self> {
+    pub fn new(
+        source: &str,
+        repository: &str,
+        entries: usize,
+        identities: [ReviewFileId; 3],
+    ) -> io::Result<Self> {
         let [root, fixture, destination] = identities;
         if entries != 2
             || root.volume_serial != fixture.volume_serial
@@ -55,8 +65,12 @@ impl ReviewPaths {
         bytes[4..6].copy_from_slice(&(entries as u16).to_le_bytes());
         bytes[HEADER_BYTES..HEADER_BYTES + source.len()].copy_from_slice(source.as_bytes());
         let destination_start = HEADER_BYTES + MAX_PATH_BYTES;
-        bytes[destination_start..destination_start + repository.len()].copy_from_slice(repository.as_bytes());
-        for (record, id) in bytes[IDENTITY_OFFSET..].chunks_exact_mut(IDENTITY_BYTES).zip(identities) {
+        bytes[destination_start..destination_start + repository.len()]
+            .copy_from_slice(repository.as_bytes());
+        for (record, id) in bytes[IDENTITY_OFFSET..]
+            .chunks_exact_mut(IDENTITY_BYTES)
+            .zip(identities)
+        {
             record[..4].copy_from_slice(&id.volume_serial.to_le_bytes());
             record[4..].copy_from_slice(&id.file_index.to_le_bytes());
         }
@@ -83,7 +97,9 @@ impl ReviewPaths {
     pub(crate) fn fields(&self) -> io::Result<(&str, &str, usize)> {
         let length = |at| usize::from(u16::from_le_bytes([self.bytes[at], self.bytes[at + 1]]));
         let decode = |offset, len| {
-            if len > MAX_PATH_BYTES { return Err(invalid()); }
+            if len > MAX_PATH_BYTES {
+                return Err(invalid());
+            }
             std::str::from_utf8(&self.bytes[offset..offset + len]).map_err(|_| invalid())
         };
         Ok((
@@ -98,7 +114,9 @@ impl ReviewPaths {
             let offset = IDENTITY_OFFSET + index * IDENTITY_BYTES;
             let entry = &self.bytes[offset..offset + IDENTITY_BYTES];
             ReviewFileId {
-                volume_serial: u32::from_le_bytes(entry[..4].try_into().expect("fixed volume field")),
+                volume_serial: u32::from_le_bytes(
+                    entry[..4].try_into().expect("fixed volume field"),
+                ),
                 file_index: u64::from_le_bytes(entry[4..].try_into().expect("fixed index field")),
             }
         })
@@ -120,7 +138,10 @@ impl ReviewPaths {
                 "Allow the worker to check the fixture using the requesting account’s limited token?\n",
                 "The caller may then briefly take the repository writer lock. {}"
             ),
-            source.escape_default(), repository.escape_default(), entries, operation,
+            source.escape_default(),
+            repository.escape_default(),
+            entries,
+            operation,
         );
         if text.len() > 2048 {
             return Err(invalid());
@@ -134,9 +155,18 @@ mod tests {
     use super::*;
 
     const IDS: [ReviewFileId; 3] = [
-        ReviewFileId { volume_serial: 10, file_index: 1 },
-        ReviewFileId { volume_serial: 10, file_index: 2 },
-        ReviewFileId { volume_serial: 20, file_index: 1 },
+        ReviewFileId {
+            volume_serial: 10,
+            file_index: 1,
+        },
+        ReviewFileId {
+            volume_serial: 10,
+            file_index: 2,
+        },
+        ReviewFileId {
+            volume_serial: 20,
+            file_index: 1,
+        },
     ];
 
     #[test]
@@ -152,17 +182,39 @@ mod tests {
         assert!(!text.contains('\u{202e}'));
         assert!(text.contains("Observed source entries: 2"));
         assert!(text.contains("No snapshot will be created."));
-        assert!(decoded.dialog_text(true, false).unwrap().contains("create a transient VSS snapshot"));
-        assert!(decoded.dialog_text(true, true).unwrap().contains("publish and verify one disposable generation"));
+        assert!(
+            decoded
+                .dialog_text(true, false)
+                .unwrap()
+                .contains("create a transient VSS snapshot")
+        );
+        assert!(
+            decoded
+                .dialog_text(true, true)
+                .unwrap()
+                .contains("publish and verify one disposable generation")
+        );
     }
 
     #[test]
     fn refuses_invalid_shapes_and_padding() {
-        for path in [r"C:\", r"C:\lab\..", r"\\server\lab", "C:\\lab\nRepository", r"C:\lab:file"] {
+        for path in [
+            r"C:\",
+            r"C:\lab\..",
+            r"\\server\lab",
+            "C:\\lab\nRepository",
+            r"C:\lab:file",
+        ] {
             assert!(ReviewPaths::new(path, r"D:\repo", 2, IDS).is_err());
         }
         let paths = ReviewPaths::new(r"C:\source", r"D:\repo", 2, IDS).unwrap();
-        for (index, value) in [(1, u8::MAX), (4, 0), (HEADER_BYTES + 3, u8::MAX), (IDENTITY_OFFSET - 1, 1), (IDENTITY_OFFSET + IDENTITY_BYTES, 1)] {
+        for (index, value) in [
+            (1, u8::MAX),
+            (4, 0),
+            (HEADER_BYTES + 3, u8::MAX),
+            (IDENTITY_OFFSET - 1, 1),
+            (IDENTITY_OFFSET + IDENTITY_BYTES, 1),
+        ] {
             let mut damaged = *paths.as_bytes();
             damaged[index] = value;
             assert!(ReviewPaths::from_bytes(damaged).is_err());

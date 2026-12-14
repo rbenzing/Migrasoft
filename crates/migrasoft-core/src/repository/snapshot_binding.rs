@@ -1,7 +1,7 @@
 //! Destination repository binding for non-elevated snapshot capture and approval.
 use super::*;
 use crate::snapshot_plan::Location;
-use migrasoft_winfs::{open_repository_publication_guard, volume::directory_volume, FileIdentity};
+use migrasoft_winfs::{FileIdentity, open_repository_publication_guard, volume::directory_volume};
 
 type IdentityFields = (u32, u64, u32, u32);
 pub(crate) type RepositoryApprovalIdentity = ([u8; 32], [IdentityFields; 3]);
@@ -20,9 +20,13 @@ impl PublicationDirectory {
         let identity = migrasoft_winfs::inspect(&handle)?.0;
         let volume = directory_volume(&handle)?;
         let relative = format!("{}\\{name}", root.relative);
-        if volume.guid_root != root.volume || volume.serial != root.serial ||
-            !volume.relative.eq_ignore_ascii_case(&relative) {
-            return Err(bad("Snapshot repository publication directory resolved outside the expected path"));
+        if volume.guid_root != root.volume
+            || volume.serial != root.serial
+            || !volume.relative.eq_ignore_ascii_case(&relative)
+        {
+            return Err(bad(
+                "Snapshot repository publication directory resolved outside the expected path",
+            ));
         }
         Ok(Self { handle, identity })
     }
@@ -51,9 +55,15 @@ impl SnapshotWriterLease {
     }
 
     #[cfg(feature = "vss-broker-transport-lab")]
-    pub(crate) fn publish_fixture(&self, repository: &Repository, payload: &VssFixturePayload) -> io::Result<BackupReport> {
+    pub(crate) fn publish_fixture(
+        &self,
+        repository: &Repository,
+        payload: &VssFixturePayload,
+    ) -> io::Result<BackupReport> {
         if self.root != repository.root {
-            return Err(bad("Snapshot writer lease belongs to a different repository"));
+            return Err(bad(
+                "Snapshot writer lease belongs to a different repository",
+            ));
         }
         repository.backup_vss_fixture_locked(payload)
     }
@@ -65,7 +75,8 @@ fn read_header(file: &File) -> io::Result<Vec<u8>> {
         return Err(bad("Invalid snapshot destination repository header"));
     }
     let mut bytes = Vec::new();
-    file.take((MAX_HEADER_BYTES + 1) as u64).read_to_end(&mut bytes)?;
+    file.take((MAX_HEADER_BYTES + 1) as u64)
+        .read_to_end(&mut bytes)?;
     if bytes.len() > MAX_HEADER_BYTES {
         return Err(bad("Oversized snapshot destination repository header"));
     }
@@ -78,11 +89,17 @@ impl SnapshotRepositoryBinding {
         Self::authenticate_repository(root, secret, recovery).map(|(binding, _)| binding)
     }
 
-    pub(crate) fn authenticate_repository(root: &Location, secret: &[u8], recovery: bool) -> io::Result<(Self, Repository)> {
+    pub(crate) fn authenticate_repository(
+        root: &Location,
+        secret: &[u8],
+        recovery: bool,
+    ) -> io::Result<(Self, Repository)> {
         let header = migrasoft_winfs::open_content(&Path::new(&root.path).join("repo.header"))?;
         let identity = migrasoft_winfs::inspect(&header)?.0;
         if identity.links != 1 {
-            return Err(bad("Snapshot destination repository header must have one link"));
+            return Err(bad(
+                "Snapshot destination repository header must have one link",
+            ));
         }
         let bytes = read_header(&header)?;
         // Bind the writer to the same retained header that supplies the approval.
@@ -94,34 +111,60 @@ impl SnapshotRepositoryBinding {
             PublicationDirectory::open(root, objects)?,
             PublicationDirectory::open(root, commits)?,
         ];
-        Ok((Self { header, identity, digest: blake3::hash(&bytes), publication }, Repository { root: path, repo, key }))
+        Ok((
+            Self {
+                header,
+                identity,
+                digest: blake3::hash(&bytes),
+                publication,
+            },
+            Repository {
+                root: path,
+                repo,
+                key,
+            },
+        ))
     }
 
     pub(crate) fn approval_identity(&self) -> RepositoryApprovalIdentity {
         let fields = |identity: &FileIdentity| {
-            (identity.volume_serial, identity.file_index, identity.links, identity.attributes)
+            (
+                identity.volume_serial,
+                identity.file_index,
+                identity.links,
+                identity.attributes,
+            )
         };
-        (*self.digest.as_bytes(), [
-            fields(&self.identity),
-            fields(&self.publication[0].identity),
-            fields(&self.publication[1].identity),
-        ])
+        (
+            *self.digest.as_bytes(),
+            [
+                fields(&self.identity),
+                fields(&self.publication[0].identity),
+                fields(&self.publication[1].identity),
+            ],
+        )
     }
 
     pub(crate) fn verify_at(&self, root: &Location) -> io::Result<()> {
         let observed = migrasoft_winfs::open_content(&Path::new(&root.path).join("repo.header"))?;
-        if migrasoft_winfs::inspect(&self.header)?.0 != self.identity ||
-            migrasoft_winfs::inspect(&observed)?.0 != self.identity ||
-            blake3::hash(&read_header(&observed)?) != self.digest {
-            return Err(io::Error::new(io::ErrorKind::PermissionDenied,
-                "Snapshot destination repository header changed"));
+        if migrasoft_winfs::inspect(&self.header)?.0 != self.identity
+            || migrasoft_winfs::inspect(&observed)?.0 != self.identity
+            || blake3::hash(&read_header(&observed)?) != self.digest
+        {
+            return Err(io::Error::new(
+                io::ErrorKind::PermissionDenied,
+                "Snapshot destination repository header changed",
+            ));
         }
         for (pinned, name) in self.publication.iter().zip(PUBLICATION_DIRECTORIES) {
             let current = PublicationDirectory::open(root, name)?;
-            if migrasoft_winfs::inspect(&pinned.handle)?.0 != pinned.identity ||
-                current.identity != pinned.identity {
-                return Err(io::Error::new(io::ErrorKind::PermissionDenied,
-                    "Snapshot repository publication directory changed"));
+            if migrasoft_winfs::inspect(&pinned.handle)?.0 != pinned.identity
+                || current.identity != pinned.identity
+            {
+                return Err(io::Error::new(
+                    io::ErrorKind::PermissionDenied,
+                    "Snapshot repository publication directory changed",
+                ));
             }
         }
         Ok(())

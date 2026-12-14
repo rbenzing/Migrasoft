@@ -51,16 +51,22 @@ fn read_stage(path: &Path) -> io::Result<(Stage, Vec<u8>)> {
         if id.links != 1 || migrasoft_winfs::has_extra_streams(&streams) {
             return Err(bad("Interrupted stage has links or named streams"));
         }
-        ((u64::from(id.volume_serial), id.file_index), u64::from(id.links))
+        (
+            (u64::from(id.volume_serial), id.file_index),
+            u64::from(id.links),
+        )
     };
     #[cfg(unix)]
     let (identity, links) = {
         use std::os::unix::fs::MetadataExt;
         let current = checked_meta(path)?;
-        if !matches!(metadata.nlink(), 1 | 2) || (metadata.dev(), metadata.ino(), metadata.nlink())
-            != (current.dev(), current.ino(), current.nlink())
+        if !matches!(metadata.nlink(), 1 | 2)
+            || (metadata.dev(), metadata.ino(), metadata.nlink())
+                != (current.dev(), current.ino(), current.nlink())
         {
-            return Err(bad("Interrupted stage has unsupported aliases or changed identity"));
+            return Err(bad(
+                "Interrupted stage has unsupported aliases or changed identity",
+            ));
         }
         ((metadata.dev(), metadata.ino()), metadata.nlink())
     };
@@ -69,7 +75,13 @@ fn read_stage(path: &Path) -> io::Result<(Stage, Vec<u8>)> {
     if data.len() as u64 != metadata.len() || file.metadata()?.modified()? != metadata.modified()? {
         return Err(bad("Interrupted stage changed during inspection"));
     }
-    let entry = Stage { identity, digest: blake3::hash(&data), bytes: data.len() as u64, links, published: None };
+    let entry = Stage {
+        identity,
+        digest: blake3::hash(&data),
+        bytes: data.len() as u64,
+        links,
+        published: None,
+    };
     Ok((entry, data))
 }
 
@@ -86,7 +98,8 @@ impl Repository {
         let published = if folder == "objects" {
             let plain = crate::compression::decode(&self.key, &self.repo, &data)?;
             let candidate = Path::new("objects").join(self.chunk_id(&plain));
-            self.matches_published_alias(&candidate, &stage)?.then_some(candidate)
+            self.matches_published_alias(&candidate, &stage)?
+                .then_some(candidate)
         } else {
             let plaintext = crypt(crypto::open(&self.key, &self.repo, &data))?;
             let generation: Generation = json(serde_json::from_slice(&plaintext))?;
@@ -101,15 +114,27 @@ impl Repository {
             }
             matching
         };
-        let published = published.ok_or_else(|| bad("Interrupted stage is linked outside an authenticated publication"))?;
-        Ok((Stage { published: Some(published), ..stage }, data))
+        let published = published.ok_or_else(|| {
+            bad("Interrupted stage is linked outside an authenticated publication")
+        })?;
+        Ok((
+            Stage {
+                published: Some(published),
+                ..stage
+            },
+            data,
+        ))
     }
 
     fn matches_published_alias(&self, relative: &Path, stage: &Stage) -> io::Result<bool> {
         let path = self.root.join(relative);
-        let parent = path.parent().ok_or_else(|| bad("Invalid published alias path"))?;
+        let parent = path
+            .parent()
+            .ok_or_else(|| bad("Invalid published alias path"))?;
         match checked_meta(parent) {
-            Ok(metadata) if !metadata.is_dir() => return Err(bad("Invalid generation or object directory")),
+            Ok(metadata) if !metadata.is_dir() => {
+                return Err(bad("Invalid generation or object directory"));
+            }
             Ok(_) => {}
             Err(error) if error.kind() == io::ErrorKind::NotFound => return Ok(false),
             Err(error) => return Err(error),
@@ -127,7 +152,9 @@ impl Repository {
             let dir = migrasoft_winfs::open_directory_guard(&self.root)?;
             let volume = migrasoft_winfs::volume::directory_volume(&dir)?;
             if !matches!(volume.drive_type, 2 | 3) {
-                return Err(bad("Interrupted stage recovery requires a local repository"));
+                return Err(bad(
+                    "Interrupted stage recovery requires a local repository",
+                ));
             }
         }
         let mut stages = BTreeMap::new();
@@ -142,7 +169,10 @@ impl Repository {
                 }
                 let entry = entry?;
                 let name = entry.file_name();
-                let Some(suffix) = name.to_str().and_then(|name| name.strip_prefix(".pending-")) else {
+                let Some(suffix) = name
+                    .to_str()
+                    .and_then(|name| name.strip_prefix(".pending-"))
+                else {
                     continue;
                 };
                 // Ignore foreign or legacy names. The quarantine scope is the
@@ -165,7 +195,10 @@ impl Repository {
         let mut hash = blake3::Hasher::new_keyed(&self.key);
         hash.update(b"Migrasoft interrupted stage quarantine v1\0");
         hash.update(&self.repo);
-        let location = self.root.to_str().ok_or_else(|| bad("Non-Unicode repository path"))?;
+        let location = self
+            .root
+            .to_str()
+            .ok_or_else(|| bad("Non-Unicode repository path"))?;
         hash.update(&(location.len() as u64).to_le_bytes());
         hash.update(location.as_bytes());
         for ((folder, suffix), stage) in &stages {
@@ -176,14 +209,24 @@ impl Repository {
             hash.update(&stage.bytes.to_le_bytes());
             hash.update(stage.digest.as_bytes());
             if let Some(path) = &stage.published {
-                let text = path.to_str().ok_or_else(|| bad("Invalid published alias name"))?;
+                let text = path
+                    .to_str()
+                    .ok_or_else(|| bad("Invalid published alias name"))?;
                 hash.update(&(text.len() as u64).to_le_bytes());
                 hash.update(text.as_bytes());
             } else {
                 hash.update(&0u64.to_le_bytes());
             }
         }
-        Ok((InterruptedPreview { approval: hash.finalize().to_hex().to_string(), files: stages.len(), published_aliases, bytes }, stages))
+        Ok((
+            InterruptedPreview {
+                approval: hash.finalize().to_hex().to_string(),
+                files: stages.len(),
+                published_aliases,
+                bytes,
+            },
+            stages,
+        ))
     }
 
     pub fn preview_interrupted_stages(&self) -> io::Result<InterruptedPreview> {
@@ -193,14 +236,22 @@ impl Repository {
 
     /// Preserve approved interrupted bytes without promoting them to a commit.
     /// A retry may reuse an exact copy left by an earlier interrupted attempt.
-    pub fn quarantine_interrupted_stages(&self, approval: &str, confirmed: bool) -> io::Result<InterruptedReport> {
+    pub fn quarantine_interrupted_stages(
+        &self,
+        approval: &str,
+        confirmed: bool,
+    ) -> io::Result<InterruptedReport> {
         if !confirmed {
-            return Err(bad("Explicit interrupted-stage quarantine approval is required"));
+            return Err(bad(
+                "Explicit interrupted-stage quarantine approval is required",
+            ));
         }
         let _guard = Writer::acquire(&self.root)?;
         let (preview, stages) = self.interrupted_plan_locked()?;
         if approval != preview.approval || stages.is_empty() {
-            return Err(bad("Interrupted stage plan changed or is empty; preview again"));
+            return Err(bad(
+                "Interrupted stage plan changed or is empty; preview again",
+            ));
         }
 
         let quarantine = self.root.join("repair-quarantine");
@@ -215,7 +266,11 @@ impl Repository {
             }
         }
 
-        let mut report = InterruptedReport { quarantined: 0, published_aliases: 0, bytes: 0 };
+        let mut report = InterruptedReport {
+            quarantined: 0,
+            published_aliases: 0,
+            bytes: 0,
+        };
         for ((folder_index, suffix), expected) in stages {
             let folder = FOLDERS[folder_index];
             let directory = self.root.join(folder);
@@ -246,8 +301,13 @@ impl Repository {
                 Err(error) => return Err(error),
             }
             let (preserved, _) = read_stage(&destination)?;
-            if preserved.links != 1 || preserved.bytes != expected.bytes || preserved.digest != expected.digest {
-                return Err(bad("Quarantine destination does not match; stage left in place"));
+            if preserved.links != 1
+                || preserved.bytes != expected.bytes
+                || preserved.digest != expected.digest
+            {
+                return Err(bad(
+                    "Quarantine destination does not match; stage left in place",
+                ));
             }
             // Repeat the identity/content check before removing the staging name.
             if read_stage(&source)?.0 != expected {
@@ -279,7 +339,8 @@ mod tests {
 
     fn fixture() -> (tempfile::TempDir, Repository) {
         let temp = tempfile::tempdir().unwrap();
-        let (repository, _) = Repository::create(&temp.path().join("repo"), b"fixture-password", false).unwrap();
+        let (repository, _) =
+            Repository::create(&temp.path().join("repo"), b"fixture-password", false).unwrap();
         (temp, repository)
     }
 
@@ -290,20 +351,40 @@ mod tests {
         fs::create_dir(&source).unwrap();
         fs::write(source.join("file"), b"committed data").unwrap();
         let generation = repository.backup(&source).unwrap().generation.id;
-        let stage = repository.root.join("commits").join(format!(".pending-{}", "a".repeat(32)));
+        let stage = repository
+            .root
+            .join("commits")
+            .join(format!(".pending-{}", "a".repeat(32)));
         fs::write(&stage, b"incomplete manifest").unwrap();
         assert!(repository.preview_cleanup().is_err());
         let preview = repository.preview_interrupted_stages().unwrap();
         assert_eq!(preview.files, 1);
-        assert!(repository.quarantine_interrupted_stages(&preview.approval, false).is_err());
-        let report = repository.quarantine_interrupted_stages(&preview.approval, true).unwrap();
+        assert!(
+            repository
+                .quarantine_interrupted_stages(&preview.approval, false)
+                .is_err()
+        );
+        let report = repository
+            .quarantine_interrupted_stages(&preview.approval, true)
+            .unwrap();
         assert_eq!(report.quarantined, 1);
         assert!(!stage.exists());
-        let quarantined = fs::read_dir(repository.root.join("repair-quarantine")).unwrap().next().unwrap().unwrap();
-        assert_eq!(fs::read(quarantined.path()).unwrap(), b"incomplete manifest");
+        let quarantined = fs::read_dir(repository.root.join("repair-quarantine"))
+            .unwrap()
+            .next()
+            .unwrap()
+            .unwrap();
+        assert_eq!(
+            fs::read(quarantined.path()).unwrap(),
+            b"incomplete manifest"
+        );
         assert!(repository.preview_cleanup().is_ok());
         repository.verify(&generation).unwrap();
-        assert!(repository.quarantine_interrupted_stages(&preview.approval, true).is_err());
+        assert!(
+            repository
+                .quarantine_interrupted_stages(&preview.approval, true)
+                .is_err()
+        );
     }
 
     #[test]
@@ -317,16 +398,29 @@ mod tests {
         fs::write(&source, b"old bytes").unwrap();
         let stale = repository.preview_interrupted_stages().unwrap();
         fs::write(&source, b"new bytes").unwrap();
-        assert!(repository.quarantine_interrupted_stages(&stale.approval, true).is_err());
+        assert!(
+            repository
+                .quarantine_interrupted_stages(&stale.approval, true)
+                .is_err()
+        );
         let fresh = repository.preview_interrupted_stages().unwrap();
         let quarantine = repository.root.join("repair-quarantine");
         fs::create_dir(&quarantine).unwrap();
-        let copy = quarantine.join(format!("interrupted-objects-{suffix}-{}", blake3::hash(b"new bytes")));
+        let copy = quarantine.join(format!(
+            "interrupted-objects-{suffix}-{}",
+            blake3::hash(b"new bytes")
+        ));
         fs::write(&copy, b"foreign collision").unwrap();
-        assert!(repository.quarantine_interrupted_stages(&fresh.approval, true).is_err());
+        assert!(
+            repository
+                .quarantine_interrupted_stages(&fresh.approval, true)
+                .is_err()
+        );
         assert_eq!(fs::read(&source).unwrap(), b"new bytes");
         fs::write(&copy, b"new bytes").unwrap();
-        repository.quarantine_interrupted_stages(&fresh.approval, true).unwrap();
+        repository
+            .quarantine_interrupted_stages(&fresh.approval, true)
+            .unwrap();
         assert!(!source.exists());
         assert_eq!(fs::read(copy).unwrap(), b"new bytes");
         assert_eq!(fs::read(foreign).unwrap(), b"untouched");
@@ -336,7 +430,10 @@ mod tests {
     #[test]
     fn linked_stage_requires_manual_investigation() {
         let (_temp, repository) = fixture();
-        let source = repository.root.join("objects").join(format!(".pending-{}", "c".repeat(32)));
+        let source = repository
+            .root
+            .join("objects")
+            .join(format!(".pending-{}", "c".repeat(32)));
         fs::write(&source, b"shared inode").unwrap();
         let alias = source.with_file_name("alias");
         fs::hard_link(&source, &alias).unwrap();
@@ -355,18 +452,33 @@ mod tests {
         let manifest = repository.generation(&id).unwrap();
         let object = &manifest.entries[0].chunks[0];
         fs::create_dir(repository.root.join("retired")).unwrap();
-        fs::rename(repository.root.join("commits").join(&id), repository.root.join("retired").join(&id)).unwrap();
-        let pending_object = repository.root.join("objects").join(format!(".pending-{}", "d".repeat(32)));
-        let pending_manifest = repository.root.join("commits").join(format!(".pending-{}", "e".repeat(32)));
-        fs::hard_link(repository.root.join("objects").join(object), &pending_object).unwrap();
+        fs::rename(
+            repository.root.join("commits").join(&id),
+            repository.root.join("retired").join(&id),
+        )
+        .unwrap();
+        let pending_object = repository
+            .root
+            .join("objects")
+            .join(format!(".pending-{}", "d".repeat(32)));
+        let pending_manifest = repository
+            .root
+            .join("commits")
+            .join(format!(".pending-{}", "e".repeat(32)));
+        fs::hard_link(
+            repository.root.join("objects").join(object),
+            &pending_object,
+        )
+        .unwrap();
         fs::hard_link(repository.root.join("retired").join(&id), &pending_manifest).unwrap();
         let preview = repository.preview_interrupted_stages().unwrap();
         assert_eq!((preview.files, preview.published_aliases), (2, 2));
-        let report = repository.quarantine_interrupted_stages(&preview.approval, true).unwrap();
+        let report = repository
+            .quarantine_interrupted_stages(&preview.approval, true)
+            .unwrap();
         assert_eq!((report.quarantined, report.published_aliases), (0, 2));
         assert!(!pending_object.exists() && !pending_manifest.exists());
         assert!(!repository.root.join("repair-quarantine").exists());
         assert_eq!(repository.audit().unwrap().retired_generations, 1);
     }
-
 }
