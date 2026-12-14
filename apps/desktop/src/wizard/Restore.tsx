@@ -393,14 +393,12 @@ function Contents(props: {
               <input type="radio" name="existing" checked={!replace} onChange={() => setReplace(false)} />
               <span>
                 <strong>Keep the file on this PC</strong>
-                <small>Nothing already here is changed.</small>
               </span>
             </label>
             <label className="check">
               <input type="radio" name="existing" checked={replace} onChange={() => setReplace(true)} />
               <span>
                 <strong>Replace it with the one from the backup</strong>
-                <small>The file on this PC is overwritten.</small>
               </span>
             </label>
             {carriesData && (
@@ -408,10 +406,7 @@ function Contents(props: {
                 <input type="checkbox" checked={replaceData} onChange={e => setReplaceData(e.target.checked)} />
                 <span>
                   <strong>Always put application data back</strong>
-                  <small>
-                    An application installed here has already made its own empty data. Yours from the
-                    old PC replaces it.
-                  </small>
+                  <small>Over the empty data an application made when installed here.</small>
                 </span>
               </label>
             )}

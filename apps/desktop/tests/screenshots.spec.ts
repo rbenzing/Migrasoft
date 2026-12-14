@@ -12,7 +12,8 @@ for (const scheme of ['light', 'dark'] as const) {
     test(`${name} (${scheme})`, async ({ page }) => {
       await page.emulateMedia({ colorScheme: scheme });
       await openScreen(page, name);
-      await page.screenshot({ path: `../../docs/screenshots/${name}-${scheme}.png` });
+      // A button caught while it changes colour gave a different picture every run.
+      await page.screenshot({ path: `../../docs/screenshots/${name}-${scheme}.png`, animations: 'disabled' });
     });
   }
 }

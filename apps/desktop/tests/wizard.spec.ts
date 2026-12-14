@@ -526,6 +526,10 @@ for (const { name } of screens) {
       await page.setViewportSize(size);
       expect(await layout(page), `${size.width}x${size.height}`).toEqual({ spilling: [], windowScrolls: false, bodyScrolls: false, buttonsInside: true });
     }
+    // The same in a wider typeface. The tests also run on Linux, whose fonts
+    // are wider, and a screen with no room to spare would scroll there.
+    await page.addStyleTag({ content: ':root { --font: Verdana, "DejaVu Sans", sans-serif; }' });
+    expect(await layout(page), 'wider font').toEqual({ spilling: [], windowScrolls: false, bodyScrolls: false, buttonsInside: true });
     // The smallest window the app allows, for a laptop screen that has no room
     // for more. A step may scroll here, but its buttons stay in sight and
     // nothing is drawn over anything else.
