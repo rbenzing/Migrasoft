@@ -1,9 +1,0 @@
-Migrasoft v0.10.60 validation
-
-- Linux Rust workspace: 273 passed, two Git tests ignored. The repository regressions covered retired donor recovery, visibility-bound approval, and safe clearance of redundant staging names.
-- Python reference suite: 293 passed.
-- Windows x64 GNU workspace Clippy and Windows desktop Tauri cross-target checks passed.
-- TypeScript/Vite build and both mock browser recovery workflows passed.
-- Phase tracker: 12 of 21 feature groups complete in source, nine partial.
-
-Native Windows 11, SMB crash/durability, and Docker runtime were not exercised. The separate acceptance register remains at 0/25 verified.

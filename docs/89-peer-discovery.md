@@ -1,7 +1,0 @@
-# Local peer discovery
-
-On the sender, enter the local IPv4 address for the intended adapter and choose **Advertise this sender**. On the receiver, enter its local address on the same subnet, select **Find nearby senders**, then choose the IPv4 address that matches the sender's display. That selection fills the expected-sender field in the normal private invitation workflow. The receiver still chooses the destination and approves the invitation. The sender still enters the invitation and approves the archive transfer.
-
-Discovery uses a short IPv4 multicast query sent on the selected private or link-local adapter. The sender responds by unicast from its selected address. The discovery socket does not send machine names, archive details, invitations, certificates or secrets. It sends only a fixed protocol marker and nonce. The scanner accepts matching replies from the selected subnet, deduplicates addresses and displays up to 32 results. Addresses are unauthenticated hints. TLS and invitation checks authenticate the actual transfer.
-
-Discovery uses UDP 49373 and link-local-scope delivery via TTL 1. The scan takes approximately two seconds. Advertising ends when stopped, when the sender starts a transfer or leaves the view, or after a 60-second window or 64 replies. Manual IPv4 entry remains available on networks that suppress multicast. Native Windows and physical-link validation are tracked separately.

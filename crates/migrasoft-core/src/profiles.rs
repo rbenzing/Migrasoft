@@ -18,24 +18,22 @@ pub struct Profile {
 #[cfg(windows)]
 pub fn list() -> Vec<Profile> {
     let current = migrasoft_winfs::current_identity().ok();
-    let mut profiles: Vec<Profile> = crate::system::discover()
-        .profiles
+    let mut profiles: Vec<Profile> = registered()
         .into_iter()
-        .filter_map(|p| {
-            let path = std::path::Path::new(&p.path);
+        .filter_map(|(sid, folder)| {
+            let path = std::path::Path::new(&folder);
             let name = path.file_name()?.to_str()?.to_owned();
             // A registered profile whose folder is gone has nothing to back up.
-            let folder = std::fs::symlink_metadata(path).ok()?;
-            if !folder.is_dir() {
+            if !std::fs::symlink_metadata(path).ok()?.is_dir() {
                 return None;
             }
             Some(Profile {
                 current: current
                     .as_ref()
-                    .is_some_and(|c| c.sid.eq_ignore_ascii_case(&p.sid)),
-                sid: p.sid,
+                    .is_some_and(|c| c.sid.eq_ignore_ascii_case(&sid)),
+                sid,
                 name,
-                path: p.path,
+                path: folder,
             })
         })
         .collect();
@@ -48,6 +46,31 @@ pub fn list() -> Vec<Profile> {
 #[cfg(not(windows))]
 pub fn list() -> Vec<Profile> {
     Vec::new()
+}
+
+/// The accounts Windows has a profile for, as (SID, profile folder). Only
+/// people's accounts: the system's own accounts are not listed.
+#[cfg(windows)]
+fn registered() -> Vec<(String, String)> {
+    use winreg::{RegKey, enums::*};
+    let Ok(list) = RegKey::predef(HKEY_LOCAL_MACHINE).open_subkey_with_flags(
+        r"SOFTWARE\Microsoft\Windows NT\CurrentVersion\ProfileList",
+        KEY_READ | KEY_WOW64_64KEY,
+    ) else {
+        return Vec::new();
+    };
+    list.enum_keys()
+        .flatten()
+        // A ".bak" entry is a profile Windows failed to load and set aside.
+        .filter(|sid| sid.starts_with("S-1-5-21-") && !sid.ends_with(".bak"))
+        .filter_map(|sid| {
+            let folder = list
+                .open_subkey_with_flags(&sid, KEY_READ | KEY_WOW64_64KEY)
+                .and_then(|entry| entry.get_value::<String, _>("ProfileImagePath"))
+                .ok()?;
+            Some((sid, folder))
+        })
+        .collect()
 }
 
 fn same(a: &[String], b: &[String]) -> bool {

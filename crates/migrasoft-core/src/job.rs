@@ -5,13 +5,13 @@
 //! folder with a backup's name always holds a whole backup.
 
 use crate::{
-    adapter::valid_component,
     applications,
     backup::{
         self, BackupReader, BackupWriter, Begin, Error, FolderSink, FolderSource, Item, PART_BYTES,
         Progress, Protection, Result, Root, RootKind, Sink, Size, Totals, add_tree, is_part_name,
         measure,
     },
+    file_name::valid_component,
     profiles,
 };
 use std::{

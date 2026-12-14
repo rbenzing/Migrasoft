@@ -1,6 +1,0 @@
-0.10.40 validation
-Six targeted reference suites passed (57/57): broker, snapshot authorization, guarded observation, snapshot plan, VSS lifecycle and VSS fixture.
-The fixture reference covers the exact pipe frame and rejects path-shaped input, wrong header, truncation, trailing bytes and altered data.
-Extracted requester frame construction passed C++17 checks built with g++ -Wall -Wextra -Werror, including the maximum-size boundary.
-Phase tracker passed (17 phases, 21 features, 25 gates). Release evidence status: 0/25 verified.
-Rust, Windows SDK and the Windows x64 VSS lab were unavailable. Native pipe inheritance and the requester-to-child repository round trip remain unverified.

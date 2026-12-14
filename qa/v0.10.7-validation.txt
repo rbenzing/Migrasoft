@@ -1,9 +1,0 @@
-Migrasoft 0.10.7 validation evidence
-Independent Python reference suites: 149 tests passed across 27/27 suites; six new independent VSS path and synthetic tree contract checks. The initial cumulative run was interrupted after 19 suites completed; remaining eight suites were executed separately and passed. See v0.10.7-reference-results.txt. These tests do not execute VSS or Rust.
-Rust tests authored (#[test] attributes in crates): 223, including three new synthetic snapshot path/content contract tests. Execution pending.
-TypeScript transpilation: 16 files; 0 errors. Not full type checking, browser execution or visual QA.
-Configuration parsing: 4 TOML, 6 JSON, 3 CSV, 1 YAML; passed.
-Phase/version guard: 17 phases, 21 features, 25 GA gates; passed.
-Rust and Cargo not installed; no Windows SDK compiler or Windows test environment. Native build/lint/unit/integration, VSS repository acceptance, visual, mutation, physical USB4 and signing remain NOT RUN.
-New opt-in synthetic VSS repository lab source uses a fixed SDK requester and Rust child, strict synthetic shadow path/tree checks, encrypted capture and verification before commit, archive export/import and dedicated restore checks. Cleanup and snapshot identity checks added. No arbitrary user-data capture or production VSS broker. No actual VSS execution; no writer component success claim. No new dependency or format change. See docs/38-vss-repository-lab.md.
-All 25 GA gates remain unverified; no feature freeze. Earlier blockers unchanged: production VSS, general ACL application and profile reconstruction, broader automated adapters, snapshot-fenced USN, native QA and distribution.

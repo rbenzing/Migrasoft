@@ -14,7 +14,7 @@ use super::{
     stream::{BlockReader, BlockWriter, Protection, Sink, Source, Unlock},
     tree::Size,
 };
-use crate::adapter::valid_component;
+use crate::file_name::valid_component;
 use serde::{Deserialize, Serialize, de::DeserializeOwned};
 use std::{
     collections::BTreeSet,

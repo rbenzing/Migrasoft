@@ -66,7 +66,7 @@ fn the_worker_refuses_a_request_it_cannot_serve() {
         .join("deeper");
     let relative = Path::new("Documents").to_owned();
     for folder in [missing, relative] {
-        let refused = Snapshot::take(app, &[folder.clone()]);
+        let refused = Snapshot::take(app, std::slice::from_ref(&folder));
         assert!(refused.is_err(), "{}", folder.display());
     }
 }

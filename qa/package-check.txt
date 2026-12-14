@@ -1,5 +1,0 @@
-Historical v0.0.3 package evidence (not current alpha results).
-JSON, TOML, YAML parse checks passed (not schema/compiler validation).
-Rust test definitions: 19
-Physical gate records: 12
-No Rust compiler, package resolution, Windows executable, or physical validation available.

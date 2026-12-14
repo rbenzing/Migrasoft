@@ -1,9 +1,0 @@
-Migrasoft v0.10.61 validation
-
-- Linux Rust workspace: 275 passed, two Git tests ignored. Preference recovery tests cover repository reopen, checkpoint authenticity, profile mismatch, unchanged and unavailable values, conflict preservation, and recovery retry after an ambiguous write.
-- Python reference suite: 293 passed.
-- Windows x64 GNU workspace Clippy and desktop Tauri cross-target checks passed.
-- TypeScript/Vite build and four mock browser preference workflows passed.
-- Phase tracker: 12 of 21 feature groups complete in source, nine partial.
-
-Native Windows 11 registry writes, interruption recovery, effective settings and Docker runtime were not exercised. The separate acceptance register remains at 0/25 verified.

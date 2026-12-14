@@ -1,7 +1,0 @@
-# Guarded snapshot approval
-
-The ordinary non-elevated preview now uses an owned pair of directory handles. Reobservation checks each retained handle and a newly opened handle against the originally observed file identity and volume information. Ancestors are checked again. The test-only approval composition owns those guards until approval is consumed and returns them only after checking the current SID, session, process, fresh observations, challenge and expiry. Refusal consumes the state. No privilege or snapshot is granted.
-
-The guards deny write/delete sharing at the selected directories, not all ancestors or descendants. They do not establish a handle-relative namespace, prevent every race or prove the origin of a shadow device. No privileged caller accepts this state, and no production VSS path is enabled. Snapshot set/volume provenance, broker consent, component handling and cleanup remain required.
-
-Native acceptance (disposable Windows VM, standard user, existing directories on separate local NTFS volumes): set `MIGRASOFT_VSS_TEST_SOURCE` and `MIGRASOFT_VSS_TEST_DESTINATION` to dedicated test directories; run `cargo test -p migrasoft-core native_guarded_approval -- --ignored --nocapture`. Verify refusal and successful observation; additionally exercise changed ancestor mappings, conflicting open handles, removal/replacement, and token changes in a native adversarial lab. No native result claimed.

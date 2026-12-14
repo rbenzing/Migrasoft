@@ -888,7 +888,6 @@ fn own_addresses() -> Vec<String> {
         .map(|addresses| {
             addresses
                 .into_iter()
-                .filter_map(|a| a.address.parse::<std::net::Ipv4Addr>().ok())
                 .filter(|ip| (ip.is_private() || ip.is_link_local()) && !ip.is_loopback())
                 .map(|ip| ip.to_string())
                 .collect()

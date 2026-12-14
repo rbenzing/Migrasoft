@@ -1,9 +1,0 @@
-Migrasoft v0.10.62 validation
-
-- Linux Rust workspace: 278 passed, two Git tests ignored. Regressions cover internal and external link groups, encrypted archive export and import, whole and selective recovery, interruption and replay, unrelated copies, and legacy manifest serialization.
-- Python reference suite: 293 passed.
-- Windows x64 GNU workspace Clippy and desktop Tauri cross-target checks passed.
-- TypeScript/Vite build and both mocked source preflight and selective recovery browser checks passed.
-- Phase tracker: 12 of 21 feature groups complete in source, nine partial.
-
-Native Windows 11 linked metadata and alternate data stream round trips were cross-compiled as test source and not executed. Docker runtime was not exercised. The separate acceptance register remains at 0/25 verified.

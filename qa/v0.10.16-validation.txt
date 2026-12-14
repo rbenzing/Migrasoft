@@ -1,7 +1,0 @@
-Migrasoft 0.10.16 validation evidence
-Independent reference suites: 199/199 tests passed, 36/36 suites, including six new compression metadata/recovery-policy tests. The previous source compatibility test was updated for the new ordinary-file policy. These are independent Python references, not execution of Rust or NTFS code.
-Rust test attributes: 275 authored (3 additional). Native Rust toolchain absent; static.rust-lang.org DNS resolution failed. Rust compilation, lint, native tests, Windows compression/ACL/VSS tests and performance benchmarks NOT RUN. No Windows, PowerShell, physical USB4, native visual, full typecheck, accessibility, mutation, fuzz, signing, or independent security acceptance evidence.
-TypeScript transpilation: 18 files, zero syntax diagnostics (not full typecheck). Tracker/version guard passed (17 phases, 21 feature groups, 25 gates). JSON/TOML/YAML/CSV parse passed.
-Native QA runner extended with opt-in npm/browser preparation, fresh portable build, lockfile and artifact hash evidence and optional VSS lab compilation; PowerShell execution NOT RUN.
-New metadata is authenticated by existing manifest envelope and is incompatible with older readers. Compressed-directory, sparse, hard-link, and unsupported named-stream combinations remain rejected. Native capability/identity/compression and content checks are implemented in source, not verified.
-GA: BLOCKED, 0/25 gates verified. No binary and no feature freeze. All original requirements retained.

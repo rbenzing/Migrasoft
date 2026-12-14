@@ -1,5 +1,0 @@
-0.10.23 validation
-41/41 independent reference suites; 229/229 tests passed, including 6 new census policy checks.
-10/10 release evidence tool tests passed.
-Tracker/version consistency passed.
-No Rust toolchain, MSVC, PowerShell or Windows runtime. C++ VSS requester not compiled or executed. No production VSS integration. No GA gates verified (0/25).

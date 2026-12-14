@@ -1,6 +1,0 @@
-Migrasoft 0.5.2 — validation evidence, 2026-12-08
-86 independent Python reference tests passed (existing suite; no new Python reference tests). These tests are not execution of the changed Rust code.
-136 Rust test annotations (3 new: manifest validation and legacy encoding, encrypted archive/preview and destination protection, Windows tree capture); compilation and execution NOT RUN. Cargo/rustc unavailable.
-9 TypeScript source/test files transpiled with 0 errors; full type checking, browser tests, visual regression and mutation testing NOT RUN.
-JSON/TOML/YAML/CSV parsing and tracker version/shape checks passed. 25 GA gates remain unverified. Feature-group counts remain 8 implemented in source, 10 partial, 3 not implemented.
-Opt-in permission-bearing generations cannot be restored, even selectively. Existing ordinary backups still omit ACLs. No ACL writes, native identity verification, SACL, VSS integration or live profile merge. Native Windows integration and physical tests NOT RUN. Round-two requirements remain working defaults.

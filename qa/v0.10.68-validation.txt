@@ -1,9 +1,0 @@
-Migrasoft v0.10.68 validation
-
-- Linux Rust workspace: 289 passed, two Git tests ignored. The final targeted VS Code suite passed. It covers JSONC parsing, filtering, stale approval refusal, no-overwrite and readback.
-- Python reference suite: 293 passed.
-- Windows x64 GNU workspace Clippy and desktop Tauri cross-target check passed.
-- TypeScript/Vite build and the mocked VS Code desktop workflow passed.
-- The stable VS Code default-profile preference workflow is complete in source. Broader application and runtime adapters remain partial. Tracker: 14 of 21 groups implemented.
-
-Native Windows 11 VS Code execution and Docker runtime were not exercised. The independent acceptance register remains at 0/25 verified.

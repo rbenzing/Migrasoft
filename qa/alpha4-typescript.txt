@@ -1,5 +1,0 @@
-apps/desktop/src/Peer.tsx: 0 transpilation errors
-apps/desktop/src/Selective.tsx: 0 transpilation errors
-apps/desktop/src/WindowsPreview.tsx: 0 transpilation errors
-apps/desktop/src/main.tsx: 0 transpilation errors
-apps/desktop/tests/workflows.spec.ts: 0 transpilation errors

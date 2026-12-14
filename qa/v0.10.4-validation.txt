@@ -1,9 +1,0 @@
-Migrasoft 0.10.4 validation evidence
-Independent reference suites: 131 passed across 24 distinct suites. No failures/timeouts. The six new tests cover USN V2 layouts and standalone SQLite recovery; these do not execute Rust/Windows.
-Rust tests authored (#[test] in crates): 210; not executed.
-TypeScript transpilation: 14 files; 0 errors. Not full type-check or runtime tests.
-Configuration parsing: {'.toml': 4, '.json': 6, '.csv': 3, '.yml': 1}
-Phase/version guard: 17 phases, 21 features, 25 GA gates; passed.
-Rust compiler and Cargo unavailable; Windows test system unavailable. Native DACL test and USN lab not run.
-Native integration, visual comparisons, mutation, physical transport, security review and signing NOT RUN.
-All 25 GA gates unverified. Not feature-complete; not GA.

@@ -11,7 +11,7 @@
 
 👤 **Profiles and folders** • 🧩 **Application data** • ⚙️ **Windows settings** • 🔐 **Optional password**
 
-[Features](#-features) • [Screenshots](#-screenshots) • [Build](#-build) • [Use](#-use) • [Limitations](#-limitations) • [Documentation](#-documentation)
+[Features](#-features) • [Screenshots](#-screenshots) • [Build](#-build) • [Use](#-use) • [Testing](#-testing) • [Limitations](#-limitations)
 
 </div>
 
@@ -19,7 +19,7 @@
 
 Migrasoft moves a person's setup from one Windows 11 PC to another. On the old PC you choose the user profiles and any other folders, the applications whose data to keep, and your Windows settings, then where they go: a drive, or straight to the new PC. On the new PC you choose what to put back. There is nothing to set up first, no schedule and no history to manage, and no cloud service, account or telemetry.
 
-> **Pre-release. Use test data only.** The app is being rebuilt around this simpler flow; [PROGRESS.md](PROGRESS.md) has the plan and what is done. It has not yet been validated on real hardware.
+> **Pre-release. Use test data only.** The app has not yet been validated on real hardware. [PROGRESS.md](PROGRESS.md) records what is built, what is tested and what is not.
 
 ## ✨ Features
 
@@ -122,7 +122,7 @@ This produces an **unsigned** executable at `apps/desktop/src-tauri/target/relea
 `.github/workflows/release.yml` builds releases on standard GitHub-hosted runners. To publish one:
 
 1. Set the new version in every manifest.
-2. Add its `## <version> ` section to [`CHANGELOG.md`](CHANGELOG.md). `python scripts/check-phase-tracker.py` checks that the manifests and changelog agree.
+2. Add its `## <version> ` section to [`CHANGELOG.md`](CHANGELOG.md). CI fails while the manifests and the changelog disagree.
 3. Push a matching tag:
 
 ```powershell
@@ -159,35 +159,18 @@ On the new PC:
 
 ## 🧪 Testing
 
-Independent Python reference checks and the browser UI tests, which use mocked native IPC and are not Windows end-to-end tests:
-
 ```powershell
-# from repository root; independent Python reference only
-python -m pip install -r tests/requirements.txt
-python tests/reference_vectors.py
-python tests/repository_reference.py
-python tests/peer_reference.py
-python tests/recovery_reference.py
-python tests/settings_reference.py
-python tests/winfs_reference.py
-python tests/token_reference.py
-python tests/broker_reference.py
-python tests/compression_reference.py
-python tests/retention_reference.py
-python tests/maintenance_reference.py
-python tests/timestamps_reference.py
-python tests/developer_reference.py
-# browser UI tests using mocked native IPC (not Windows E2E)
+# from the repository root: the backup format, profiles, applications, settings and direct transfer
+cargo test --locked --workspace
+# the commands behind the wizard, and the snapshot worker run as the real app
+cargo test --locked --manifest-path apps/desktop/src-tauri/Cargo.toml
+# the wizard's screens in a browser, with the native commands replaced by sample data
 cd apps/desktop
 npx playwright install chromium
 npm run test:ui
 ```
 
-CI runs the full reference list on Linux; see [`validation.yml`](.github/workflows/validation.yml).
-
-The native tests run with `cargo test --workspace`; the new backup engine, the profile, application and settings code and the backup job are covered there.
-
-The synthetic benchmark runs with `cargo run --release -p migrasoft-core --example repository_benchmark`.
+The snapshot test takes a real Windows snapshot only when it runs as administrator; otherwise it checks that the worker is refused and says so. The browser tests include accessibility checks in both themes. CI runs all three on every push; see [`validation.yml`](.github/workflows/validation.yml).
 
 ## ⚠️ Limitations
 
@@ -197,17 +180,12 @@ The synthetic benchmark runs with `cargo run --release -p migrasoft-core --examp
 - **Browser passwords stay behind.** Saved passwords and sign-ins in Chrome, Edge and similar browsers are locked to the Windows account on the old PC. Bookmarks, history and settings carry over.
 - **Settings are the signed-in user's.** Other accounts' settings are not carried, and only some settings can be applied automatically.
 - **Direct transfer is untested between real PCs.** It is tested over a local connection only, not yet across two machines or a real cable. The new PC shows a Windows Firewall prompt the first time it waits, which must be allowed for private networks. A transfer that stops part-way leaves the files already restored in place.
-- **The old engine is still in the source.** The earlier repository-based code and its documents remain until the rework's last step removes them; the app no longer uses them.
 
 ## 📖 Documentation
 
-- [Requirements](docs/01-requirements.md) and [architecture](docs/02-architecture.md)
-- [Storage protocol](docs/03-storage-protocol.md) and [wire object contract](docs/08-wire-object-contract.md)
-- [Applications and UX](docs/04-applications-ux.md)
-- [Security, QA and release](docs/05-security-qa-release.md)
-- [Windows lab](docs/07-windows-lab.md)
-- [Implementation progress](PROGRESS.md), [phase tracker](docs/PHASE-TRACKER.md) and [session handoff](docs/SESSION-HANDOFF.md)
-- [Validation register](qa/release-blockers.csv) and [changelog](CHANGELOG.md)
+- [What the product is and is not](PRODUCT.md)
+- [What is built, tested and still open](PROGRESS.md)
+- [Changelog](CHANGELOG.md)
 
 ## 📄 License
 

@@ -82,7 +82,7 @@ impl Parameter {
             Input::Flag { bit, .. } => {
                 if self.get == 0x003a && data[1] & 0xffff_0000 != 0 {
                     return Err(io::Error::other(
-                        "Release latched or locked modifier keys and preview again",
+                        "Release latched or locked modifier keys and try again",
                     ));
                 }
                 data[1] = (data[1] & !bit) | if new == 0 { 0 } else { bit };
@@ -123,32 +123,21 @@ pub enum Preference {
     ToggleOn,
 }
 
-pub struct InputCapabilities {
-    pub mouse: bool,
-    pub touch: bool,
-    pub pen: bool,
-    pub displays: i32,
-}
-
 fn metric(index: i32) -> i32 {
     // SAFETY: GetSystemMetrics accepts an integer index and returns a scalar.
     unsafe { GetSystemMetrics(index) }
 }
 
-pub fn input_capabilities() -> InputCapabilities {
+/// True if this PC has a touch screen that is ready for use.
+fn touch_present() -> bool {
     let flags = metric(94); // SM_DIGITIZER
-    InputCapabilities {
-        mouse: metric(19) != 0,                      // SM_MOUSEPRESENT
-        touch: flags & 0x80 != 0 && flags & 3 != 0,  // NID_READY and a touch digitizer
-        pen: flags & 0x80 != 0 && flags & 0x0c != 0, // NID_READY and a pen digitizer
-        displays: metric(80),                        // SM_CMONITORS
-    }
+    flags & 0x80 != 0 && flags & 3 != 0 // NID_READY and a touch digitizer
 }
 
 impl Preference {
     fn parameter(self) -> io::Result<Parameter> {
         let available = match self {
-            Self::TouchFeedback => input_capabilities().touch,
+            Self::TouchFeedback => touch_present(),
             Self::WheelLines => metric(75) != 0, // SM_MOUSEWHEELPRESENT
             Self::WheelCharacters => metric(91) != 0, // SM_MOUSEHORIZONTALWHEELPRESENT
             _ => true,

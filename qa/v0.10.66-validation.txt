@@ -1,9 +1,0 @@
-Migrasoft v0.10.66 validation
-
-- Linux Rust workspace: 283 passed, two Git tests ignored. Coverage includes journal window and close-record refusal checks, malformed file markers, full-scan fallback and restore of an incremental generation with changed, new and deleted files.
-- Python reference suite: 293 passed.
-- Windows x64 GNU workspace Clippy, desktop Tauri cross-target check and TypeScript/Vite build passed.
-- Two mocked browser cases passed, covering ordinary backup and incremental baseline creation and reuse.
-- Source phase tracker: 14 of 21 feature groups implemented, seven partial.
-
-Native Windows 11 NTFS acceleration and Docker runtime were not exercised. VSS-backed journal-only traversal remains an open integration. The separate acceptance register remains at 0/25 verified.

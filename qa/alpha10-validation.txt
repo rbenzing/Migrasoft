@@ -1,7 +1,0 @@
-Migrasoft 0.4.0-alpha.10 — validation evidence
-Independent reference tests: 50 passed, including 5 new libzstd/OpenSSL reference tests; not native Rust execution.
-Rust test annotations: 94; authored, NOT RUN. Eight new test definitions.
-TypeScript: 6 files, 0 transpilation errors; not full type checking or UI tests.
-JSON, TOML, YAML, CSV and phase tracker structure checks passed.
-No Rust toolchain or Windows SDK/hardware available. Rust compilation, native tests, visual regression, mutation testing and all GA gates remain unverified.
-MA02 compatibility documented; new zstd dependency and cryptographic format need review.

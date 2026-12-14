@@ -1,9 +1,0 @@
-Migrasoft 0.4.0-alpha.5 | 2026-12-08
-Environment: Linux container, Python and Node/TypeScript available; cargo and rustc absent.
-PASS: 32 independent Python reference tests (existing tests re-run; no Rust equivalence claim). See alpha5-reference-results.txt.
-PASS: JSON/TOML/YAML/CSV parsing; 5 TypeScript source/test files transpiled, zero errors (not full type checking).
-PASS: phase-tracker structural checks: 17 phases, 21 features, 25 GA gates, version and blocked status.
-Rust test definitions: 62 total, 7 new preference restore tests authored; none executed.
-Mock UI preference consent workflow authored, not executed.
-NOT RUN: native compilation/lint, full frontend build, Windows registry/shell integration, visual comparison, accessibility, mutation, USB4/hardware, independent review.
-GA blocked. Source only. Test data and disposable Windows VM only. No compiled executable.

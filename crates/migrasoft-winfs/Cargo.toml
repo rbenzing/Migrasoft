@@ -6,13 +6,8 @@ license.workspace = true
 rust-version.workspace = true
 publish.workspace = true
 [features]
-broker-transport-lab = []
+# Builds the Windows snapshot requester, which reads files that are in use.
 vss-production = []
-# Exposes the deterministic test generator (`fuzz`) to other crates' tests; never enabled in the product.
-test-support = []
-
-[dev-dependencies]
-tempfile = "3"
 
 [build-dependencies]
 cc = "1"

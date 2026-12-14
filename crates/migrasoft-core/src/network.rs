@@ -1,35 +1,18 @@
-use serde::Serialize;
+//! The IPv4 addresses of this PC.
 use std::{io, net::Ipv4Addr};
-#[derive(Debug, Serialize)]
-pub struct Address {
-    pub address: String,
-    pub mask: String,
-    pub interface_index: u32,
-}
+
 #[cfg(windows)]
-pub fn addresses() -> io::Result<Vec<Address>> {
+pub fn addresses() -> io::Result<Vec<Ipv4Addr>> {
     Ok(migrasoft_winfs::network::addresses()?
         .into_iter()
-        .map(|r| Address {
-            address: r.address.to_string(),
-            mask: r.mask.to_string(),
-            interface_index: r.index,
-        })
+        .map(|row| row.address)
         .collect())
 }
+
 #[cfg(not(windows))]
-pub fn addresses() -> io::Result<Vec<Address>> {
+pub fn addresses() -> io::Result<Vec<Ipv4Addr>> {
     Err(io::Error::new(
         io::ErrorKind::Unsupported,
-        "Windows IPv4 table required",
+        "the address list is read from Windows",
     ))
-}
-/// A conservative route observation, not proof of physical USB4 traversal.
-#[cfg(windows)]
-pub(crate) fn validate_route(source: Ipv4Addr, peer: Ipv4Addr) -> io::Result<()> {
-    migrasoft_winfs::network::route_index(source, peer).map(|_| ())
-}
-#[cfg(not(windows))]
-pub(crate) fn validate_route(_: Ipv4Addr, _: Ipv4Addr) -> io::Result<()> {
-    Ok(())
 }

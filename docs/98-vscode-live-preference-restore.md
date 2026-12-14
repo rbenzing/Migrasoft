@@ -1,9 +1,0 @@
-# Visual Studio Code preference migration
-
-Back up **settings.json** or **keybindings.json** from a trusted VS Code user directory. On the destination, initialize stable Visual Studio Code once and close it. In **Restore / verify**, select the configuration generation and choose **Preview VS Code restore**. Select the settings or shortcuts file, review the exact items and destination, then approve creating the file. The adapter resolves the current user's default profile through Windows' roaming application-data location. [Visual Studio Code settings](https://code.visualstudio.com/docs/configure/settings)
-
-The live restore reads JSON with comments and trailing commas and writes fresh JSON from an allowlist. It accepts editor presentation and whitespace settings and argument-free built-in navigation shortcuts. The preview reports skipped entries. Terminal and task configuration, extension commands, command arguments, workspace trust policy and unrelated settings stay out of the active file. Dedicated folder restore preserves the original configuration for manual review.
-
-The adapter requires an installed stable VS Code and a verified, non-elevated Windows profile. It refuses while VS Code is running. The plan binds the archived content, exact filtered output, signed-in user and destination directory identity. Publication is atomic, preserves existing files, and verifies the resulting bytes. A matching output is reported as already present. To migrate broader IDE state or combine preferences with an existing file, use dedicated folder recovery and review the original in the IDE.
-
-Portable tests cover parsing, filtering, approval drift, no-overwrite publication and readback. Native Windows 11 validation should include a closed default profile, an open IDE refusal, a missing destination file and an existing file containing distinct settings.

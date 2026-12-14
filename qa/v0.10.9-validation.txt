@@ -1,7 +1,0 @@
-Migrasoft 0.10.9 validation evidence
-Independent Python reference suites: 161 tests passed across 29/29 suites, including six new snapshot volume and USN-range contract checks. See v0.10.9-reference-results.txt. No Rust or Windows execution is implied.
-Rust test attributes: 241 (13 added). No rustc or cargo in PATH. Native compilation, lint, unit and integration execution NOT RUN.
-TypeScript transpilation: 15 files, zero errors; syntax only. Full type checking, browser/visual/accessibility/mutation QA NOT RUN. Mock browser test authored.
-Configuration parsing: TOML/JSON/CSV/YAML passed. Phase/version guard: 17 phases, 21 feature groups and 25 GA gates; passed.
-Snapshot preflight is read-only, non-elevated and limited to a conservative initial distinct-volume NTFS layout; no snapshot created or authorized. Directory identity checks are not a complete race-resistant security boundary. Live USN range observation is bounded; no snapshot fence, file skipping or persisted cursor advancement. No new dependency or archive format change.
-Production VSS, general ACL/profile reconstruction, automated adapters, USN acceleration, signing, native Windows/physical USB4 validation and all other incomplete gates remain open. GA gates verified: 0/25.

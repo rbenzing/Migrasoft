@@ -1,9 +1,0 @@
-# Ordinary folder hard-link preservation
-
-Migrasoft 0.10.62 records regular-file hard-link groups in authenticated backup manifests. Capture matches the opened file identity and link count, checks every captured member again before commit, and rejects groups with names outside the selected root. Each group names distinct paths. Its object references, logical size, digest, basic metadata and named stream contents must agree across members. Content deduplication still treats independent files as separate files.
-
-In a dedicated full restore, Migrasoft writes and verifies the first member and publishes the remaining names as hard links on the same destination filesystem. Journaled recovery preserves relationships among the selected names. Selecting just one name recovers one file. On resume, Migrasoft verifies that existing names refer to the same file and that those names account for every link to it. An independent file with identical content, or a link outside the approved restore folder, blocks recovery. Generation comparison reports changed link membership as a metadata change.
-
-On Windows, recover linked names to a local NTFS volume. Basic file metadata applies to the verified group, and supported named streams are restored on the first file and shared by its links. This implementation covers ordinary folder capture and dedicated recovery. Linked compression and sparse storage, linked permissions capture, and live profile merge of linked files remain outside this implementation. Restore still assumes a trusted, inactive destination tree.
-
-Older manifests without link groups retain their existing serialized form. Software predating v0.10.62 must be upgraded to open or restore the new linked generations. Archive export, import and audit retain the authenticated manifest and its link groups.

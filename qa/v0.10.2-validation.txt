@@ -1,6 +1,0 @@
-0.10.2 development evidence, 2026-12-08
-117 independent Python reference checks passed across 22 suites, including five new checks (real Python SQLite online backup of committed WAL data, IPv4 table/route policy and MSI outcome policy). Initial sequential run timed out without complete evidence; subsequent per-suite bounded run passed all 22 suites. See v0.10.2-reference-results.txt. Not Rust or Windows execution evidence.
-186 Rust test annotations authored across the workspace, 11 new. Native compiler and package registry dependencies are not available locally; no Rust build, lint, tests or native MSI/SQLite/Windows execution was performed. Native manual acceptance procedures in docs/33-completion-workstreams.md are pending. Bundled SQLite is a new dependency; lockfile, SBOM, vulnerability/license review required.
-TypeScript syntax transpilation: 14 files, 0 diagnostics of error severity. Dependency-based type checking, browser E2E, visual, accessibility, mutation, hardware and native integration tests not executed.
-All 25 GA gates remain unverified. No feature freeze, compiled EXE, or signed release. No live Windows changes tested.
-JSON, TOML, YAML, CSV parse and tracker/version structure passed: {'json': 6, 'toml': 4, 'yml': 1, 'yaml': 0, 'csv': 3}

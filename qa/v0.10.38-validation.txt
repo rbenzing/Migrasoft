@@ -1,5 +1,0 @@
-0.10.38 validation
-Six targeted reference suites passed (55/55): broker, snapshot authorization, guarded observation, snapshot plan, VSS lifecycle and VSS fixture.
-Extracted C++ shadow entry checks passed a stubbed C++17 harness built with g++ -Wall -Wextra -Werror. It covered regular file and directory acceptance, changed path and file ID, wrong type and final reparse rejection.
-Phase tracker passed (17 phases, 21 features, 25 gates). Release evidence status: 0/25 verified.
-Windows SDK and the native VSS lab were unavailable. Native Windows behavior and production shadow access enforcement remain open.

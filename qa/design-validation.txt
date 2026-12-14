@@ -1,1 +1,0 @@
-Draft 2020-12 adapter schema checked; one positive example accepted and dot-dot path component rejected. Structural schema only; semantic validation not implemented. No product tests run.

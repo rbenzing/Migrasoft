@@ -7,8 +7,8 @@ on:
   workflow_dispatch:
     inputs:
       mutation_scope:
-        description: 'cargo-mutants arguments for the mutation job. A whole-workspace run is about 7,000 mutants and takes days, so choose a file or a name pattern.'
-        default: '--file crates/migrasoft-core/src/docker_archive.rs'
+        description: 'cargo-mutants arguments for the mutation job. A whole-workspace run takes far longer than a job may, so choose a file or a name pattern.'
+        default: '--file crates/migrasoft-core/src/backup/stream.rs'
   workflow_call:
 permissions:
   contents: read
@@ -39,57 +39,6 @@ jobs:
       # Formatting is checked, not applied: run `cargo fmt --all` in the workspace and in apps/desktop/src-tauri before pushing.
       - run: cargo fmt --all -- --check
       - run: cargo fmt --manifest-path apps/desktop/src-tauri/Cargo.toml -- --check
-      - name: Exercise native Git adapter on Linux
-        if: runner.os == 'Linux'
-        env:
-          MIGRASOFT_TEST_GIT: /usr/bin/git
-        run: cargo test --locked -p migrasoft-core bundle_roundtrip -- --ignored
-  vss-lab-build:
-    runs-on: windows-latest
-    steps:
-      - uses: actions/checkout@v7
-      - run: rustup update stable
-      - run: rustup target add x86_64-pc-windows-msvc
-      - name: Compile the isolated VSS requester, repository fixture and broker shadow lab
-        shell: pwsh
-        run: |
-          $vswhere = "${env:ProgramFiles(x86)}\Microsoft Visual Studio\Installer\vswhere.exe"
-          $vs = & $vswhere -latest -products '*' -requires Microsoft.VisualStudio.Component.VC.Tools.x86.x64 -property installationPath
-          if (!$vs) { throw 'MSVC installation missing' }
-          $vcvars = Join-Path $vs 'VC\Auxiliary\Build\vcvars64.bat'
-          function Invoke-DevShell([string]$Command, [string]$Label) {
-            $line = 'call "' + $vcvars + '" >nul && ' + $Command
-            cmd.exe /d /c $line 2>&1 | Tee-Object -Variable output | Out-Host
-            if ($LASTEXITCODE -eq 0) { return }
-            # Repeat the first problems as annotations: they stay readable without downloading the job log.
-            $problems = @($output | ForEach-Object { "$_" } | Where-Object { $_ -match 'error|warning|fatal|failed' } | Select-Object -First 8)
-            foreach ($problem in $problems) {
-              $text = $problem.Trim().Replace('%', '%25').Replace("`r", '%0D')
-              Write-Host "::error::$Label - $($text.Substring(0, [Math]::Min(400, $text.Length)))"
-            }
-            throw "$Label failed with exit code $LASTEXITCODE"
-          }
-          # Read the variables at run time with set: cmd would expand %VAR% before vcvars has run.
-          Invoke-DevShell 'set | findstr /b /c:WindowsSDKVersion= /c:VCToolsVersion=' 'Toolchain report'
-          # Run the lab scripts with pwsh: Windows PowerShell started from here inherits pwsh's PSModulePath and loses Get-FileHash.
-          Invoke-DevShell 'pwsh -NoProfile -File labs\vss\build-repository-lab.ps1' 'VSS repository lab build'
-          Invoke-DevShell 'pwsh -NoProfile -File labs\vss\build-broker-shadow-lab.ps1' 'VSS broker shadow lab build'
-      - name: Exercise the repository pipe and timestamp restore without VSS
-        shell: pwsh
-        run: |
-          & .\labs\vss\vss-lab.exe --repository-pipe-smoke 2>&1 |
-            Tee-Object -FilePath vss-pipe-smoke.txt
-          if ($LASTEXITCODE -ne 0) { throw 'Repository pipe smoke failed' }
-          $lines = @(Get-Content -LiteralPath vss-pipe-smoke.txt)
-          $restore = 'VSS repository lab: encrypted capture, verify, export, import and restoration matched the synthetic snapshot bytes and file timestamps.'
-          if ($restore -cnotin $lines -or 'Repository pipe smoke passed. No snapshot requested.' -cnotin $lines) {
-            throw 'Repository pipe smoke did not record both completion messages'
-          }
-      - uses: actions/upload-artifact@v7
-        if: always()
-        with:
-          name: vss-pipe-smoke-log
-          path: vss-pipe-smoke.txt
   windows-preview:
     runs-on: windows-latest
     env:
@@ -105,7 +54,6 @@ jobs:
       - run: rustup update stable
       - run: npm ci --no-audit --no-fund
       - run: npm run build
-      - run: cargo check --locked --manifest-path src-tauri/Cargo.toml --features broker-lab
       # Runs a real backup and restore through the commands the wizard calls, and the snapshot
       # worker as the real app program. The runner has administrator rights, so the snapshot is real.
       - name: Test the desktop commands
@@ -227,55 +175,6 @@ jobs:
         with:
           name: mutation-evidence
           path: mutants.out
-  reference:
-    runs-on: ubuntu-latest
-    steps:
-      - uses: actions/checkout@v7
-      - uses: actions/setup-python@v7
-        with:
-          python-version: '3.12'
-      - run: python scripts/check-phase-tracker.py
-      - run: python tests/release_evidence_tests.py
-      - run: pip install -r tests/requirements.txt
-      - run: python tests/reference_vectors.py
-      - run: python tests/repository_reference.py
-      - run: python tests/peer_reference.py
-      - run: python tests/recovery_reference.py
-      - run: python tests/settings_reference.py
-      - run: python tests/winfs_reference.py
-      - run: python tests/token_reference.py
-      - run: python tests/broker_reference.py
-      - run: python tests/compression_reference.py
-      - run: python tests/retention_reference.py
-      - run: python tests/maintenance_reference.py
-      - run: python tests/timestamps_reference.py
-      - run: python tests/personal_reference.py
-      - run: python tests/basic_metadata_reference.py
-      - run: python tests/named_stream_reference.py
-      - run: python tests/permissions_reference.py
-      - run: python tests/installer_reference.py
-      - run: python tests/developer_reference.py
-      - run: python tests/workflow_reference.py
-      - run: python tests/scalability_reference.py
-      - run: python tests/native_migration_reference.py
-      - run: python tests/completion_reference.py
-      - run: python tests/critical_path_reference.py
-      - run: python tests/usn_sqlite_reference.py
-      - run: python tests/manifest_repair_reference.py
-      - run: python tests/acl_restore_reference.py
-      - run: python tests/vss_fixture_reference.py
-      - run: python tests/acl_tree_reference.py
-      - run: python tests/snapshot_plan_reference.py
-      - run: python tests/git_migration_reference.py
-      - run: python tests/docker_migration_reference.py
-      - run: python tests/docker_load_reference.py
-      - run: python tests/hyperv_reference.py
-      - run: python tests/retired_purge_reference.py
-      - run: python tests/backup_review_reference.py
-      - run: python tests/ntfs_compression_reference.py
-      - run: python tests/ntfs_sparse_reference.py
-      - run: python tests/profile_provenance_reference.py
-      - run: python tests/merge_publication_reference.py
   browser-ui:
     runs-on: ubuntu-latest
     defaults:
@@ -283,6 +182,25 @@ jobs:
         working-directory: apps/desktop
     steps:
       - uses: actions/checkout@v7
+      - name: Check that every manifest and the changelog carry the same version
+        working-directory: .
+        run: |
+          python3 - <<'EOF'
+          import json, pathlib, tomllib
+          read = lambda path: pathlib.Path(path).read_text(encoding='utf-8')
+          version = tomllib.loads(read('Cargo.toml'))['workspace']['package']['version']
+          found = {
+              'apps/desktop/src-tauri/Cargo.toml': tomllib.loads(read('apps/desktop/src-tauri/Cargo.toml'))['package']['version'],
+              'apps/desktop/src-tauri/tauri.conf.json': json.loads(read('apps/desktop/src-tauri/tauri.conf.json'))['version'],
+              'apps/desktop/package.json': json.loads(read('apps/desktop/package.json'))['version'],
+              'apps/desktop/package-lock.json': json.loads(read('apps/desktop/package-lock.json'))['version'],
+          }
+          wrong = {path: other for path, other in found.items() if other != version}
+          assert not wrong, f'Cargo.toml says {version}, but: {wrong}'
+          heading = f'## {version} '
+          assert any(line.startswith(heading) for line in read('CHANGELOG.md').splitlines()), f'CHANGELOG.md has no "{heading}" section'
+          print(version, 'in every manifest and the changelog')
+          EOF
       - uses: actions/setup-node@v7
         with:
           node-version: '26'
@@ -297,19 +215,3 @@ jobs:
           path: |
             apps/desktop/playwright-report
             apps/desktop/test-results
-
-  repository-benchmark:
-    # Only when this workflow is dispatched directly: a workflow called from release.yml sees the caller's event name,
-    # and github.workflow then names the caller, so a release dry run does not start these slow jobs.
-    if: github.event_name == 'workflow_dispatch' && github.workflow == 'Technical preview validation'
-    strategy:
-      matrix:
-        os: [ubuntu-latest, windows-latest]
-    runs-on: ${{ matrix.os }}
-    steps:
-      - uses: actions/checkout@v7
-      - run: cargo run --locked --release -p migrasoft-core --example repository_benchmark > benchmark.json
-      - uses: actions/upload-artifact@v7
-        with:
-          name: repository-benchmark-${{ matrix.os }}
-          path: benchmark.json

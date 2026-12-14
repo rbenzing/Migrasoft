@@ -225,7 +225,7 @@ mod native {
         ptr,
     };
 
-    /// `SnapshotRoot` in `labs/vss/production_requester.inc`.
+    /// `SnapshotRoot` in `vss/requester.cpp`.
     #[repr(C)]
     struct Root {
         volume: *const u16,

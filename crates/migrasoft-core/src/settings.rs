@@ -1,4 +1,5 @@
-//! Bounded, read-only current-user preference inventory. No arbitrary registry reads or writes.
+//! The Windows settings a backup carries: a fixed list, read for the signed-in
+//! user. Nothing outside the list is read.
 use serde::{Deserialize, Serialize};
 use std::{collections::BTreeMap, io};
 
@@ -22,8 +23,10 @@ const THEME: &str = r"Software\Microsoft\Windows\CurrentVersion\Themes\Personali
 const MOUSE: &str = r"Control Panel\Mouse";
 const KEYBOARD: &str = r"Control Panel\Keyboard";
 const EXPLORER: &str = r"Software\Microsoft\Windows\CurrentVersion\Explorer\Advanced";
-pub const LEGACY_RULE_COUNT: usize = 9;
-const REGISTRY_RULE_COUNT: usize = 27;
+/// The theme, mouse, keyboard and first File Explorer settings head the list
+/// and are all applied on the new PC.
+const FIRST_APPLIED: usize = 9;
+/// Changes when the list of settings does, so a backup made with another list is refused.
 pub const CURRENT_SCHEMA: u32 = 3;
 const fn system(id: &'static str, label: &'static str, max: u32) -> Rule {
     Rule {
@@ -313,42 +316,14 @@ pub struct Snapshot {
     pub values: BTreeMap<String, u32>,
     pub omitted: BTreeMap<String, Observation>,
 }
-#[derive(Debug, Clone, Serialize, PartialEq, Eq)]
-#[serde(rename_all = "snake_case")]
-pub enum Difference {
-    Unchanged,
-    Different,
-    DestinationMissing,
-    DestinationUnavailable,
-    SourceUnavailable,
-}
-#[derive(Debug, Clone, Serialize, PartialEq, Eq)]
-pub struct Comparison {
-    pub id: String,
-    pub label: String,
-    pub source: Option<u32>,
-    pub destination: Option<u32>,
-    pub status: Difference,
-    pub writable: bool,
-    #[serde(skip_serializing_if = "Option::is_none")]
-    pub unavailable_reason: Option<&'static str>,
-}
 fn invalid(s: &str) -> io::Error {
     io::Error::new(io::ErrorKind::InvalidData, s)
 }
-pub fn rules_for_schema(schema: u32) -> io::Result<&'static [Rule]> {
-    match schema {
-        1 => Ok(&RULES[..LEGACY_RULE_COUNT]),
-        2 => Ok(&RULES[..REGISTRY_RULE_COUNT]),
-        CURRENT_SCHEMA => Ok(RULES),
-        _ => Err(invalid("unsupported settings schema")),
-    }
-}
-/// Only fixed low-risk preferences are writable. New shell/typing rules remain capture-only
-/// until their effective behavior and applicable policy interactions are verified.
+/// True for the settings the app applies on the new PC. The rest are read and
+/// listed for the user to set by hand.
 pub fn writable(rule: &Rule) -> bool {
     rule.encoding == Encoding::System
-        || RULES[..LEGACY_RULE_COUNT].iter().any(|r| r.id == rule.id)
+        || RULES[..FIRST_APPLIED].iter().any(|r| r.id == rule.id)
         || matches!(
             rule.id,
             "explorer.checkbox_selection"
@@ -382,11 +357,13 @@ pub fn encode(rule: &Rule, value: u32) -> Option<Vec<u8>> {
 }
 impl Snapshot {
     pub fn validate(&self) -> io::Result<()> {
-        let rules = rules_for_schema(self.schema)?;
-        if self.values.len() + self.omitted.len() != rules.len() {
+        if self.schema != CURRENT_SCHEMA {
+            return Err(invalid("unsupported settings schema"));
+        }
+        if self.values.len() + self.omitted.len() != RULES.len() {
             return Err(invalid("unsupported or incomplete settings snapshot"));
         }
-        for rule in rules {
+        for rule in RULES {
             match (self.values.get(rule.id), self.omitted.get(rule.id)) {
                 (Some(v), None) if valid_value(rule, *v) => {}
                 (None, Some(_)) => {}
@@ -425,35 +402,6 @@ pub fn decode(rule: &Rule, kind: Encoding, bytes: &[u8]) -> Option<u32> {
         }
     };
     valid_value(rule, value).then_some(value)
-}
-pub fn compare(source: &Snapshot, destination: &Snapshot) -> io::Result<Vec<Comparison>> {
-    source.validate()?;
-    destination.validate()?;
-    Ok(RULES
-        .iter()
-        .map(|r| {
-            let a = source.values.get(r.id).copied();
-            let b = destination.values.get(r.id).copied();
-            let status = match (a, b) {
-                (None, _) => Difference::SourceUnavailable,
-                (Some(x), Some(y)) if x == y => Difference::Unchanged,
-                (Some(_), Some(_)) => Difference::Different,
-                (Some(_), None) if destination.omitted.get(r.id) == Some(&Observation::Missing) => {
-                    Difference::DestinationMissing
-                }
-                _ => Difference::DestinationUnavailable,
-            };
-            Comparison {
-                id: r.id.into(),
-                label: r.label.into(),
-                source: a,
-                destination: b,
-                status,
-                writable: writable(r),
-                unavailable_reason: None,
-            }
-        })
-        .collect())
 }
 #[cfg(windows)]
 pub(crate) fn windows_build() -> io::Result<u32> {
@@ -530,9 +478,9 @@ mod tests {
     use super::*;
     fn empty() -> Snapshot {
         Snapshot {
-            schema: 1,
+            schema: CURRENT_SCHEMA,
             values: BTreeMap::new(),
-            omitted: RULES[..LEGACY_RULE_COUNT]
+            omitted: RULES
                 .iter()
                 .map(|r| (r.id.into(), Observation::Missing))
                 .collect(),
@@ -578,51 +526,26 @@ mod tests {
         assert!(s.validate().is_err());
     }
     #[test]
-    fn differences_fail_closed() {
-        let mut a = empty();
-        let mut b = empty();
-        set(&mut a, RULES[0].id, 1);
-        set(&mut b, RULES[0].id, 0);
-        set(&mut a, RULES[1].id, 1);
-        set(&mut b, RULES[1].id, 1);
-        set(&mut a, RULES[2].id, 0);
-        set(&mut a, RULES[3].id, 10);
-        b.omitted
-            .insert(RULES[3].id.into(), Observation::Unavailable);
-        let diff = compare(&a, &b).unwrap();
-        assert_eq!(diff[0].status, Difference::Different);
-        assert_eq!(diff[1].status, Difference::Unchanged);
-        assert_eq!(diff[2].status, Difference::DestinationMissing);
-        assert_eq!(diff[3].status, Difference::DestinationUnavailable);
-        assert_eq!(diff[4].status, Difference::SourceUnavailable);
-    }
-    #[test]
     fn rejects_unknown_serialized_fields() {
         assert!(
             serde_json::from_str::<Snapshot>(
-                r#"{"schema":1,"values":{},"omitted":{},"registry_path":"evil"}"#
+                r#"{"schema":3,"values":{},"omitted":{},"registry_path":"evil"}"#
             )
             .is_err()
         );
     }
     #[test]
-    fn legacy_and_current_schema_coverage() {
-        let old = empty();
-        assert!(old.validate().is_ok());
-        let mut new = old.clone();
-        new.schema = CURRENT_SCHEMA;
-        assert!(new.validate().is_err());
-        for r in &RULES[LEGACY_RULE_COUNT..] {
-            new.omitted.insert(r.id.into(), Observation::Missing);
+    fn another_schema_or_a_missing_setting_is_refused() {
+        let complete = empty();
+        assert!(complete.validate().is_ok());
+        for schema in [0, CURRENT_SCHEMA - 1, CURRENT_SCHEMA + 1] {
+            let mut other = complete.clone();
+            other.schema = schema;
+            assert!(other.validate().is_err(), "schema {schema}");
         }
-        assert!(new.validate().is_ok());
-        assert_eq!(compare(&old, &new).unwrap().len(), RULES.len());
-        assert_eq!(
-            compare(&old, &new).unwrap()[LEGACY_RULE_COUNT].status,
-            Difference::SourceUnavailable
-        );
-        new.schema = 4;
-        assert!(new.validate().is_err());
+        let mut short = complete.clone();
+        short.omitted.remove(RULES[RULES.len() - 1].id);
+        assert!(short.validate().is_err());
     }
     #[test]
     fn catalog_unique_and_roundtrips_boundaries() {
@@ -645,7 +568,9 @@ mod tests {
             assert!(encode(rule, rule.max + 1).is_none());
         }
         assert_eq!(RULES.iter().filter(|rule| writable(rule)).count(), 29);
-        assert!(!valid_value(&RULES[REGISTRY_RULE_COUNT], 101));
+        let wheel = RULES.iter().find(|r| r.id == "mouse.wheel_lines").unwrap();
+        assert!(valid_value(wheel, 100) && valid_value(wheel, u32::MAX));
+        assert!(!valid_value(wheel, 101));
     }
     #[cfg(windows)]
     #[test]

@@ -1,1 +1,0 @@
-{"schemaVersion":1,"id":"example.editor","publisher":"Example","match":{"productId":"ExampleEditor","versionRange":"1.x","scope":"user"},"dataRules":[{"root":"RoamingAppData","relativeComponents":["ExampleEditor","Settings"],"classification":"preferences","restoreMode":"approved-data-merge"}]}

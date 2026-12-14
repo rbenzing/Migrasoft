@@ -439,8 +439,7 @@ pub fn find(wait: Duration) -> Vec<Found> {
     if let Ok(addresses) = crate::network::addresses() {
         targets.extend(
             addresses
-                .iter()
-                .filter_map(|a| a.address.parse::<Ipv4Addr>().ok())
+                .into_iter()
                 .filter(|ip| nearby(*ip) && !ip.is_loopback())
                 .map(|ip| (ip, everyone)),
         );

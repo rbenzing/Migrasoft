@@ -1,9 +1,0 @@
-v0.9.0 source increment, 2026-12-08
-Independent Python reference suite: 103 tests passed (6 new workflow reference fixtures; not native Rust execution). All 19 suites passed.
-Rust test definitions: 164 (11 new workflow integration tests); not executed.
-TypeScript: 12 TypeScript files, 0 transpilation errors (not full type-check).
-Three new mocked-browser tests authored; not executed.
-JSON/TOML/YAML/CSV parse and CSV shape: passed {'.toml': 4, '.json': 6, '.csv': 3, '.yml': 1}.
-Rust and Cargo absent; no native build, clippy, mutation, Windows integration, browser or visual execution. No hardware tests.
-Workflow progress is per generation; general rollback, live profile restoration, mid-step cancellation, ACL writes, VSS integration and automated installation are outstanding. No directory power-loss durability certification.
-Tracker shape and version consistency: passed. All 25 GA gates unverified. Not GA.

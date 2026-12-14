@@ -1,9 +1,0 @@
-Migrasoft v0.10.63 validation
-
-- Linux Rust workspace: 278 passed, two Git tests ignored.
-- Python reference suite: 293 passed.
-- Windows x64 GNU workspace Clippy and desktop Tauri cross-target checks passed. The Windows fixtures cover compressed and sparse hard-link groups, journaled recovery and rejection of mismatched storage state.
-- TypeScript/Vite build passed.
-- Phase tracker: 12 of 21 feature groups complete in source, nine partial.
-
-Windows 11 NTFS runtime tests and Docker runtime were not run. The separate acceptance register remains at 0/25 verified.

@@ -1,8 +1,0 @@
-v0.7.0 source increment, 2026-12-08
-Independent Python reference suite: 93 tests passed (including six installer ordering/hash checks).
-Rust test definitions: 146; not executed.
-TypeScript: 10 TypeScript files, 0 transpilation errors (not full type-check).
-JSON/TOML/YAML/CSV parse and CSV shape: passed.
-Native Rust toolchain absent; no build, clippy, mutation, Windows integration, browser or visual execution. No MSI identity/authenticity validation evidence.
-Phase tracker shape and version synchronization: passed.
-25 GA gates unverified; not GA.

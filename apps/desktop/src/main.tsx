@@ -1,6 +1,7 @@
 import React, { useState } from 'react';
 import { createRoot } from 'react-dom/client';
 import './style.css';
+import { version } from '../package.json';
 import { api, type Overview } from './wizard/api';
 import { Backup } from './wizard/Backup';
 import { Restore } from './wizard/Restore';
@@ -39,7 +40,7 @@ function App() {
     <div className="app">
       <header className="top">
         <span className="brand">Migrasoft</span>
-        <span className="version">v0.10.73</span>
+        <span className="version">v{version}</span>
         <span className="version">pre-release</span>
       </header>
       <main>

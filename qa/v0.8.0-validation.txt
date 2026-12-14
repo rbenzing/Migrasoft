@@ -1,8 +1,0 @@
-v0.8.0 source increment, 2026-12-08
-Independent Python reference suite: 97 tests passed (four new, including actual Git and SQLite export fixtures; not Rust adapter execution).
-Rust test definitions: 153; not executed.
-TypeScript: 11 TypeScript files, 0 transpilation errors (not full type-check)
-JSON/TOML/YAML/CSV parse and CSV shape: passed.
-Rust toolchain absent; no native build, clippy, mutation, Windows integration, browser or visual execution. Vendor export/import automation is not implemented. No native consistency or functional validation evidence.
-Phase tracker shape and version synchronization: passed.
-25 GA gates unverified; not GA.

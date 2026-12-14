@@ -1,5 +1,0 @@
-0.10.29 validation
-Six independent reference suites passed (41/41): broker, snapshot authorization, guarded observation, snapshot plan, VSS lifecycle and VSS fixture.
-Three new guarded observation model cases cover metadata-only access, changed primary token and changed canonical alias.
-Phase tracker passed (17 phases, 21 features, 25 gates). Release evidence status: 0/25 verified.
-Rust and the Windows x64 lab were unavailable. The native denied-list fixture test was authored but not built or executed. Destination write authorization, subtree access and production snapshot capture remain open.

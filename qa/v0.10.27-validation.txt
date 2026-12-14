@@ -1,5 +1,0 @@
-0.10.27 validation
-Five existing independent VSS, snapshot plan, authorization and guarded observation reference suites: 30/30 passed.
-Extracted C++ snapshot property and namespace validation passed with stubbed VSS types using g++ C++17 -Wall -Wextra -Werror. Covered normalization, suffix bounds, provider changes and property mismatches.
-Phase tracker passed (17 phases, 21 features, 25 gates).
-Windows SDK and Rust toolchain unavailable. Actual VSS creation, NT device path resolution, NTFS file ID behavior, repository lab round trip, and cleanup remain unverified on Windows. GA gates verified: 0/25.

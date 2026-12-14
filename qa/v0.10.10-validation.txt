@@ -1,7 +1,0 @@
-Migrasoft 0.10.10 validation evidence
-Independent Python reference suites: 167 tests reported, 30/30 suites exit zero; six new real Git CLI reference tests passed on Git 2.47.3 (Linux). See v0.10.10-reference-results.txt. Tests do not execute the Rust adapter.
-Rust test attributes: 245 (four new, including opt-in native Git roundtrip). rustc and cargo unavailable; native compilation, lint, unit and integration execution NOT RUN. CI includes an explicit native Git fixture on Linux; not executed here.
-TypeScript transpilation: 16 files, zero diagnostics of error category; syntax only. Full typecheck, browser/visual/accessibility/mutation QA NOT RUN.
-Configuration parsing: four TOML, six JSON, one YAML, three CSV parsed. Phase tracker and synchronized version check passed (17 phases, 21 features, 25 GA gates).
-Git migration is restricted to trusted local source and a trusted Git installation with explicit consent; source/bundle and staging parents must be trusted and quiescent. No checkout, general worktree recovery, LFS/submodules, credentials, or sandbox. Size validation occurs after vendor bundle creation; no pack expansion quota. See docs/41-git-migration.md. No new dependency or format change.
-Production VSS, general ACL and account reconstruction, remaining adapters, USN acceleration, comprehensive native QA, production signing and physical USB4 validation remain open. GA gates verified: 0/25. Not feature complete.

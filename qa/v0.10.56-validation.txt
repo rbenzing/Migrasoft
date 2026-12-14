@@ -1,9 +1,0 @@
-Migrasoft v0.10.56 validation
-
-- Linux Rust workspace: 260 tests passed and two Git tests were ignored. New publication regressions exercised a failed staged write and a destination collision injected during staging. The two focused Linux metadata tests were rerun after the inspector update.
-- Windows x64 GNU: strict cross-target workspace Clippy passed with all targets and features.
-- Python reference tests: 293 passed.
-- TypeScript/Vite production build passed using the existing dependency installation after confirming matching lockfile entries. The fresh offline install lacked a cached Vite archive.
-- Source tracker: 10 code feature groups complete and 11 partial.
-
-Windows runtime and power-loss behavior were not exercised. Non-Windows publication requires a filesystem with hard-link support. Production VSS traversal and automatic interrupted-operation reconciliation remain incomplete.

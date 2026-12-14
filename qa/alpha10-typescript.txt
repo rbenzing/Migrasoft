@@ -1,7 +1,0 @@
-apps/desktop/src/ApplicationMigration.tsx 0 errors
-apps/desktop/src/Peer.tsx 0 errors
-apps/desktop/src/Selective.tsx 0 errors
-apps/desktop/src/WindowsPreview.tsx 0 errors
-apps/desktop/src/main.tsx 0 errors
-apps/desktop/tests/workflows.spec.ts 0 errors
-6 files; 0 errors (transpile only)

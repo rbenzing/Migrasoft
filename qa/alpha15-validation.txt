@@ -1,6 +1,0 @@
-Migrasoft 0.4.0-alpha.15 — validation evidence
-74 independent Python reference tests passed (5 new basic metadata contract tests). These are not native code execution.
-120 Rust test annotations, including 4 new tests. Native Rust execution NOT RUN; cargo/rustc not on PATH.
-8 TypeScript source/test files transpiled; see alpha15-typescript.txt. Not full type checking, native UI, or Playwright execution.
-JSON/TOML/YAML/CSV parse and phase tracker checks passed. 25 GA gates remain unverified.
-Windows basic attributes and timestamps source and isolated synthetic VSS read lab source; no native build or VSS run. No integrated snapshot capture, full NTFS fidelity, visual or mutation testing. See docs/23-basic-metadata-vss-alpha.md.

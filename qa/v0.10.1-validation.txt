@@ -1,5 +1,0 @@
-0.10.1 development evidence, 2026-12-08
-112 independent Python reference checks passed across 21 suites (5 new); see v0.10.1-reference-results.txt. They validate reference policies, not Rust/Windows execution. The new ABI reference uses Linux x64 ctypes and does not prove Windows SDK ABI compatibility.
-175 Rust test annotations authored across the workspace (6 new). cargo and rustc unavailable in current environment; no native builds, lint, or tests executed. Windows WSL and Authenticode acceptance procedures defined in docs/32-native-migration.md, not executed.
-TypeScript syntax transpilation: 13 files, 0 diagnostics of error severity. Full dependency-based type check, browser E2E, visual, mutation, accessibility, integration and hardware tests not executed.
-JSON/TOML/YAML/CSV parsing and tracker/version checks passed. All 25 GA gates remain unverified. Feature freeze and GA blocked. No compiled executable or signed release produced.

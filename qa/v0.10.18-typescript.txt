@@ -1,1 +1,0 @@
-18 TypeScript files transpiled; 0 errors. Not full type checking.

@@ -13,7 +13,7 @@ use super::{
     record::{BackupReader, BackupWriter, Entry, EntryKind, Item, Skipped, Stored, Totals},
     stream::{Sink, Source},
 };
-use crate::adapter::valid_component;
+use crate::file_name::valid_component;
 use std::{
     collections::HashSet,
     fs::{self, File, FileTimes, Metadata},
