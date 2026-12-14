@@ -1,0 +1,452 @@
+//! One backup job: what the user chose, written as one backup.
+//!
+//! A backup on a drive is a folder of part files. It is written under a
+//! temporary name and given its real name only when it is complete, so a
+//! folder with a backup's name always holds a whole backup.
+
+use crate::{
+    adapter::valid_component,
+    backup::{
+        BackupReader, BackupWriter, Begin, Error, FolderSink, FolderSource, PART_BYTES, Progress,
+        Protection, Result, Root, RootKind, Sink, Totals, add_tree, is_part_name,
+    },
+    profiles,
+};
+use std::{
+    fs, io,
+    path::{Path, PathBuf},
+};
+
+const PARTIAL_SUFFIX: &str = ".partial";
+
+/// A folder to carry: a user profile, or any other folder.
+#[derive(Debug, Clone)]
+pub struct Source {
+    pub kind: RootKind,
+    /// What the user sees, such as the account name.
+    pub label: String,
+    pub path: PathBuf,
+}
+
+/// A small named item carried beside the files, such as the application list.
+#[derive(Debug, Clone)]
+pub struct Document {
+    pub name: String,
+    pub bytes: Vec<u8>,
+}
+
+/// Everything one backup will hold.
+#[derive(Debug, Clone)]
+pub struct Plan {
+    /// Name of this PC.
+    pub computer: String,
+    /// Seconds since 1970-01-01 UTC.
+    pub created: u64,
+    pub sources: Vec<Source>,
+    pub documents: Vec<Document>,
+}
+
+fn nothing_left_out(_: &[String]) -> bool {
+    false
+}
+
+impl Plan {
+    /// Checks the plan and returns its folders as they are resolved on disk:
+    /// something was chosen, each folder is a real folder, and none lies inside
+    /// another.
+    fn checked_sources(&self) -> Result<Vec<PathBuf>> {
+        if self.sources.is_empty() && self.documents.is_empty() {
+            return Err(Error::Invalid("nothing was chosen to back up"));
+        }
+        let mut resolved = Vec::with_capacity(self.sources.len());
+        for source in &self.sources {
+            if !source.path.is_absolute() {
+                return Err(Error::Invalid("a folder to back up needs its full path"));
+            }
+            let metadata = fs::symlink_metadata(&source.path)?;
+            if !metadata.is_dir() {
+                return Err(Error::Invalid("a folder to back up is not a folder"));
+            }
+            resolved.push(fs::canonicalize(&source.path)?);
+        }
+        for (index, path) in resolved.iter().enumerate() {
+            if resolved
+                .iter()
+                .enumerate()
+                .any(|(other, outer)| other != index && path.starts_with(outer))
+            {
+                return Err(Error::Invalid(
+                    "a folder to back up is inside another one, or chosen twice",
+                ));
+            }
+        }
+        Ok(resolved)
+    }
+
+    fn begin(&self) -> Begin {
+        let roots = self
+            .sources
+            .iter()
+            .enumerate()
+            .map(|(index, source)| Root {
+                id: match source.kind {
+                    RootKind::Profile => format!("profile-{}", index + 1),
+                    RootKind::Folder => format!("folder-{}", index + 1),
+                },
+                kind: source.kind,
+                label: source.label.clone(),
+                origin: source.path.display().to_string(),
+            })
+            .collect();
+        Begin {
+            created: self.created,
+            computer: self.computer.clone(),
+            roots,
+            documents: self.documents.iter().map(|d| d.name.clone()).collect(),
+        }
+    }
+
+    /// Writes the backup to `sink`. `progress` returns false to cancel.
+    pub fn run<S: Sink>(
+        &self,
+        sink: S,
+        protection: &Protection,
+        progress: &mut dyn FnMut(&Progress) -> bool,
+    ) -> Result<Totals> {
+        self.checked_sources()?;
+        let mut writer = BackupWriter::create(sink, protection, self.begin())?;
+        for (index, source) in self.sources.iter().enumerate() {
+            let leave_out: &dyn Fn(&[String]) -> bool = match source.kind {
+                RootKind::Profile => &profiles::leave_out,
+                RootKind::Folder => &nothing_left_out,
+            };
+            add_tree(&mut writer, index as u32, &source.path, leave_out, progress)?;
+        }
+        for document in &self.documents {
+            writer.document(&document.name, &document.bytes)?;
+        }
+        writer.finish()
+    }
+
+    /// Writes the backup as a new folder called `name` inside `parent`, and
+    /// returns that folder. If the backup fails or is cancelled, nothing is left.
+    pub fn run_to_folder(
+        &self,
+        parent: &Path,
+        name: &str,
+        protection: &Protection,
+        progress: &mut dyn FnMut(&Progress) -> bool,
+    ) -> Result<(PathBuf, Totals)> {
+        if !valid_component(name) {
+            return Err(Error::Invalid("the backup's name cannot be a folder name"));
+        }
+        let folder = parent.join(name);
+        if fs::symlink_metadata(&folder).is_ok() {
+            return Err(Error::Invalid("a backup with this name is already there"));
+        }
+        // The backup must not be written into something it is backing up.
+        let destination = fs::canonicalize(parent)?;
+        if self
+            .checked_sources()?
+            .iter()
+            .any(|source| destination.starts_with(source))
+        {
+            return Err(Error::Invalid(
+                "the destination is inside a folder that is being backed up",
+            ));
+        }
+        let partial = parent.join(format!("{name}{PARTIAL_SUFFIX}"));
+        // Left by an earlier run that was interrupted.
+        remove_parts(&partial)?;
+        fs::create_dir(&partial)?;
+        let sink = FolderSink::new(&partial, PART_BYTES);
+        let written = self
+            .run(sink, protection, progress)
+            .and_then(|totals| Ok(fs::rename(&partial, &folder).map(|()| totals)?));
+        match written {
+            Ok(totals) => Ok((folder, totals)),
+            Err(e) => {
+                let _ = remove_parts(&partial);
+                Err(e)
+            }
+        }
+    }
+}
+
+/// Removes a folder that holds only backup parts. Anything else in it is left
+/// alone and reported, because it is not ours to delete.
+fn remove_parts(folder: &Path) -> io::Result<()> {
+    let entries = match fs::read_dir(folder) {
+        Ok(entries) => entries,
+        Err(e) if e.kind() == io::ErrorKind::NotFound => return Ok(()),
+        Err(e) => return Err(e),
+    };
+    for entry in entries {
+        let entry = entry?;
+        let ours =
+            entry.file_name().to_str().is_some_and(is_part_name) && entry.file_type()?.is_file();
+        if !ours {
+            return Err(io::Error::other(format!(
+                "{} holds files that are not part of a backup",
+                folder.display()
+            )));
+        }
+        fs::remove_file(entry.path())?;
+    }
+    fs::remove_dir(folder)
+}
+
+/// Opens the backup in `folder` for reading.
+pub fn open_folder(folder: &Path, password: Option<&[u8]>) -> Result<BackupReader<FolderSource>> {
+    BackupReader::open(FolderSource::new(folder), password)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::backup::{Existing, folder_needs_password, restore, verify};
+
+    fn profile(root: &Path) -> PathBuf {
+        let profile = root.join("alice");
+        fs::create_dir_all(profile.join("Documents")).unwrap();
+        fs::create_dir_all(profile.join("AppData/Roaming/App")).unwrap();
+        fs::write(profile.join("Documents/letter.txt"), b"dear").unwrap();
+        fs::write(profile.join("AppData/Roaming/App/state.db"), b"state").unwrap();
+        fs::write(profile.join("NTUSER.DAT"), b"hive").unwrap();
+        fs::write(profile.join("ntuser.dat.LOG1"), b"log").unwrap();
+        profile
+    }
+
+    fn plan(sources: Vec<Source>, documents: &[(&str, &[u8])]) -> Plan {
+        Plan {
+            computer: "OLD-PC".into(),
+            created: 1_800_000_000,
+            sources,
+            documents: documents
+                .iter()
+                .map(|(name, bytes)| Document {
+                    name: (*name).into(),
+                    bytes: bytes.to_vec(),
+                })
+                .collect(),
+        }
+    }
+
+    fn source(kind: RootKind, label: &str, path: &Path) -> Source {
+        Source {
+            kind,
+            label: label.into(),
+            path: path.to_owned(),
+        }
+    }
+
+    #[test]
+    fn a_profile_an_extra_folder_and_documents_become_one_backup_folder() {
+        let (pc, drive, new_pc) = (
+            tempfile::tempdir().unwrap(),
+            tempfile::tempdir().unwrap(),
+            tempfile::tempdir().unwrap(),
+        );
+        let alice = profile(pc.path());
+        let photos = pc.path().join("Photos");
+        fs::create_dir(&photos).unwrap();
+        fs::write(photos.join("AppData"), b"a file that only looks special").unwrap();
+        fs::write(photos.join("NTUSER.DAT"), b"also just a file here").unwrap();
+
+        let plan = plan(
+            vec![
+                source(RootKind::Profile, "Alice", &alice),
+                source(RootKind::Folder, "Photos", &photos),
+            ],
+            &[("applications", b"[]"), ("settings", b"{}")],
+        );
+        let (folder, totals) = plan
+            .run_to_folder(
+                drive.path(),
+                "Migrasoft Backup OLD-PC",
+                &Protection::Password(b"pw"),
+                &mut |_| true,
+            )
+            .unwrap();
+        assert_eq!(folder, drive.path().join("Migrasoft Backup OLD-PC"));
+        assert_eq!((totals.files, totals.skipped), (3, 0));
+        let on_drive: Vec<_> = fs::read_dir(drive.path()).unwrap().collect();
+        assert_eq!(
+            on_drive.len(),
+            1,
+            "only the finished backup is on the drive"
+        );
+
+        assert!(folder_needs_password(&folder).unwrap());
+        assert!(matches!(
+            open_folder(&folder, None),
+            Err(Error::PasswordRequired)
+        ));
+        let mut reader = open_folder(&folder, Some(b"pw")).unwrap();
+        let begin = reader.begin().clone();
+        assert_eq!(begin.computer, "OLD-PC");
+        assert_eq!(
+            begin
+                .roots
+                .iter()
+                .map(|r| (r.id.as_str(), r.kind, r.label.as_str()))
+                .collect::<Vec<_>>(),
+            [
+                ("profile-1", RootKind::Profile, "Alice"),
+                ("folder-2", RootKind::Folder, "Photos")
+            ]
+        );
+        assert_eq!(begin.roots[0].origin, alice.display().to_string());
+
+        let mut documents = Vec::new();
+        let target = |root| Some(new_pc.path().join(["alice", "Photos"][root as usize]));
+        fs::create_dir(new_pc.path().join("alice")).unwrap();
+        fs::create_dir(new_pc.path().join("Photos")).unwrap();
+        let report = restore(
+            &mut reader,
+            &target,
+            Existing::Keep,
+            &mut |name, _| documents.push(name.to_owned()),
+            &mut |_| true,
+        )
+        .unwrap();
+        assert_eq!(report.files, 3);
+        assert_eq!(documents, ["applications", "settings"]);
+        let restored = new_pc.path().join("alice");
+        assert_eq!(
+            fs::read(restored.join("Documents/letter.txt")).unwrap(),
+            b"dear"
+        );
+        // Application data and the registry files are not part of a profile backup...
+        assert!(!restored.join("AppData").exists());
+        assert!(!restored.join("NTUSER.DAT").exists());
+        assert!(!restored.join("ntuser.dat.LOG1").exists());
+        // ...but in any other folder those names mean nothing.
+        assert!(new_pc.path().join("Photos/AppData").is_file());
+        assert!(new_pc.path().join("Photos/NTUSER.DAT").is_file());
+    }
+
+    #[test]
+    fn a_backup_without_a_password_says_so_and_opens_without_one() {
+        let (pc, drive) = (tempfile::tempdir().unwrap(), tempfile::tempdir().unwrap());
+        let alice = profile(pc.path());
+        let plan = plan(vec![source(RootKind::Profile, "Alice", &alice)], &[]);
+        let (folder, totals) = plan
+            .run_to_folder(drive.path(), "Open", &Protection::None, &mut |_| true)
+            .unwrap();
+        assert!(!folder_needs_password(&folder).unwrap());
+        assert_eq!(
+            verify(&mut open_folder(&folder, None).unwrap()).unwrap(),
+            totals
+        );
+    }
+
+    #[test]
+    fn a_cancelled_or_failed_backup_leaves_nothing_on_the_drive() {
+        let (pc, drive) = (tempfile::tempdir().unwrap(), tempfile::tempdir().unwrap());
+        let alice = profile(pc.path());
+        let plan = plan(vec![source(RootKind::Profile, "Alice", &alice)], &[]);
+        let cancelled =
+            plan.run_to_folder(drive.path(), "Backup", &Protection::None, &mut |_| false);
+        assert!(matches!(cancelled, Err(Error::Cancelled)));
+        assert_eq!(fs::read_dir(drive.path()).unwrap().count(), 0);
+
+        // The same name can then be used again.
+        plan.run_to_folder(drive.path(), "Backup", &Protection::None, &mut |_| true)
+            .unwrap();
+    }
+
+    #[test]
+    fn an_existing_backup_is_never_overwritten() {
+        let (pc, drive) = (tempfile::tempdir().unwrap(), tempfile::tempdir().unwrap());
+        let alice = profile(pc.path());
+        let plan = plan(vec![source(RootKind::Profile, "Alice", &alice)], &[]);
+        plan.run_to_folder(drive.path(), "Backup", &Protection::None, &mut |_| true)
+            .unwrap();
+        let again = plan.run_to_folder(drive.path(), "Backup", &Protection::None, &mut |_| true);
+        assert!(matches!(again, Err(Error::Invalid(_))));
+        verify(&mut open_folder(&drive.path().join("Backup"), None).unwrap()).unwrap();
+    }
+
+    #[test]
+    fn leftovers_of_an_interrupted_backup_are_cleared_but_other_files_are_not_touched() {
+        let (pc, drive) = (tempfile::tempdir().unwrap(), tempfile::tempdir().unwrap());
+        let alice = profile(pc.path());
+        let plan = plan(vec![source(RootKind::Profile, "Alice", &alice)], &[]);
+        let partial = drive.path().join("Backup.partial");
+        fs::create_dir(&partial).unwrap();
+        fs::write(partial.join("backup-0001.msb"), b"half a backup").unwrap();
+        plan.run_to_folder(drive.path(), "Backup", &Protection::None, &mut |_| true)
+            .unwrap();
+        assert!(!partial.exists());
+
+        let partial = drive.path().join("Other.partial");
+        fs::create_dir(&partial).unwrap();
+        fs::write(partial.join("holiday.jpg"), b"not ours").unwrap();
+        let refused = plan.run_to_folder(drive.path(), "Other", &Protection::None, &mut |_| true);
+        assert!(matches!(refused, Err(Error::Io(_))));
+        assert_eq!(fs::read(partial.join("holiday.jpg")).unwrap(), b"not ours");
+    }
+
+    #[test]
+    fn choices_that_cannot_work_are_refused_before_anything_is_written() {
+        let (pc, drive) = (tempfile::tempdir().unwrap(), tempfile::tempdir().unwrap());
+        let alice = profile(pc.path());
+        let run = |plan: Plan, parent: &Path, name: &str| {
+            let result = plan.run_to_folder(parent, name, &Protection::None, &mut |_| true);
+            assert_eq!(fs::read_dir(drive.path()).unwrap().count(), 0);
+            result
+        };
+        let alice_source = || source(RootKind::Profile, "Alice", &alice);
+
+        let nothing = run(plan(vec![], &[]), drive.path(), "Backup");
+        assert!(matches!(nothing, Err(Error::Invalid(_))));
+
+        let nested = vec![
+            alice_source(),
+            source(RootKind::Folder, "Docs", &alice.join("Documents")),
+        ];
+        assert!(matches!(
+            run(plan(nested, &[]), drive.path(), "Backup"),
+            Err(Error::Invalid(_))
+        ));
+
+        let twice = vec![alice_source(), alice_source()];
+        assert!(matches!(
+            run(plan(twice, &[]), drive.path(), "Backup"),
+            Err(Error::Invalid(_))
+        ));
+
+        let file = vec![source(RootKind::Folder, "File", &alice.join("NTUSER.DAT"))];
+        assert!(matches!(
+            run(plan(file, &[]), drive.path(), "Backup"),
+            Err(Error::Invalid(_))
+        ));
+
+        let missing = vec![source(RootKind::Folder, "Gone", &pc.path().join("gone"))];
+        assert!(matches!(
+            run(plan(missing, &[]), drive.path(), "Backup"),
+            Err(Error::Io(_))
+        ));
+
+        let relative = vec![source(RootKind::Folder, "Relative", Path::new("Documents"))];
+        assert!(matches!(
+            run(plan(relative, &[]), drive.path(), "Backup"),
+            Err(Error::Invalid(_))
+        ));
+
+        let bad_name = run(plan(vec![alice_source()], &[]), drive.path(), "a/b");
+        assert!(matches!(bad_name, Err(Error::Invalid(_))));
+
+        // Writing the backup into the profile it is backing up would never end.
+        let inside = plan(vec![alice_source()], &[]).run_to_folder(
+            &alice.join("Documents"),
+            "Backup",
+            &Protection::None,
+            &mut |_| true,
+        );
+        assert!(matches!(inside, Err(Error::Invalid(_))));
+        assert!(!alice.join("Documents/Backup").exists());
+        assert!(!alice.join("Documents/Backup.partial").exists());
+    }
+}

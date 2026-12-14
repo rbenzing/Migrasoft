@@ -19,7 +19,7 @@ The owner reviewed the app and reset its scope; [PRODUCT.md](PRODUCT.md) is the 
 |---|---|
 | 1. Format the Rust code with rustfmt and check it in CI | Done |
 | 2. New backup engine: one stream, split into parts, compressed, encrypted | Done: `crates/migrasoft-core/src/backup/`, 31 tests |
-| 3. Profiles and extra folders: list accounts, what to leave out, files in use, administrator prompt | Not started |
+| 3. Profiles and extra folders: list accounts, what to leave out, files in use, administrator prompt | Partly done: `profiles.rs`, `job.rs`, `migrasoft-winfs/src/elevate.rs`. Files in use are skipped and listed; reading them from a snapshot is not wired in |
 | 4. Applications: data to carry and a reinstall list | Not started |
 | 5. Windows settings carried in the same backup | Not started |
 | 6. The wizard, replacing the current 18 screens | Not started |
@@ -32,6 +32,13 @@ The owner reviewed the app and reset its scope; [PRODUCT.md](PRODUCT.md) is the 
 - `stream.rs`: blocks of up to 1 MiB, compressed with Zstandard when that helps and sealed with AES-256-GCM using the STREAM construction (one key per backup, the block number and a last-block flag in the nonce), so blocks cannot be reordered, dropped or cut off unnoticed. Part files are 2 GiB by default so FAT32 drives work. With a password the key comes from Argon2id; without one a random key is stored in the header, which detects damage but protects nothing, and the interface must say so.
 - `record.rs`: directories, files and named documents (for the application list and settings). A file is stored as it is read and closed with its size and BLAKE3 digest; one that stops being readable is closed as abandoned and the backup goes on.
 - `tree.rs`: walks a folder into a backup and restores one. Links and junctions are never followed and online-only files are never downloaded; both are listed as skipped. Restore writes under a temporary name and renames into place after the digest check, and refuses to write through a link.
+
+**Profiles and the backup job (step 3).**
+
+- `profiles.rs` lists the accounts that have a profile folder, the signed-in user first. A profile backup leaves out `AppData`, which the applications step carries for the applications the user chooses, and `NTUSER.DAT` with the files beside it, which are the account's registry: locked by Windows and not transferable to another account. The hidden system junctions Windows keeps in every profile for old programs ("My Documents", "Application Data") are left out without being listed.
+- `job.rs` turns a selection of profiles, other folders and documents into one backup. On a drive it is a folder written under a temporary name and renamed when complete, so a folder with a backup's name always holds a whole backup; a failed or cancelled run removes its own parts and nothing else. It refuses a folder chosen twice or inside another, a destination inside a folder being backed up, and a name already in use.
+- `elevate.rs` restarts the app with administrator rights through the Windows consent prompt, for when another user's profile is chosen. This is the simplest design that asks only when needed: no secret passes between the two copies. Its cost is that the interface itself then runs elevated for that session; it loads only its own bundled files. The argument quoting is checked against Windows' own parser; the prompt itself cannot be tested automatically.
+- Open: a file that another program holds open is skipped and listed. Reading such files from a Windows snapshot needs administrator rights and is not wired into the new engine yet, so for now the wizard should tell the user to close their applications first. There is no free-space check before a backup starts; a full drive ends the backup with an error and removes the partial folder.
 
 Checked by test: round trips with and without a password; wrong and missing passwords told apart from damage; any changed byte, swapped blocks, a missing part, a part from another backup and a stream cut short are all detected; 60,000 files in one backup; forged backups that name paths outside their roots or lie about counts and digests are refused; keep or replace existing files; cancelling.
 

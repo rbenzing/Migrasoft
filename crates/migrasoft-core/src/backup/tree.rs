@@ -63,6 +63,7 @@ pub struct RestoreReport {
 mod attributes {
     use std::{fs::Metadata, os::windows::fs::MetadataExt};
     const HIDDEN: u32 = 0x2;
+    const SYSTEM: u32 = 0x4;
     const REPARSE_POINT: u32 = 0x400;
     const OFFLINE: u32 = 0x1000;
     const RECALL_ON_OPEN: u32 = 0x4_0000;
@@ -74,6 +75,12 @@ mod attributes {
     /// Symbolic links, junctions and every other reparse point.
     pub fn link(m: &Metadata) -> bool {
         m.file_attributes() & REPARSE_POINT != 0
+    }
+    /// A hidden system junction such as "My Documents" or "Application Data", which
+    /// Windows keeps in every profile for old programs. It holds no data of its own.
+    pub fn compatibility_junction(m: &Metadata) -> bool {
+        let all = HIDDEN | SYSTEM | REPARSE_POINT;
+        m.file_attributes() & all == all
     }
     /// A cloud file whose data is not on this PC. Reading it would download it.
     pub fn online_only(m: &Metadata) -> bool {
@@ -89,6 +96,9 @@ mod attributes {
     }
     pub fn link(m: &Metadata) -> bool {
         m.file_type().is_symlink()
+    }
+    pub fn compatibility_junction(_: &Metadata) -> bool {
+        false
     }
     pub fn online_only(_: &Metadata) -> bool {
         false
@@ -153,7 +163,7 @@ pub fn add_tree<S: Sink>(
                 continue;
             }
             match add_one(writer, root, &child, &child_path, progress)? {
-                Outcome::Stored => {}
+                Outcome::Stored | Outcome::LeftOut => {}
                 Outcome::Folder => folders.push((child, child_path)),
                 Outcome::Skipped(reason) => skip(writer, root, &child_path, &reason),
             }
@@ -166,6 +176,8 @@ pub fn add_tree<S: Sink>(
 
 enum Outcome {
     Stored,
+    /// Deliberately not carried, and not worth telling the user about.
+    LeftOut,
     Folder,
     Skipped(String),
 }
@@ -186,6 +198,9 @@ fn add_one<S: Sink>(
         Ok(m) => m,
         Err(e) => return skipped(&e.to_string()),
     };
+    if attributes::compatibility_junction(&metadata) {
+        return Ok(Outcome::LeftOut);
+    }
     if attributes::link(&metadata) {
         return skipped("a link or junction (not followed)");
     }

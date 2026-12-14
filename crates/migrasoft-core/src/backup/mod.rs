@@ -17,10 +17,11 @@ mod tree;
 
 pub use record::{
     BackupReader, BackupWriter, Begin, Entry, EntryKind, FileRead, Item, MAX_DOCUMENT, Root,
-    Skipped, Stored, Totals,
+    RootKind, Skipped, Stored, Totals,
 };
 pub use stream::{
     FolderSink, FolderSource, PART_BYTES, Protection, Sink, Source, StreamSink, StreamSource,
+    folder_needs_password, is_part_name,
 };
 pub use tree::{Existing, Progress, RestoreReport, add_tree, restore, verify};
 

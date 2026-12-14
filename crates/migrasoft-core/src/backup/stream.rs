@@ -90,6 +90,25 @@ fn part_name(index: u32) -> String {
     format!("backup-{:04}.msb", index + 1)
 }
 
+/// True for the name of a part file, as written by [`FolderSink`].
+pub fn is_part_name(name: &str) -> bool {
+    name.strip_prefix("backup-")
+        .and_then(|rest| rest.strip_suffix(".msb"))
+        .is_some_and(|digits| digits.len() >= 4 && digits.bytes().all(|b| b.is_ascii_digit()))
+}
+
+/// Whether the backup in `folder` asks for a password, without opening it.
+pub fn folder_needs_password(folder: &Path) -> Result<bool> {
+    let header = FolderSource::new(folder).header()?;
+    if &header[..4] != MAGIC {
+        return Err(Error::Damaged("not a Migrasoft backup"));
+    }
+    if u16::from_be_bytes([header[4], header[5]]) != VERSION {
+        return Err(Error::Unsupported);
+    }
+    Ok(header[6] & FLAG_PASSWORD != 0)
+}
+
 fn with_part(header: &[u8; HEADER_LEN], index: u32) -> [u8; HEADER_LEN] {
     let mut h = *header;
     h[IDENTITY_LEN..].copy_from_slice(&index.to_be_bytes());

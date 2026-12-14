@@ -41,14 +41,27 @@ const MAX_DEPTH: usize = 512;
 /// How many skipped items are listed by name. All of them are counted.
 pub const MAX_SKIPPED_LISTED: usize = 2000;
 
+/// What a top-level folder in the backup is.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "lowercase")]
+pub enum RootKind {
+    /// A Windows user profile.
+    Profile,
+    /// Any other folder the user chose.
+    Folder,
+}
+
 /// A top-level folder in the backup, such as one user profile.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct Root {
     /// Short name used inside the backup. A valid file name.
     pub id: String,
+    pub kind: RootKind,
     /// What the user sees, such as the account name.
     pub label: String,
+    /// Where the folder was on the PC it came from.
+    pub origin: String,
 }
 
 /// What a backup says about itself before any data.
@@ -130,7 +143,10 @@ fn valid_begin(begin: &Begin) -> bool {
         && begin.roots.len() <= MAX_ROOTS
         && begin.documents.len() <= MAX_DOCUMENTS
         && unique_names(begin.roots.iter().map(|r| &r.id))
-        && begin.roots.iter().all(|r| r.label.len() <= 256)
+        && begin
+            .roots
+            .iter()
+            .all(|r| r.label.len() <= 256 && r.origin.len() <= 2048)
         && unique_names(begin.documents.iter())
 }
 
@@ -464,7 +480,9 @@ pub(super) mod tests {
                 .iter()
                 .map(|id| Root {
                     id: (*id).into(),
+                    kind: RootKind::Profile,
                     label: format!("{id} label"),
+                    origin: format!("C:\\Users\\{id}"),
                 })
                 .collect(),
             documents: documents.iter().map(|d| (*d).into()).collect(),
