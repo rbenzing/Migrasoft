@@ -302,7 +302,7 @@ legend + * {
 
 .target .into {
   display: grid;
-  grid-template-columns: auto minmax(0, 1fr);
+  grid-template-columns: auto minmax(0, 1fr) auto;
   align-items: center;
   gap: var(--space-3);
   margin: 0 var(--space-1) var(--space-2) calc(16px + var(--space-3) + var(--space-1));
@@ -387,6 +387,10 @@ select {
 :focus-visible {
   outline: 2px solid var(--focus);
   outline-offset: 2px;
+}
+
+.target .into select {
+  grid-column: 2 / -1;
 }
 
 .fields {

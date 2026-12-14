@@ -27,6 +27,10 @@ export interface Scenario {
   alreadyRunning?: boolean;
   /** Applying the settings on restore wrote nothing, for this reason. */
   settingsNotApplied?: string;
+  /** The folder chosen in the Windows folder picker, or null if the user cancels it. */
+  picked?: string | null;
+  /** The restore's report cannot be written to the desktop. */
+  reportNotSaved?: boolean;
 }
 
 /**
@@ -150,6 +154,11 @@ export async function openWithMockIpc(page: Page, scenario: Scenario = {}) {
         case 'wizard_start_restore':
           started = Date.now(); restoring = true; cancelled = false; waitingSince = 0;
           return null;
+        case 'wizard_choose_folder':
+          return scenario.picked === undefined ? 'D:\\Photos' : scenario.picked;
+        case 'wizard_save_report':
+          if (scenario.reportNotSaved) throw 'Access is denied.';
+          return 'C:\\Users\\Ann\\Desktop\\Migrasoft restore report.txt';
         case 'wizard_cancel':
           // While a backup is being checked, stopping skips the check and keeps the backup.
           if (checkingNow()) skippedCheck = true;

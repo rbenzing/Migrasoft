@@ -148,14 +148,14 @@ Until the app has been validated on real hardware, try it only in a disposable W
 On the old PC:
 
 1. Close your other applications, or start Migrasoft as administrator. Otherwise a file that is open in another program is skipped.
-2. Choose **Back up this PC**, then the profiles and any other folders, the applications, and whether to carry your Windows settings.
+2. Choose **Back up this PC**, then the profiles and any other folders (type a path or use **Browse**), the applications, and whether to carry your Windows settings.
 3. Choose a drive and a password, and start. The backup is one folder on the drive, named after the PC and the date. Or choose **Another PC** and type the code the new PC shows.
 
 On the new PC:
 
 1. Install the applications you need, sign in, and plug in the drive.
 2. Choose **Restore to this PC**, open the backup (or choose **Receive from another PC** and read out the code), and choose what to put back and where.
-3. Read the result: what was restored, which settings to set by hand, and which applications to install again.
+3. Read the result: what was restored, which settings to set by hand, and which applications to install again. The same is saved as `Migrasoft restore report.txt` on your desktop.
 
 ## 🧪 Testing
 

@@ -492,6 +492,91 @@ test.describe('restore', () => {
   });
 });
 
+test.describe('the Windows folder picker', () => {
+  test('Browse adds the folder chosen to the backup', async ({ page }) => {
+    await openWithMockIpc(page);
+    await page.getByRole('button', { name: 'Back up this PC' }).click();
+    await page.getByRole('button', { name: 'Browse for a folder to back up' }).click();
+    await expect(page.getByRole('button', { name: 'Remove D:\\Photos' })).toBeVisible();
+    // Chosen a second time, it is still there once.
+    await page.getByRole('button', { name: 'Browse for a folder to back up' }).click();
+    await expect(page.getByRole('button', { name: 'Remove D:\\Photos' })).toHaveCount(1);
+  });
+
+  test('cancelling the folder picker changes nothing', async ({ page }) => {
+    await openWithMockIpc(page, { picked: null });
+    await page.getByRole('button', { name: 'Back up this PC' }).click();
+    await page.getByRole('button', { name: 'Browse for a folder to back up' }).click();
+    await expect(page.getByRole('button', { name: 'Browse for a folder to back up' })).toBeEnabled();
+    await expect(page.getByRole('button', { name: /^Remove / })).toHaveCount(0);
+  });
+
+  test('Browse chooses the backup to open and where a folder is put back', async ({ page }) => {
+    const picked = 'F:\\Old\\Migrasoft Backup OLD-PC 2026-11-30';
+    await openWithMockIpc(page, { picked });
+    await page.getByRole('button', { name: 'Restore to this PC' }).click();
+    await page.getByRole('button', { name: 'Browse for the backup' }).click();
+    await expect(page.getByLabel('Backup folder')).toHaveValue(picked);
+    await page.getByRole('button', { name: 'Open backup' }).click();
+    expect((await lastCall(page, 'wizard_open_backup')).folder).toBe(picked);
+
+    // A profile goes into a profile of this PC, so only the folder can be browsed for.
+    await expect(page.getByRole('button', { name: /^Browse for/ })).toHaveCount(1);
+    await page.getByRole('button', { name: 'Browse for where to put Projects' }).click();
+    await expect(page.getByLabel('Put into').nth(1)).toHaveValue(picked);
+  });
+});
+
+test.describe('the report of a restore', () => {
+  const restore = async (page: Page) => {
+    await page.getByRole('button', { name: 'Restore to this PC' }).click();
+    await page.getByRole('textbox', { name: 'Password' }).fill('correct horse');
+    await page.getByRole('button', { name: 'Open backup' }).click();
+    await page.getByRole('button', { name: 'Start restore' }).click();
+    await expect(page.getByRole('heading', { name: 'The restore is complete' })).toBeVisible();
+  };
+
+  test('is saved on the desktop once, with everything the screen says', async ({ page }) => {
+    await openWithMockIpc(page);
+    await restore(page);
+    await expect(page.getByText('Saved as C:\\Users\\Ann\\Desktop\\Migrasoft restore report.txt')).toBeVisible();
+    const saves = await page.evaluate(() =>
+      (window as any).__calls.filter((call: { cmd: string }) => call.cmd === 'wizard_save_report').length);
+    expect(saves).toBe(1);
+    const lines: string[] = (await lastCall(page, 'wizard_save_report')).report.split('\n');
+    // The second line is the day the restore was made.
+    expect(lines[1]).toMatch(/^[A-Z][a-z]+ \d{1,2}, \d{4}$/);
+    expect([lines[0], ...lines.slice(2)]).toEqual([
+      'Migrasoft restore report',
+      '',
+      'Backup of OLD-PC, made December 14, 2026.',
+      '',
+      'Restored: 48,100 files, 57.2 GB',
+      'Left as they were: 111 files already on this PC',
+      'Windows settings: 1 setting changed. Some take effect after you sign out.',
+      '',
+      'Applications to install again',
+      '- Slack 4.41 (its data is in place)',
+      '- Contoso Accounting 9.2 (no data was carried)',
+      '',
+      'Settings to set by hand',
+      '- Start layout (old PC: 2)',
+      '',
+      '1 item was not restored',
+      '- Ann\\Desktop\\notes.txt: Access is denied.',
+      '',
+      '2 items were skipped when the backup was made, so they are not in it.',
+      '',
+    ]);
+  });
+
+  test('that cannot be saved says so and why', async ({ page }) => {
+    await openWithMockIpc(page, { reportNotSaved: true });
+    await restore(page);
+    await expect(page.getByText('Could not be saved. Access is denied.')).toBeVisible();
+  });
+});
+
 /** What a window of this size does to the screen it shows. */
 async function layout(page: Page) {
   return page.evaluate(() => {

@@ -196,6 +196,10 @@ export const api = {
     invoke<void>('wizard_start_send', { request, address, code }),
   startReceive: () => invoke<void>('wizard_start_receive'),
   continueReceive: (request: ReceiveRequest) => invoke<void>('wizard_continue_receive', { request }),
+  /** Opens the Windows folder picker. Nothing if the user cancels. */
+  chooseFolder: () => invoke<string | null>('wizard_choose_folder'),
+  /** Saves the finished restore's report on the desktop, once, and returns the file. */
+  saveReport: (report: string) => invoke<string>('wizard_save_report', { report }),
 };
 
 /** A native command's failure as text for the user. */

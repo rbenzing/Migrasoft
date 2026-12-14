@@ -5,7 +5,7 @@ import {
   type Application, type ApplicationList, type BackupDone, type Drive, type FoundPc, type Overview,
   type SettingRow,
 } from './api';
-import { Fact, Note, Problem, Running, SkippedList, Step, Steps, useJob, useLoaded } from './common';
+import { Browse, Fact, Note, Problem, Running, SkippedList, Step, Steps, useJob, useLoaded } from './common';
 
 const STEPS = ['Profiles', 'Applications', 'Settings', 'Destination', 'Back up'];
 /** The shortest password a backup may be protected with; the app refuses a shorter one. */
@@ -259,9 +259,11 @@ function ProfilesStep(props: {
   const others = overview.profiles.some(p => !p.current);
   const toggle = (path: string, on: boolean) =>
     set({ profiles: on ? [...choices.profiles, path] : choices.profiles.filter(p => p !== path) });
-  const add = () => {
-    const path = folder.trim();
+  const addFolder = (path: string) => {
     if (path && !choices.folders.includes(path)) set({ folders: [...choices.folders, path] });
+  };
+  const add = () => {
+    addFolder(folder.trim());
     setFolder('');
   };
   const elevate = async () => {
@@ -329,6 +331,7 @@ function ProfilesStep(props: {
               onKeyDown={e => e.key === 'Enter' && add()}
             />
           </label>
+          <Browse what="a folder to back up" onPick={addFolder} onProblem={setProblem} />
           <button onClick={add} disabled={!folder.trim()}>
             Add folder
           </button>

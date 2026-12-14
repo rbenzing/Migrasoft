@@ -32,6 +32,8 @@ fn main() {
         std::process::exit(2);
     }
     tauri::Builder::default()
+        // The Windows folder picker, which only the app's own commands open.
+        .plugin(tauri_plugin_dialog::init())
         .invoke_handler(tauri::generate_handler![
             wizard::wizard_overview,
             wizard::wizard_applications,
@@ -47,6 +49,8 @@ fn main() {
             wizard::wizard_find_backups,
             wizard::wizard_open_backup,
             wizard::wizard_start_restore,
+            wizard::wizard_save_report,
+            wizard::wizard_choose_folder,
             wizard::wizard_restart_as_administrator
         ])
         .run(tauri::generate_context!())

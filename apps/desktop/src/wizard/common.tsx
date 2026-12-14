@@ -25,6 +25,32 @@ export function Step(props: {
   );
 }
 
+/** Opens the Windows folder picker and hands over the folder chosen, if one was. */
+export function Browse(props: {
+  /** What is being looked for, to tell one Browse button from another. */
+  what: string;
+  onPick: (folder: string) => void;
+  onProblem: (problem: string) => void;
+}) {
+  const [open, setOpen] = useState(false);
+  const browse = async () => {
+    setOpen(true);
+    try {
+      const folder = await api.chooseFolder();
+      if (folder) props.onPick(folder);
+    } catch (failed) {
+      props.onProblem(message(failed));
+    } finally {
+      setOpen(false);
+    }
+  };
+  return (
+    <button aria-label={`Browse for ${props.what}`} disabled={open} onClick={browse}>
+      Browse
+    </button>
+  );
+}
+
 /** Where the user is in the wizard. */
 export function Steps(props: { names: string[]; current: number }) {
   return (

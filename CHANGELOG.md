@@ -7,6 +7,7 @@
 - Read files that are in use from a Windows snapshot when the app has administrator rights, which it asks for only when another user's profile is chosen.
 - Count what a backup will carry before it starts, refuse one that will not fit on the drive, and show a percentage while it runs.
 - Read a backup back from the drive after writing it and check every file, unless the user skips the check.
+- Choose folders in the Windows folder picker, and save a restore's result as a text file on the desktop.
 - Remove everything outside that scope: repositories, generations, incremental backup, retention, repair, permission capture, and the installer, developer-export, WSL, Docker, Git and Hyper-V workflows.
 
 ## 0.10.73 — Sidebar interface, dependency upgrades and a versioned installer

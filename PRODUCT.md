@@ -42,6 +42,9 @@ All confirmed by the owner on 2026-12-14.
 
 - **Direct transfer** works over a USB transfer cable, a USB-C cable, or the same Wi-Fi or Ethernet network. The new PC shows a short code; typing it on the old PC starts the transfer.
 - **Password** is optional and on by default. With a password the backup is encrypted. Without one it is readable by anyone who has the drive, and the app says so.
+- **Application data** from the old PC is put back over what a freshly installed application made for itself, by default; the restore screen has a checkbox to turn that off. The user's own files follow "keep" or "replace".
+- **Folders are chosen** in the Windows folder picker, with a Browse button beside every path field. A path can still be typed.
+- **A restore leaves a report** on the signed-in user's desktop, as a text file: what was restored, the applications to install again, the settings to set by hand and anything that was skipped. It is written without asking, and never over an earlier report.
 - **Administrator rights** are requested only when needed: when a profile other than the signed-in user's is selected. The app starts without them.
 - **Out-of-scope features are deleted**, not hidden: incremental backups, generations, retention, audit and compare, Git, Docker, SQLite, WSL, Hyper-V, MSI installation and the permission laboratories.
 
@@ -50,7 +53,7 @@ All confirmed by the owner on 2026-12-14.
 - Windows 11 x64, as a Tauri desktop application with a React interface.
 - Installed programs cannot be copied reliably between PCs. Migrasoft saves an application's data and lists what to reinstall; it does not move the program itself.
 - How the backup is stored is an implementation detail. The words "repository", "generation" and "chunk" do not appear in the interface.
-- The window is 1280×800 by default, and from 1120×720 up the page does not scroll. *(Owner, 2026-12-13.)* The owner set 1120×720 as the smallest window. That does not fit a 1080p laptop at 150% scaling, which has about 1280×640 for a window, so the buttons were below the screen. The window can now be made as small as 960×600, and below 1120×720 a step's body scrolls while its buttons stay in sight. *(Changed 2026-12-14 to fix that; for the owner to confirm.)*
+- The window is 1280×800 by default and never opens larger than the screen. It can be made as small as 960×600, so that it fits a 1080p laptop at 150% scaling. From 1120×720 up the page does not scroll; below that a step's body scrolls while its buttons stay in sight. *(Owner, 2026-12-14, replacing the 1120×720 minimum of 2026-12-13.)*
 - Direct transfer uses the network, so a cable works when Windows shows it as a network connection: a USB transfer cable with its driver, a Thunderbolt or USB4 cable between two PCs, or Ethernet. An ordinary USB-C cable between two PCs does not make one. *(Found in testing, 2026-12-14; the owner has not yet ruled on it.)*
 - Native Windows behavior has not yet been validated on real hardware. The product is pre-release and says so.
 - Undecided: brand assets beyond the "Migrasoft" wordmark, and clearance of the name.

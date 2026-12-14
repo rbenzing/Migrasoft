@@ -8,6 +8,7 @@ publish = false
 tauri-build = { version = "2", features = [] }
 [dependencies]
 tauri = { version = "2", features = [] }
+tauri-plugin-dialog = "2"
 migrasoft-core = { path = "../../../crates/migrasoft-core" }
 serde = { version = "1", features = ["derive"] }
 zeroize = "1.8"

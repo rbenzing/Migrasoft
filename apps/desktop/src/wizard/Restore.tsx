@@ -4,7 +4,7 @@ import {
   api, count, message, size,
   type BackupInfo, type CarriedSettings, type Found, type Overview, type RestoreDone,
 } from './api';
-import { Fact, Note, Problem, Running, SkippedList, Step, Steps, useJob, useLoaded } from './common';
+import { Browse, Fact, Note, Problem, Running, SkippedList, Step, Steps, useJob, useLoaded } from './common';
 
 const STEPS = ['Backup', 'Contents', 'Restore'];
 const RECEIVE_STEPS = ['Connect', 'Contents', 'Restore'];
@@ -46,7 +46,7 @@ export function Restore(props: { overview: Overview; onExit: () => void }) {
           }}
         />
       )}
-      {opened && started && <RestoreRun roots={opened.info.roots.map(r => r.label)} onExit={props.onExit} />}
+      {opened && started && <RestoreRun info={opened.info} onExit={props.onExit} />}
     </>
   );
 }
@@ -110,7 +110,7 @@ function Receive(props: { overview: Overview; onExit: () => void }) {
     );
   } else if (chosen || (status && status.state !== 'running')) {
     step = 2;
-    page = <RestoreRun fromPc roots={status?.incoming?.roots.map(r => r.label) ?? []} onExit={props.onExit} />;
+    page = <RestoreRun fromPc info={status?.incoming ?? null} onExit={props.onExit} />;
   } else {
     const waiting = status?.receiving;
     page = (
@@ -233,10 +233,13 @@ function ChooseBackup(props: {
         <fieldset className="panel">
           <legend>Open</legend>
           <div className="fields">
-            <label>
-              Backup folder
-              <input value={folder} placeholder="E:\Migrasoft Backup OLD-PC 2026-12-14" onChange={e => setFolder(e.target.value)} />
-            </label>
+            <div className="add-row">
+              <label className="grow field">
+                Backup folder
+                <input value={folder} placeholder="E:\Migrasoft Backup OLD-PC 2026-12-14" onChange={e => setFolder(e.target.value)} />
+              </label>
+              <Browse what="the backup" onPick={setFolder} onProblem={setProblem} />
+            </div>
             {needsPassword && (
               <label>
                 Password
@@ -320,7 +323,7 @@ function Contents(props: {
   return (
     <Step
       title="What should be put back?"
-      lead={`Backup of ${info.computer}, made ${new Date(info.created * 1000).toLocaleDateString('en-US', { dateStyle: 'long' })}.`}
+      lead={`Backup of ${info.computer}, made ${longDate(info.created * 1000)}.`}
       actions={<>
         <button onClick={props.onBack}>{props.backLabel ?? 'Back'}</button>
         <button className="primary" disabled={!anything} onClick={start}>
@@ -354,8 +357,8 @@ function Contents(props: {
                     </span>
                   </label>
                   {on && (
-                    <label className="into" htmlFor={id}>
-                      Put into
+                    <div className="into">
+                      <label htmlFor={id}>Put into</label>
                       {root.kind === 'profile' ? (
                         <select id={id} value={targets[index] ?? ''} onChange={e => setTarget(index, e.target.value)}>
                           {allowed.map(profile => (
@@ -366,9 +369,16 @@ function Contents(props: {
                           ))}
                         </select>
                       ) : (
-                        <input id={id} value={targets[index] ?? ''} onChange={e => setTarget(index, e.target.value)} />
+                        <>
+                          <input id={id} value={targets[index] ?? ''} onChange={e => setTarget(index, e.target.value)} />
+                          <Browse
+                            what={`where to put ${root.label}`}
+                            onPick={folder => setTarget(index, folder)}
+                            onProblem={setProblem}
+                          />
+                        </>
                       )}
-                    </label>
+                    </div>
                   )}
                 </li>
               );
@@ -436,7 +446,7 @@ function Contents(props: {
   );
 }
 
-function RestoreRun(props: { roots: string[]; fromPc?: boolean; onExit: () => void }) {
+function RestoreRun(props: { info: BackupInfo | null; fromPc?: boolean; onExit: () => void }) {
   const status = useJob(true);
   const [cancelling, setCancelling] = useState(false);
   if (!status || status.state === 'running') {
@@ -464,7 +474,7 @@ function RestoreRun(props: { roots: string[]; fromPc?: boolean; onExit: () => vo
   if (status.state === 'done' && status.restore) {
     return (
       <Step title="The restore is complete" actions={done}>
-        <RestoreResult result={status.restore} roots={props.roots} />
+        <RestoreResult result={status.restore} info={props.info} />
       </Step>
     );
   }
@@ -495,29 +505,85 @@ function settingsSummary(settings: CarriedSettings): string {
   }
 }
 
-function RestoreResult(props: { result: RestoreDone; roots: string[] }) {
-  const { report, settings, settings_error: settingsError, reinstall, applications_listed: listed } = props.result;
+const longDate = (when: Date | number) => new Date(when).toLocaleDateString('en-US', { dateStyle: 'long' });
+
+/** What a finished restore did, in the words the screen and the saved report share. */
+function restoreFacts(result: RestoreDone): [label: string, value: string][] {
+  const { report, settings, settings_error: settingsError } = result;
+  const facts: [string, string][] = [['Restored', `${count(report.files, 'file', 'files')}, ${size(report.bytes)}`]];
+  if (report.kept > 0) facts.push(['Left as they were', `${count(report.kept, 'file', 'files')} already on this PC`]);
+  if (settings) facts.push(['Windows settings', settingsSummary(settings)]);
+  if (settingsError) facts.push(['Windows settings', `Not applied. ${settingsError}`]);
+  return facts;
+}
+
+function nothingToInstall(listed: boolean): string {
+  return listed
+    ? "Every application in the backup's list is already installed here."
+    : 'This backup has no list of applications.';
+}
+
+function skippedAtBackup(skipped: number): string {
+  return `${count(skipped, 'item was', 'items were')} skipped when the backup was made, so ${skipped === 1 ? 'it is' : 'they are'} not in it.`;
+}
+
+/** The result as plain text, for the file that outlives the window. */
+function reportText(result: RestoreDone, info: BackupInfo | null): string {
+  const { report, settings, reinstall, applications_listed: listed } = result;
+  const lines = ['Migrasoft restore report', longDate(Date.now()), ''];
+  if (info) lines.push(`Backup of ${info.computer}, made ${longDate(info.created * 1000)}.`, '');
+  for (const [label, value] of restoreFacts(result)) lines.push(`${label}: ${value}`);
+  lines.push('', 'Applications to install again');
+  if (reinstall.length === 0) lines.push(nothingToInstall(listed));
+  for (const app of reinstall) {
+    lines.push(`- ${app.name} ${app.version} (${app.data.length > 0 ? 'its data is in place' : 'no data was carried'})`);
+  }
   const byHand = settings?.by_hand ?? [];
+  if (byHand.length > 0) {
+    lines.push('', 'Settings to set by hand');
+    for (const item of byHand) lines.push(`- ${item.label} (old PC: ${item.value})`);
+  }
+  if (report.skipped > 0) {
+    lines.push('', `${count(report.skipped, 'item was', 'items were')} not restored`);
+    for (const item of report.skipped_listed) {
+      const root = info?.roots[item.root]?.label;
+      lines.push(`- ${root ? `${root}\\` : ''}${item.path}: ${item.reason}`);
+    }
+    if (report.skipped > report.skipped_listed.length) {
+      lines.push(`The first ${report.skipped_listed.length.toLocaleString('en-US')} are listed.`);
+    }
+  }
+  if (report.backup.skipped > 0) lines.push('', skippedAtBackup(report.backup.skipped));
+  return lines.join('\n') + '\n';
+}
+
+function RestoreResult(props: { result: RestoreDone; info: BackupInfo | null }) {
+  const { report, settings, reinstall, applications_listed: listed } = props.result;
+  const byHand = settings?.by_hand ?? [];
+  const roots = props.info?.roots.map(root => root.label) ?? [];
+  // The result is gone when the window closes, so it is saved where the user
+  // will find it: once, even when React runs effects twice in development.
+  const [saved, setSaved] = useState('');
+  const asked = useRef(false);
+  useEffect(() => {
+    if (asked.current) return;
+    asked.current = true;
+    api.saveReport(reportText(props.result, props.info)).then(
+      file => setSaved(`Saved as ${file}`),
+      failed => setSaved(`Could not be saved. ${message(failed)}`),
+    );
+  }, []);
   return (
     <div className="columns wide-first">
       <div className="stack">
         <dl className="facts">
-          <Fact label="Restored">
-            {count(report.files, 'file', 'files')}, {size(report.bytes)}
-          </Fact>
-          {report.kept > 0 && (
-            <Fact label="Left as they were">{count(report.kept, 'file', 'files')} already on this PC</Fact>
-          )}
-          {settings && <Fact label="Windows settings">{settingsSummary(settings)}</Fact>}
-          {settingsError && <Fact label="Windows settings">Not applied. {settingsError}</Fact>}
+          {restoreFacts(props.result).map(([label, value], index) => (
+            <Fact key={index} label={label}>{value}</Fact>
+          ))}
+          {saved && <Fact label="This report">{saved}</Fact>}
         </dl>
-        <SkippedList total={report.skipped} listed={report.skipped_listed} roots={props.roots} />
-        {report.backup.skipped > 0 && (
-          <Note>
-            {count(report.backup.skipped, 'item was', 'items were')} skipped when the backup was made, so
-            {report.backup.skipped === 1 ? ' it is' : ' they are'} not in it.
-          </Note>
-        )}
+        <SkippedList total={report.skipped} listed={report.skipped_listed} roots={roots} />
+        {report.backup.skipped > 0 && <Note>{skippedAtBackup(report.backup.skipped)}</Note>}
         {byHand.length > 0 && (
           <details className="skipped">
             <summary>{count(byHand.length, 'setting', 'settings')} to set by hand</summary>
@@ -535,11 +601,7 @@ function RestoreResult(props: { result: RestoreDone; roots: string[] }) {
       <fieldset className="panel fill">
         <legend>Applications to install again</legend>
         {reinstall.length === 0 ? (
-          <p className="hint">
-            {listed
-              ? "Every application in the backup's list is already installed here."
-              : 'This backup has no list of applications.'}
-          </p>
+          <p className="hint">{nothingToInstall(listed)}</p>
         ) : (
           <ul className="rows scroll">
             {reinstall.map(app => (

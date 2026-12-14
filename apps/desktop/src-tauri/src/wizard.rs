@@ -90,6 +90,9 @@ pub struct RestoreDone {
     reinstall: Vec<Application>,
     /// True if the backup has a list of applications at all.
     applications_listed: bool,
+    /// Where this restore's report was saved, once it has been.
+    #[serde(skip)]
+    report_file: Option<String>,
 }
 
 /// The one job, as the interface sees it.
@@ -1082,7 +1085,83 @@ fn restore_from<S: backup::Source>(
         settings_error,
         reinstall,
         applications_listed: document(applications::DOCUMENT).is_some(),
+        report_file: None,
     })
+}
+
+const REPORT_NAME: &str = "Migrasoft restore report";
+
+/// Saves the finished restore's report, worded by the interface, as a text
+/// file in `folder` and returns the file. Asked again about the same restore,
+/// it returns the same file and writes nothing.
+fn save_report(folder: &Path, report: &str) -> CommandResult<String> {
+    use std::io::Write;
+    let mut status = status();
+    let finished = status.state == State::Done;
+    let Some(done) = status.restore.as_mut().filter(|_| finished) else {
+        return Err("No restore has finished, so there is nothing to save.".into());
+    };
+    if let Some(saved) = &done.report_file {
+        return Ok(saved.clone());
+    }
+    // Windows' own line ends, for whatever the user opens the file with.
+    let report = report.replace("\r\n", "\n").replace('\n', "\r\n");
+    for n in 1..100 {
+        let name = if n == 1 {
+            format!("{REPORT_NAME}.txt")
+        } else {
+            format!("{REPORT_NAME} ({n}).txt")
+        };
+        let path = folder.join(name);
+        // Never over a file that is already there: an earlier restore's report
+        // is as much worth keeping as this one.
+        let mut file = match fs::File::options().write(true).create_new(true).open(&path) {
+            Ok(file) => file,
+            Err(error) if error.kind() == std::io::ErrorKind::AlreadyExists => continue,
+            Err(error) => return Err(text(error)),
+        };
+        if let Err(error) = file.write_all(report.as_bytes()) {
+            drop(file);
+            let _ = fs::remove_file(&path);
+            return Err(text(error));
+        }
+        let saved = path.display().to_string();
+        done.report_file = Some(saved.clone());
+        return Ok(saved);
+    }
+    Err(format!(
+        "There are too many restore reports in {}.",
+        folder.display()
+    ))
+}
+
+/// Saves the finished restore's report to the signed-in user's desktop.
+#[tauri::command]
+pub async fn wizard_save_report(app: tauri::AppHandle, report: String) -> CommandResult<String> {
+    use tauri::Manager;
+    let desktop = app.path().desktop_dir().map_err(text)?;
+    tauri::async_runtime::spawn_blocking(move || save_report(&desktop, &report))
+        .await
+        .map_err(text)?
+}
+
+/// Lets the user choose a folder in the Windows folder picker, over the app's
+/// window. Nothing if they cancel.
+#[tauri::command]
+pub async fn wizard_choose_folder(window: tauri::WebviewWindow) -> CommandResult<Option<String>> {
+    use tauri_plugin_dialog::DialogExt;
+    tauri::async_runtime::spawn_blocking(move || {
+        window
+            .dialog()
+            .file()
+            .set_parent(&window)
+            .blocking_pick_folder()
+            .map(|folder| folder.into_path().map_err(text))
+            .transpose()
+            .map(|chosen| chosen.map(|path| path.display().to_string()))
+    })
+    .await
+    .map_err(text)?
 }
 
 #[tauri::command]
@@ -1536,6 +1615,35 @@ mod tests {
             fs::read(target.join("site/assets/logo.bin")).unwrap(),
             vec![7u8; 200_000]
         );
+
+        // The restore's report is saved once, beside an earlier one and not over it.
+        let desktop = tempfile::tempdir().unwrap();
+        let earlier = desktop.path().join("Migrasoft restore report.txt");
+        fs::write(&earlier, b"an earlier restore").unwrap();
+        let saved = save_report(desktop.path(), "Restored: 2 files\nNothing was skipped.").unwrap();
+        assert_eq!(
+            Path::new(&saved),
+            desktop.path().join("Migrasoft restore report (2).txt")
+        );
+        assert_eq!(
+            fs::read(&saved).unwrap(),
+            b"Restored: 2 files\r\nNothing was skipped."
+        );
+        assert_eq!(fs::read(&earlier).unwrap(), b"an earlier restore");
+        // Asked again, as after the window is reloaded: the same file, and no third.
+        assert_eq!(
+            save_report(desktop.path(), "something else").unwrap(),
+            saved
+        );
+        assert_eq!(fs::read_dir(desktop.path()).unwrap().count(), 2);
+        // A folder that is not there is an error the user is told, not a silent loss.
+        super::status().restore.as_mut().unwrap().report_file = None;
+        assert!(save_report(&desktop.path().join("missing"), "report").is_err());
+
+        // With no finished restore there is nothing to save.
+        *super::status() = Status::default();
+        assert!(save_report(desktop.path(), "report").is_err());
+        assert_eq!(fs::read_dir(desktop.path()).unwrap().count(), 2);
     }
 
     #[test]
