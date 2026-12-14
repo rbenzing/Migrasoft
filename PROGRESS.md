@@ -7,6 +7,36 @@ Implementation progress for Migrasoft, moved out of the README. Related records:
 - [Validation register](qa/release-blockers.csv) — testing, review and release acceptance.
 - [Changelog](CHANGELOG.md) — per-version release notes.
 
+## Rework: a simple full backup and migration tool (started 2026-12-14)
+
+The owner reviewed the app and reset its scope; [PRODUCT.md](PRODUCT.md) is the definition. In short: choose user profiles (and any other folders), applications and Windows settings, choose a destination (a USB drive, or straight to another PC), start. No repository to set up, no incremental backups, no history. Everything below this section describes the build before that decision.
+
+**Why the engine is being replaced, not pruned.** The old engine refuses a backup of more than 20,000 files or 32 folder levels (`MAX_ENTRIES`, `MAX_DEPTH` in `repository.rs`), so it cannot hold a real Windows profile, and incremental backup and permission capture are woven into its central backup path.
+
+**Decisions (owner, 2026-12-14).** Direct transfer over a USB cable or the same network, paired with a short code. Password optional, on by default. Administrator rights requested only when another user's profile is selected. Out-of-scope features are deleted.
+
+| Step | State |
+|---|---|
+| 1. Format the Rust code with rustfmt and check it in CI | Done |
+| 2. New backup engine: one stream, split into parts, compressed, encrypted | Done: `crates/migrasoft-core/src/backup/`, 31 tests |
+| 3. Profiles and extra folders: list accounts, what to leave out, files in use, administrator prompt | Not started |
+| 4. Applications: data to carry and a reinstall list | Not started |
+| 5. Windows settings carried in the same backup | Not started |
+| 6. The wizard, replacing the current 18 screens | Not started |
+| 7. Direct transfer: discovery, pairing code, the same stream over the network | Not started |
+| 8. Delete the old engine, its screens, tests and documents | Not started |
+| 9. Run it on real hardware | Not started |
+
+**The new engine (step 2).** A backup is one stream, so the same code writes to a drive or to another PC and there is no limit on the number of files.
+
+- `stream.rs`: blocks of up to 1 MiB, compressed with Zstandard when that helps and sealed with AES-256-GCM using the STREAM construction (one key per backup, the block number and a last-block flag in the nonce), so blocks cannot be reordered, dropped or cut off unnoticed. Part files are 2 GiB by default so FAT32 drives work. With a password the key comes from Argon2id; without one a random key is stored in the header, which detects damage but protects nothing, and the interface must say so.
+- `record.rs`: directories, files and named documents (for the application list and settings). A file is stored as it is read and closed with its size and BLAKE3 digest; one that stops being readable is closed as abandoned and the backup goes on.
+- `tree.rs`: walks a folder into a backup and restores one. Links and junctions are never followed and online-only files are never downloaded; both are listed as skipped. Restore writes under a temporary name and renames into place after the digest check, and refuses to write through a link.
+
+Checked by test: round trips with and without a password; wrong and missing passwords told apart from damage; any changed byte, swapped blocks, a missing part, a part from another backup and a stream cut short are all detected; 60,000 files in one backup; forged backups that name paths outside their roots or lie about counts and digests are refused; keep or replace existing files; cancelling.
+
+Not yet covered: junctions and online-only files on a real Windows machine (the link test runs on Linux only, where a symbolic link can be made without privilege), the hidden attribute on restore (recorded but not yet applied), and throughput on real drives. On the development PC a 21,000-file tree backed up in 4 seconds, verified in 2 and restored in 35, in a debug build.
+
 ## Status
 
 **Version policy.** Version `1.0.0` means the scoped product code is complete. The [phase tracker](docs/PHASE-TRACKER.md) records feature completion. The [validation register](qa/release-blockers.csv) records testing, review, and release acceptance independently.

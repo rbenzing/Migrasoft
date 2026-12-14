@@ -8,46 +8,67 @@ web
 
 ## Users
 
-Primary: a technically comfortable individual moving their own Windows 11 PC to a new one: a developer or power user who is at ease with folders, Git, Docker and WSL but not with backup jargon such as generations, chunks or reparse points. The common situation is a one-off migration with a clear start and finish: back up once, restore once, then move applications and settings. Repeat use (regular backups, several PCs) is real but secondary. *(Confirmed by the owner, 2026-12-13.)*
+Someone moving from one Windows 11 PC to another, or the person doing it for them (a family member or an IT technician handling several accounts on one machine). They know what a user account, an application and a USB drive are. They do not know, and should never need to know, how the backup is stored. *(Scope set by the owner, 2026-12-14. The earlier "developer or power user" description is withdrawn.)*
 
 ## Product Purpose
 
-Migrasoft is a portable, GUI-only Windows 11 x64 application for moving users, files, settings and applications between PCs. Data goes into encrypted repositories on local or external storage, or directly to another PC. Success is a migration the user can trust: every backup generation verified, every restore previewed and approved before anything is written, and the old PC safe to retire.
+Migrasoft makes one full backup of a Windows 11 PC's people and their setup, and puts it on the new PC. It is a backup and migration tool, not a backup system: there are no schedules, no incremental backups and no history to manage.
 
-## Positioning
+What it carries:
 
-The pairing of deep Windows-aware fidelity (NTFS metadata including named streams, compression, sparse files and hard links, owner and access-control data, settings, installed applications, developer tools) with a private, offline and verifiable design: no cloud service, account or telemetry, and recovery that needs only the user's password or recovery key. *(Both halves confirmed by the owner, 2026-12-13.)*
+1. **User profiles**: one or several accounts, with their files. The user can also add other folders that live outside a profile.
+2. **Applications**: the state and history of the applications the user picks, and a list of what to reinstall.
+3. **Windows settings**: the preferences that can be read and safely applied.
 
-## Operating Context
+Anything else that is easy to carry may be added, but only inside this flow.
 
-- Runs as a desktop application (Tauri, with a React interface in WebView2) on Windows 11 x64; the repository lives on a local or external drive.
-- Typical sequence: create a repository, back up folders, preferences and developer exports, then restore or recover selectively on the new PC; peer transfer sends an encrypted archive directly between two PCs on a local network.
-- Many operations are previewed first and need explicit consent; destructive or privileged actions are separate, deliberate steps.
-- Native Windows features are implemented in source but not yet validated on real hardware; the product is pre-alpha and says so.
+## The Flow
 
-## Capabilities and Constraints
+On the old PC:
 
-- The application is the interface to an existing Rust engine; the redesign changes how workflows are arranged and presented, not what they do or their safety rules.
-- The repository password or recovery key is a high-stakes secret. Whether a session may keep it unlocked in memory is a design decision made for the redesign, with an idle timeout and a visible lock. *(Approved by the owner, 2026-12-13.)*
-- Experimental and laboratory-only workflows (Hyper-V, WSL, interactive MSI installation, the elevated lab worker) are real features but not the supported core, and belong in a clearly marked Advanced group. *(Approved by the owner, 2026-12-13.)*
-- The window has a defined size: a 1280×800 default and a 1120×720 minimum, with no page scrolling. *(Approved by the owner, 2026-12-13.)*
-- Undecided: whether a logo or other brand assets will exist beyond the "Migrasoft" wordmark; the name itself still needs clearance (see PROGRESS.md).
+1. Choose the user profiles, and add any other folders to carry.
+2. Choose the applications to preserve.
+3. Choose the Windows settings.
+4. Choose where it goes: a USB stick or drive, or straight to another PC.
+5. Start. The app does the rest and reports the result.
+
+On the new PC: open the backup (from the drive, or by receiving it), choose what to put back, start.
+
+There is nothing to set up first. *(Owner, 2026-12-14.)*
+
+## Decisions
+
+All confirmed by the owner on 2026-12-14.
+
+- **Direct transfer** works over a USB transfer cable, a USB-C cable, or the same Wi-Fi or Ethernet network. The new PC shows a short code; typing it on the old PC starts the transfer.
+- **Password** is optional and on by default. With a password the backup is encrypted. Without one it is readable by anyone who has the drive, and the app says so.
+- **Administrator rights** are requested only when needed: when a profile other than the signed-in user's is selected. The app starts without them.
+- **Out-of-scope features are deleted**, not hidden: incremental backups, generations, retention, audit and compare, Git, Docker, SQLite, WSL, Hyper-V, MSI installation and the permission laboratories.
+
+## Constraints
+
+- Windows 11 x64, as a Tauri desktop application with a React interface.
+- Installed programs cannot be copied reliably between PCs. Migrasoft saves an application's data and lists what to reinstall; it does not move the program itself.
+- How the backup is stored is an implementation detail. The words "repository", "generation" and "chunk" do not appear in the interface.
+- The window is 1280×800 by default and 1120×720 at minimum, and the page does not scroll. *(Owner, 2026-12-13.)*
+- Native Windows behavior has not yet been validated on real hardware. The product is pre-release and says so.
+- Undecided: brand assets beyond the "Migrasoft" wordmark, and clearance of the name.
 
 ## Brand Commitments
 
-The name "Migrasoft" and the tagline "Encrypted, offline backup and migration for Windows 11 PCs", as used in the README. No logo, palette or typeface has been declared binding.
+The name "Migrasoft". No logo, palette or typeface has been declared binding. The README tagline will be rewritten to match this scope.
 
 ## Evidence on Hand
 
-Real interface screenshots with sample data in `docs/screenshots/` (generated by `npm run screenshots`), an accessibility test suite, and a measured critique of the previous interface (page heights up to 14,304 px, about 17 colors, 13 spacing values and no design tokens). There are no customer testimonials, usage data or benchmarks, and none may be invented.
+Interface screenshots generated from the app with sample data, and an automated accessibility suite. There are no customer testimonials, usage data or benchmarks, and none may be invented.
 
 ## Product Principles
 
-1. **Trust is visible.** Local-only, encrypted and verified are shown where the user acts, not in a footer.
-2. **Preview, then approve.** Nothing is written without the user having seen exactly what will happen.
-3. **One task at a time.** Each screen is a single task that fits the window; depth is reached by navigation, never by scrolling a long page.
-4. **Status lives next to the action.** Progress, success and failure are always in view, with a stated cause and next step.
-5. **Core first, experimental fenced.** The supported migration path is the default; risky or lab features are present but clearly separated.
+1. **Keep it simple.** One path, in order. A feature that is not on the path is not in the product.
+2. **Nothing to set up.** The user picks what to carry and where; the app decides how.
+3. **Plain words.** Profiles, applications, settings, drive, password. No storage vocabulary.
+4. **Say what happened.** One progress screen and one result: what was carried, what was skipped and why.
+5. **Safe by default.** Encrypted unless the user opts out, and nothing on the new PC is overwritten without the user choosing it.
 
 ## Accessibility & Inclusion
 
