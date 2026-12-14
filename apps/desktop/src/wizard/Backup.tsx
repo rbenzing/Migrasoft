@@ -179,7 +179,9 @@ export function Backup(props: { overview: Overview; onExit: () => void }) {
     page = (
       <Step
         title="Where should the backup go?"
-        lead="Close your other applications first: a file that is open in another program is skipped."
+        lead={overview.elevated
+          ? 'Files that are open in other programs are read from a Windows snapshot, so they are included.'
+          : 'Close your other applications first: a file that is open in another program is skipped. To include open files, start Migrasoft as administrator.'}
         actions={<>
           {back}
           <button className="primary" disabled={!ready} onClick={start}>
@@ -486,6 +488,13 @@ function DestinationStep(props: {
   );
 }
 
+/** What happened to files that other programs had open. */
+function filesInUse(done: { snapshot: boolean; snapshot_note: string }): string {
+  return done.snapshot
+    ? 'Read from a Windows snapshot, so files open in other programs are included.'
+    : `Skipped and listed below. ${done.snapshot_note}`;
+}
+
 /** The digits of a code as typed, without the spaces or dashes people add. */
 function codeDigits(typed: string): string {
   return typed.replace(/[\s-]/g, '');
@@ -623,6 +632,7 @@ function BackupRun(props: {
           <Fact label="Carried">
             {count(totals.files, 'file', 'files')} in {count(totals.directories, 'folder', 'folders')}, {size(totals.bytes)}
           </Fact>
+          <Fact label="Files in use">{filesInUse(status.backup)}</Fact>
         </dl>
         <SkippedList total={totals.skipped} listed={totals.skipped_listed} roots={roots} />
       </Step>
@@ -644,6 +654,7 @@ function BackupRun(props: {
           <Fact label="Protection">
             {status.backup.protected ? 'Encrypted with your password' : 'Not encrypted'}
           </Fact>
+          <Fact label="Files in use">{filesInUse(status.backup)}</Fact>
         </dl>
         <SkippedList total={totals.skipped} listed={totals.skipped_listed} roots={roots} />
       </Step>

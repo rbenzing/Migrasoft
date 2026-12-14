@@ -19,7 +19,7 @@ The owner reviewed the app and reset its scope; [PRODUCT.md](PRODUCT.md) is the 
 |---|---|
 | 1. Format the Rust code with rustfmt and check it in CI | Done |
 | 2. New backup engine: one stream, split into parts, compressed, encrypted | Done: `crates/migrasoft-core/src/backup/`, 31 tests |
-| 3. Profiles and extra folders: list accounts, what to leave out, files in use, administrator prompt | Partly done: `profiles.rs`, `job.rs`, `migrasoft-winfs/src/elevate.rs`, and the room check. Open: files in use are skipped and listed; reading them from a snapshot is not wired in |
+| 3. Profiles and extra folders: list accounts, what to leave out, files in use, administrator prompt | Done: `profiles.rs`, `job.rs`, the room check, and `migrasoft-winfs/src/elevate.rs` and `snapshot.rs`. The snapshot is verified on the CI runner only |
 | 4. Applications: data to carry and a reinstall list | Done in the engine: `applications.rs`. Restoring onto a different account name and the wizard's lists come with steps 6 |
 | 5. Windows settings carried in the same backup | Done in the engine: `carry_settings` in `preference_restore.rs` |
 | 6. The wizard, replacing the current 18 screens | Done: `apps/desktop/src/wizard/` and `src-tauri/src/wizard.rs`. Not yet run as the real app by a person |
@@ -69,6 +69,16 @@ Limits to state in the interface: the settings are those of the signed-in user o
 Not yet done: nobody has clicked through the real app window, and the interface tests use mocked commands, so the wiring between the two is verified only by types and by the native command test. There is no folder picker (paths are typed), no size estimate before a backup, and no percentage while it runs, because the total is not known in advance. The backup folder's date is in UTC while the restore screen shows local time. The old commands and engine are still compiled into the app, unused, until step 8.
 
 **Room on the drive and a real percentage (step 3, continued).** Before a backup writes anything it now counts what it will carry, with the same rules the backup itself uses and without opening any file. A backup that would not fit is refused with both numbers ("needs about 61.5 GB and the drive has 40.0 GB free") instead of failing an hour in. The count also gives the progress screen its total, so it shows a percentage, and it is recorded in the backup so that a restore shows one too. The count is an estimate: the backup is compressed and may need less, and files can change in between.
+
+**Files in use (step 3, finished).** When the app has administrator rights, a backup or a transfer reads its folders from a Windows snapshot (the Volume Shadow Copy Service), in which a file that another program holds open is readable as it was at that moment. Without those rights nothing changes: such files are skipped and listed, and the destination step says how to include them.
+
+- The snapshot is taken by a worker, a second copy of the app started with `--snapshot-worker`. It has to be its own process: the snapshot service needs process-wide COM security settings, which cannot be applied once the app's window has started. The app sends it the folders, the worker answers with the same folders inside the snapshot, and the snapshot lasts until the app closes the pipe, so it is removed when the backup finishes, fails or the app is closed. Only folder paths cross between the two.
+- The worker reuses the existing snapshot requester (`labs/vss/requester.cpp`), which already checked the writers and cleaned up after itself, with one volume per drive.
+- A source in a backup can now be read from somewhere other than where it lives; the backup still records where it lives.
+- If no snapshot can be taken (no administrator rights, a drive that is not fixed NTFS, the service refusing) the backup carries on from the live files and its result says why.
+- Checked by test: the protocol in both directions; a program that is not the worker; and, running the real app program as the worker, a file held open with no sharing that cannot be read where it is but is read from the snapshot, which is gone afterwards. That last test takes a real snapshot only with administrator rights, which the CI runner has; on a developer's PC without them it checks that the worker starts, is refused by Windows and says so.
+
+Not verified: a snapshot on any machine other than the CI runner; the app taking one from its real window (the wizard's own tests cannot, because the test program is not the app); drives that are not NTFS. The snapshot's creation cannot be stopped part-way from the wizard.
 
 **Direct transfer, engine (step 7).** `transfer.rs` sends a backup straight to another PC.
 

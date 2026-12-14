@@ -51,6 +51,11 @@ pub struct BackupDone {
     folder: String,
     /// The PC the backup was sent to, when it was sent.
     sent_to: Option<String>,
+    /// True if files were read from a Windows snapshot, so that files in use
+    /// by other programs are in the backup.
+    snapshot: bool,
+    /// Why no snapshot was used, when none was.
+    snapshot_note: String,
     protected: bool,
     totals: Totals,
 }
@@ -410,6 +415,7 @@ fn plan(request: &BackupRequest, created: u64) -> CommandResult<Plan> {
             label: profile.name,
             path: PathBuf::from(profile.path),
             app_data: app_data.clone(),
+            read_from: None,
         })
         .collect();
     for folder in &request.folders {
@@ -424,6 +430,7 @@ fn plan(request: &BackupRequest, created: u64) -> CommandResult<Plan> {
             label,
             path,
             app_data: Vec::new(),
+            read_from: None,
         });
     }
     let mut documents = Vec::new();
@@ -460,6 +467,36 @@ fn free_space(destination: &Path) -> Option<u64> {
         let _ = destination;
         None
     }
+}
+
+/// Points the plan at a Windows snapshot of its folders, if one can be taken,
+/// so that files in use are read too. The snapshot lasts as long as the value
+/// returned; the text says why there is none.
+#[cfg(windows)]
+fn snapshot_for(plan: &mut Plan) -> (Option<migrasoft_winfs::snapshot::Snapshot>, String) {
+    if plan.sources.is_empty() {
+        return (None, String::new());
+    }
+    if !elevated() {
+        return (None, "Migrasoft was not started as administrator.".into());
+    }
+    let folders: Vec<PathBuf> = plan.sources.iter().map(|s| s.path.clone()).collect();
+    let taken = std::env::current_exe()
+        .and_then(|app| migrasoft_winfs::snapshot::Snapshot::take(&app, &folders));
+    match taken {
+        Ok(snapshot) => {
+            for (source, inside) in plan.sources.iter_mut().zip(snapshot.folders()) {
+                source.read_from = Some(inside.clone());
+            }
+            (Some(snapshot), String::new())
+        }
+        Err(error) => (None, error.to_string()),
+    }
+}
+
+#[cfg(not(windows))]
+fn snapshot_for(_: &mut Plan) -> (Option<()>, String) {
+    (None, "Snapshots are a Windows feature.".into())
 }
 
 /// Counts what the plan will carry, for the progress total and the room check.
@@ -524,6 +561,7 @@ pub fn wizard_start_send(
     start(Status::default(), move || {
         // Connect first: a wrong code is found out in a moment, not after counting.
         let outgoing = transfer::connect(address, &code)?;
+        let (snapshot, snapshot_note) = snapshot_for(&mut plan);
         measure(&mut plan)?;
         let protection = Protection::Key(outgoing.key());
         let totals = plan.run(outgoing.sink()?, &protection, &mut report)?;
@@ -531,6 +569,8 @@ pub fn wizard_start_send(
         Ok(Finished::Backup(BackupDone {
             folder: String::new(),
             sent_to: Some(address.ip().to_string()),
+            snapshot: snapshot.is_some(),
+            snapshot_note,
             protected: true,
             totals,
         }))
@@ -555,6 +595,7 @@ pub fn wizard_start_backup(request: BackupRequest) -> CommandResult<()> {
             Some(password) => Protection::Password(password.as_bytes()),
             None => Protection::None,
         };
+        let (snapshot, snapshot_note) = snapshot_for(&mut plan);
         // Count first: it gives the progress its total, and a backup that will not
         // fit is refused before anything is written.
         measure(&mut plan)?;
@@ -565,6 +606,8 @@ pub fn wizard_start_backup(request: BackupRequest) -> CommandResult<()> {
         Ok(Finished::Backup(BackupDone {
             folder: folder.display().to_string(),
             sent_to: None,
+            snapshot: snapshot.is_some(),
+            snapshot_note,
             protected: password.is_some(),
             totals,
         }))
@@ -1023,6 +1066,7 @@ mod tests {
                     label: "Music".into(),
                     path: music,
                     app_data: Vec::new(),
+                    read_from: None,
                 }],
                 documents: Vec::new(),
                 expected: backup::Size::default(),
@@ -1143,6 +1187,9 @@ mod tests {
             .backup
             .expect("a finished backup reports what it made");
         assert!(done.protected);
+        // The test program is not the app, so it cannot be its own snapshot worker:
+        // either the app is not elevated, or the worker did not start. Both say why.
+        assert!(!done.snapshot && !done.snapshot_note.is_empty());
         assert_eq!((done.totals.files, done.totals.skipped), (2, 0));
         // The job counted what it would carry before it started.
         assert_eq!(status.total_bytes, done.totals.bytes);

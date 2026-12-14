@@ -513,6 +513,7 @@ mod tests {
                 label: "Documents".into(),
                 path: documents,
                 app_data: Vec::new(),
+                read_from: None,
             }],
             documents: Vec::new(),
             expected: Default::default(),

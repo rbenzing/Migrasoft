@@ -62,6 +62,10 @@ export interface BackupDone {
   folder: string;
   /** The PC the backup was sent to, when it was sent. */
   sent_to: string | null;
+  /** True if files were read from a Windows snapshot, so files in use are included. */
+  snapshot: boolean;
+  /** Why no snapshot was used, when none was. */
+  snapshot_note: string;
   protected: boolean;
   totals: Totals;
 }

@@ -368,6 +368,7 @@ pub use token::current_primary_group;
 
 pub mod drives;
 pub mod elevate;
+pub mod snapshot;
 pub mod volume;
 
 #[cfg(all(feature = "broker-transport-lab", any(windows, test)))]

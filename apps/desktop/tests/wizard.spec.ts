@@ -42,6 +42,7 @@ test.describe('back up', () => {
     await expect(page.getByText('E:\\Migrasoft Backup OLD-PC 2026-12-14')).toBeVisible();
     await expect(page.getByText('48,213 files in 3,120 folders, 57.3 GB')).toBeVisible();
     await expect(page.getByText('Encrypted with your password')).toBeVisible();
+    await expect(page.getByText('Skipped and listed below. Migrasoft was not started as administrator.')).toBeVisible();
     await page.getByText('2 items were skipped').click();
     await expect(page.getByText('an online-only file (not downloaded)')).toBeVisible();
 
@@ -104,6 +105,26 @@ test.describe('back up', () => {
     await page.getByRole('checkbox', { name: /Ben/ }).check();
     await next(page);
     expect((await lastCall(page, 'wizard_applications')).profiles).toEqual(['C:\\Users\\Ann', 'C:\\Users\\Ben']);
+  });
+
+  test('with administrator rights open files are read from a snapshot, and the result says so', async ({ page }) => {
+    await openWithMockIpc(page, { elevated: true });
+    await toDestination(page);
+    await expect(page.getByText('are read from a Windows snapshot, so they are included')).toBeVisible();
+    await expect(page.getByText('Close your other applications first')).toHaveCount(0);
+    await page.getByRole('radio', { name: /SANDISK/ }).check();
+    await page.getByRole('checkbox', { name: /Protect the backup with a password/ }).uncheck();
+    await page.getByRole('button', { name: 'Start backup' }).click();
+    await expect(page.getByRole('heading', { name: 'The backup is complete' })).toBeVisible();
+    await expect(page.getByText('Read from a Windows snapshot, so files open in other programs are included.')).toBeVisible();
+    // The online-only file is still skipped: a snapshot does not download it.
+    await expect(page.getByText('1 item was skipped')).toBeVisible();
+  });
+
+  test('without administrator rights the user is told how to include open files', async ({ page }) => {
+    await openWithMockIpc(page);
+    await toDestination(page);
+    await expect(page.getByText('To include open files, start Migrasoft as administrator.')).toBeVisible();
   });
 
   test('nothing chosen cannot go on, and no drive is explained', async ({ page }) => {

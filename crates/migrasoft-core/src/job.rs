@@ -31,6 +31,16 @@ pub struct Source {
     /// For a profile: the application data folders to carry, as paths below the
     /// profile that start with `AppData`. Empty for any other folder.
     pub app_data: Vec<Vec<String>>,
+    /// Where to read the folder from, when that is not `path`: the same folder
+    /// inside a snapshot, where files that are in use can be read.
+    pub read_from: Option<PathBuf>,
+}
+
+impl Source {
+    /// The folder the files are read from.
+    fn reading(&self) -> &Path {
+        self.read_from.as_deref().unwrap_or(&self.path)
+    }
 }
 
 /// A small named item carried beside the files, such as the application list.
@@ -153,7 +163,7 @@ impl Plan {
                 RootKind::Profile => profiles::leave_out(path, &source.app_data),
                 RootKind::Folder => false,
             };
-            let size = measure(&source.path, &leave_out, keep_going)?;
+            let size = measure(source.reading(), &leave_out, keep_going)?;
             total.files += size.files;
             total.bytes += size.bytes;
         }
@@ -181,7 +191,7 @@ impl Plan {
             add_tree(
                 &mut writer,
                 index as u32,
-                &source.path,
+                source.reading(),
                 &leave_out,
                 progress,
             )?;
@@ -359,6 +369,7 @@ mod tests {
             label: label.into(),
             path: path.to_owned(),
             app_data: Vec::new(),
+            read_from: None,
         }
     }
 
@@ -591,6 +602,47 @@ mod tests {
             (expected.files, expected.bytes)
         );
         assert_eq!(describe(&folder, None).unwrap().0.expected, expected);
+    }
+
+    #[test]
+    fn a_folder_read_from_elsewhere_is_still_recorded_as_where_it_lives() {
+        let (pc, snapshot, drive, new_pc) = (
+            tempfile::tempdir().unwrap(),
+            tempfile::tempdir().unwrap(),
+            tempfile::tempdir().unwrap(),
+            tempfile::tempdir().unwrap(),
+        );
+        // The live folder, and the same folder as a snapshot holds it.
+        let live = pc.path().join("Mail");
+        fs::create_dir(&live).unwrap();
+        fs::write(live.join("inbox.db"), b"changed since the snapshot").unwrap();
+        let frozen = snapshot.path().join("Mail");
+        fs::create_dir(&frozen).unwrap();
+        fs::write(frozen.join("inbox.db"), b"as it was").unwrap();
+
+        let mut mail = source(RootKind::Folder, "Mail", &live);
+        mail.read_from = Some(frozen);
+        let plan = plan(vec![mail], &[]);
+        assert_eq!(plan.measure(&mut || true).unwrap().bytes, 9);
+        let (folder, _) = plan
+            .run_to_folder(drive.path(), "Backup", &Protection::None, &mut |_| true)
+            .unwrap();
+
+        let mut reader = open_folder(&folder, None).unwrap();
+        assert_eq!(reader.begin().roots[0].origin, live.display().to_string());
+        let target = |_| Some(new_pc.path().to_owned());
+        restore(
+            &mut reader,
+            &target,
+            Existing::Keep,
+            &mut |_, _| {},
+            &mut |_| true,
+        )
+        .unwrap();
+        assert_eq!(
+            fs::read(new_pc.path().join("inbox.db")).unwrap(),
+            b"as it was"
+        );
     }
 
     #[test]

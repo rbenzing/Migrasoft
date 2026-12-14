@@ -1982,6 +1982,13 @@ async fn import_hyperv(
 fn main() {
     // Handle internal mode before WebView initialization. Invalid or disabled mode never opens UI.
     let args: Vec<_> = std::env::args_os().skip(1).collect();
+    // The snapshot worker: a copy of the app that takes a Windows snapshot for the
+    // app that started it. It never opens a window.
+    #[cfg(windows)]
+    if args.len() == 1 && args[0] == migrasoft_winfs::snapshot::WORKER_ARGUMENT {
+        let code = migrasoft_winfs::snapshot::serve(std::io::stdin().lock(), std::io::stdout());
+        std::process::exit(code);
+    }
     if !args.is_empty() {
         #[cfg(windows)]
         if args.len() == 3 && args[0] == "--internal-broker-folder-snapshot" {

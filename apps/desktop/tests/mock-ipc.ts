@@ -169,8 +169,13 @@ export async function openWithMockIpc(page: Page, scenario: Scenario = {}) {
               },
             };
           }
-          if (sentTo) return { ...base, state: 'done', backup: { folder: '', sent_to: sentTo, protected: true, totals } };
-          return { ...base, state: 'done', backup: { folder: 'E:\\Migrasoft Backup OLD-PC 2026-12-14', sent_to: null, protected: true, totals } };
+          // With administrator rights files are read from a snapshot, so none are skipped for being open.
+          const snapshot = scenario.elevated
+            ? { snapshot: true, snapshot_note: '' }
+            : { snapshot: false, snapshot_note: 'Migrasoft was not started as administrator.' };
+          const carried = scenario.elevated ? { ...totals, skipped: 1, skipped_listed: [totals.skipped_listed[1]] } : totals;
+          if (sentTo) return { ...base, state: 'done', backup: { folder: '', sent_to: sentTo, protected: true, ...snapshot, totals: carried } };
+          return { ...base, state: 'done', backup: { folder: 'E:\\Migrasoft Backup OLD-PC 2026-12-14', sent_to: null, protected: true, ...snapshot, totals: carried } };
         }
         default:
           throw `Unexpected command ${cmd}`;

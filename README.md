@@ -29,7 +29,8 @@ Migrasoft moves a person's setup from one Windows 11 PC to another. On the old P
 - **💾 One backup folder**: written to a USB stick or drive as 2 GB parts, so FAT32 drives work. The app counts what it will carry first and refuses a backup that will not fit. One that fails or is stopped leaves nothing behind.
 - **🔁 Straight to the new PC**: over a USB transfer cable or the same network. The new PC shows an eight-digit code; typing it on the old PC sends the backup encrypted to that PC only, and the new PC restores it as it arrives, with no second copy.
 - **🔐 Optional password**: on by default. With one, the backup is encrypted (AES-256-GCM, key from Argon2id). Without one, anyone who has the drive can read it, and the app says so.
-- **🧾 A plain result**: what was carried, what was skipped and why. Files open in another program, links and online-only cloud files are skipped and listed, never silently lost.
+- **🧾 A plain result**: what was carried, what was skipped and why. Links and online-only cloud files are skipped and listed, never silently lost.
+- **📸 Files in use**: started as administrator, Migrasoft reads from a Windows snapshot, so files that other programs hold open are included. Otherwise they are skipped and listed.
 - **↩️ Careful restore**: each file is checked against its digest before it takes its real name. Files already on the new PC are kept unless you choose to replace them.
 
 ## 📸 Screenshots
@@ -146,7 +147,7 @@ Until the app has been validated on real hardware, try it only in a disposable W
 
 On the old PC:
 
-1. Close your other applications. A file that is open in another program is skipped.
+1. Close your other applications, or start Migrasoft as administrator. Otherwise a file that is open in another program is skipped.
 2. Choose **Back up this PC**, then the profiles and any other folders, the applications, and whether to carry your Windows settings.
 3. Choose a drive and a password, and start. The backup is one folder on the drive, named after the PC and the date. Or choose **Another PC** and type the code the new PC shows.
 
@@ -191,7 +192,7 @@ The synthetic benchmark runs with `cargo run --release -p migrasoft-core --examp
 ## ⚠️ Limitations
 
 - **Not validated on real hardware.** The engine and the wizard are covered by automated tests, but no end-to-end run on physical PCs and USB drives has been recorded yet. Do not rely on a Migrasoft backup as the only copy of important data.
-- **Files in use are skipped.** A file another program holds open is listed as skipped. Reading such files from a Windows snapshot is not wired in yet.
+- **Files in use need administrator rights.** Without them, a file another program holds open is skipped and listed. With them it is read from a Windows snapshot; this is tested with a real snapshot on the CI runner but not yet on other machines. The snapshot covers fixed NTFS drives only.
 - **Programs are not moved.** Only their data is, and only when its folder can be told from the application's name; the rest are listed to install again. Microsoft Store applications are not covered.
 - **Browser passwords stay behind.** Saved passwords and sign-ins in Chrome, Edge and similar browsers are locked to the Windows account on the old PC. Bookmarks, history and settings carry over.
 - **Settings are the signed-in user's.** Other accounts' settings are not carried, and only some settings can be applied automatically.
