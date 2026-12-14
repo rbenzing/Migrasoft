@@ -23,6 +23,8 @@ export interface Application {
   publisher: string;
   /** Data folders below a profile, each as a list of names starting with AppData. */
   data: string[][];
+  /** The application's keys in the signed-in user's registry, as names below Software. */
+  registry: string[][];
 }
 
 export interface ApplicationList {
@@ -79,15 +81,15 @@ export interface BackupDone {
 export interface SettingChange {
   id: string;
   label: string;
-  before: number;
-  after: number;
+  before: number | string;
+  after: number | string;
 }
 
 export interface CarriedSettings {
   status: 'applied' | 'no_changes' | 'rolled_back' | 'recovery_required';
   changed: SettingChange[];
   same: number;
-  by_hand: { label: string; value: number }[];
+  by_hand: { label: string; value: number | string }[];
   detail: string;
 }
 
@@ -106,6 +108,13 @@ export interface RestoreDone {
   settings: CarriedSettings | null;
   settings_error: string | null;
   reinstall: Application[];
+  /** What putting the applications' registry settings back did, if the backup had any that belonged here. */
+  application_settings: { applications: number; written: number; kept: number; failed: number } | null;
+  /** Why those settings were not put back, when they were not. */
+  application_settings_note: string | null;
+  /** True if the desktop picture from the backup is now this PC's. */
+  desktop_picture: boolean;
+  desktop_picture_error: string | null;
 }
 
 export interface Status {

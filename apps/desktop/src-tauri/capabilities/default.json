@@ -1,1 +1,1 @@
-{"identifier":"main-preview","description":"The one window. It has no filesystem, shell or network plugin capabilities: it can only call the app's own commands.","windows":["main"],"permissions":[]}
+{"identifier":"main","description":"The one window. It has no filesystem, shell or network plugin capabilities: it can only call the app's own commands.","windows":["main"],"permissions":[]}

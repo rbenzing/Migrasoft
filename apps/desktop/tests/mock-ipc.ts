@@ -31,6 +31,10 @@ export interface Scenario {
   picked?: string | null;
   /** The restore's report cannot be written to the desktop. */
   reportNotSaved?: boolean;
+  /** The applications' registry settings belong to a profile that was not put into the signed-in user's. */
+  settingsNotMine?: boolean;
+  /** The desktop picture from the backup could not be set. */
+  pictureNotSet?: boolean;
 }
 
 /**
@@ -43,9 +47,10 @@ export async function openWithMockIpc(page: Page, scenario: Scenario = {}) {
     Object.defineProperty(window, '__calls', { value: calls });
     const firefox = ['AppData', 'Roaming', 'Mozilla', 'Firefox'];
     const applications = [
-      { name: 'Mozilla Firefox', version: '133.0', publisher: 'Mozilla', data: [firefox] },
-      { name: 'Slack', version: '4.41', publisher: 'Slack Technologies', data: [['AppData', 'Roaming', 'Slack']] },
-      { name: 'Contoso Accounting', version: '9.2', publisher: 'Contoso', data: [] },
+      { name: 'Mozilla Firefox', version: '133.0', publisher: 'Mozilla', data: [firefox], registry: [] },
+      { name: 'Slack', version: '4.41', publisher: 'Slack Technologies', data: [['AppData', 'Roaming', 'Slack']], registry: [] },
+      { name: 'Contoso Accounting', version: '9.2', publisher: 'Contoso', data: [], registry: [] },
+      { name: 'PuTTY release 0.81', version: '0.81', publisher: 'Simon Tatham', data: [], registry: [['SimonTatham', 'PuTTY']] },
     ];
     const totals = {
       files: 48213, directories: 3120, bytes: 61_500_000_000, skipped: 2,
@@ -220,6 +225,11 @@ export async function openWithMockIpc(page: Page, scenario: Scenario = {}) {
                 settings_error: null,
                 reinstall: [applications[1], applications[2]],
                 applications_listed: true,
+                application_settings: scenario.settingsNotMine ? null : { applications: 1, written: 42, kept: 3, failed: 0 },
+                application_settings_note: scenario.settingsNotMine
+                  ? 'They belong with a profile from the old PC that was not put into yours.' : null,
+                desktop_picture: !scenario.pictureNotSet,
+                desktop_picture_error: scenario.pictureNotSet ? 'The file is not a picture.' : null,
               },
             };
           }

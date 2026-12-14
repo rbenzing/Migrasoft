@@ -1,0 +1,859 @@
+//! The settings that applications keep in the user's part of the registry.
+//!
+//! Many programs keep their options below `HKEY_CURRENT_USER\Software`, in a
+//! key named after the program or its publisher: PuTTY's sessions, WinSCP's
+//! sites, 7-Zip's options. This module finds such a key for an installed
+//! application by the same name rules that find its data folder (see
+//! [`crate::applications`]), saves the key with everything in it as a backup
+//! document, and writes it back on the new PC.
+//!
+//! Some keys are never read into a backup and never written from one, whatever
+//! a backup says: see [`NEVER`]. They are Windows' own, or they decide which
+//! programs run. Everything a backup holds is checked before the first value is
+//! written, because a backup can come from anywhere.
+//!
+//! Only the signed-in user's registry is read and written. A value that names a
+//! folder on the old PC still names it on the new one.
+
+use crate::applications::Application;
+use serde::{Deserialize, Serialize};
+use std::io;
+
+/// Name of the backup document that holds the settings.
+pub const DOCUMENT: &str = "application-settings";
+
+/// Keys directly below `Software` that are left alone. `Microsoft` and
+/// `Policies` hold Windows' own settings, among them the programs that start
+/// when the user signs in; `Classes` and `Clients` decide which program opens
+/// what; `Wow6432Node` is a second copy of all of them; `ODBC` is Windows'
+/// list of database connections, which no one application owns.
+const NEVER: &[&str] = &[
+    "microsoft",
+    "classes",
+    "policies",
+    "clients",
+    "wow6432node",
+    "registeredapplications",
+    "odbc",
+];
+/// Keys nested deeper than this are not carried.
+const MAX_DEPTH: usize = 32;
+/// Windows' own limits on the names of keys and values, in characters.
+const MAX_KEY_NAME: usize = 255;
+const MAX_VALUE_NAME: usize = 16_383;
+/// One application's key is carried only if everything in it is smaller than this.
+#[cfg(windows)]
+const MAX_APPLICATION: usize = 1024 * 1024;
+/// All keys together: a backup document is held in memory, and in it every
+/// byte of a value takes two characters.
+const MAX_TOTAL: usize = 5 * 1024 * 1024;
+/// What a key or a value takes in the document besides its name and bytes.
+#[cfg(windows)]
+const OVERHEAD: usize = 48;
+
+/// One value of a key.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct Value {
+    pub name: String,
+    /// Windows' number for the kind of value: text, number, bytes.
+    pub kind: u32,
+    /// The value's bytes, as Windows stores them, in hexadecimal.
+    pub data: String,
+}
+
+/// One key with its values. Its sub-keys are keys of their own.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct Key {
+    /// Names below `Software`, such as `["SimonTatham", "PuTTY", "Sessions"]`.
+    pub path: Vec<String>,
+    pub values: Vec<Value>,
+}
+
+/// The settings as they are stored in a backup.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct Saved {
+    pub schema: u32,
+    /// The profile of the user whose settings these are, as its folder on the
+    /// old PC. They are put back where that profile is put back.
+    pub profile: String,
+    /// The applications' own keys. Every key in `keys` is one of these or lies
+    /// below one.
+    pub applications: Vec<Vec<String>>,
+    pub keys: Vec<Key>,
+}
+
+/// What putting the settings back did.
+#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize)]
+pub struct Carried {
+    /// How many applications' keys the backup held.
+    pub applications: usize,
+    /// Values written.
+    pub written: usize,
+    /// Values left as they were because this PC already had them.
+    pub kept: usize,
+    /// Values that could not be written.
+    pub failed: usize,
+}
+
+fn bad(reason: &str) -> io::Error {
+    io::Error::new(io::ErrorKind::InvalidData, reason)
+}
+
+/// The kinds of value that are carried: text, text with variables, bytes,
+/// numbers and lists of text. The rest describe hardware or point elsewhere.
+const KINDS: [u32; 7] = [0, 1, 2, 3, 4, 7, 11];
+
+/// True if `path`, as names below `Software`, is a key this module may read and write.
+fn allowed(path: &[String]) -> bool {
+    let name = |name: &String| {
+        let length = name.chars().count();
+        (1..=MAX_KEY_NAME).contains(&length)
+            && !name.contains('\\')
+            && !name.chars().any(char::is_control)
+    };
+    !path.is_empty()
+        && path.len() <= MAX_DEPTH
+        && path.iter().all(name)
+        && !NEVER.contains(&path[0].to_lowercase().as_str())
+}
+
+// Writing a document is Windows code; the tests use it everywhere.
+#[cfg(any(windows, test))]
+fn to_hex(bytes: &[u8]) -> String {
+    use std::fmt::Write;
+    bytes
+        .iter()
+        .fold(String::with_capacity(bytes.len() * 2), |mut text, byte| {
+            let _ = write!(text, "{byte:02x}");
+            text
+        })
+}
+
+fn from_hex(text: &str) -> Option<Vec<u8>> {
+    let digits = text.as_bytes();
+    if !digits.len().is_multiple_of(2) {
+        return None;
+    }
+    let digit = |byte: u8| (byte as char).to_digit(16).map(|d| d as u8);
+    digits
+        .as_chunks::<2>()
+        .0
+        .iter()
+        .map(|pair| Some(digit(pair[0])? << 4 | digit(pair[1])?))
+        .collect()
+}
+
+/// Reads and checks the settings from a backup document: nothing in what it
+/// returns names a key this module must not write, or holds more than a
+/// backup made by this app could.
+pub fn from_document(bytes: &[u8]) -> io::Result<Saved> {
+    let saved: Saved = serde_json::from_slice(bytes)
+        .map_err(|_| bad("the application settings in the backup cannot be read"))?;
+    let refused = || bad("the application settings in the backup are not ones Migrasoft carries");
+    if saved.schema != 1 || !saved.applications.iter().all(|path| allowed(path)) {
+        return Err(refused());
+    }
+    let mut size = 0;
+    for key in &saved.keys {
+        let below = saved
+            .applications
+            .iter()
+            .any(|application| key.path.starts_with(application));
+        if !allowed(&key.path) || !below {
+            return Err(refused());
+        }
+        for value in &key.values {
+            let name_fits = value.name.chars().count() <= MAX_VALUE_NAME
+                && !value.name.chars().any(|c| c == '\0');
+            if !name_fits || !KINDS.contains(&value.kind) || from_hex(&value.data).is_none() {
+                return Err(refused());
+            }
+            size += value.name.len() + value.data.len() / 2;
+        }
+        size += key.path.iter().map(String::len).sum::<usize>();
+    }
+    if size > MAX_TOTAL {
+        return Err(refused());
+    }
+    Ok(saved)
+}
+
+/// The profile whose settings a backup document holds.
+pub fn profile_of(document: &[u8]) -> io::Result<String> {
+    Ok(from_document(document)?.profile)
+}
+
+#[cfg(windows)]
+mod registry {
+    use super::*;
+    use crate::applications::{self, Candidate};
+    use winreg::{RegKey, RegValue, enums::*};
+
+    fn kind_number(kind: &RegType) -> Option<u32> {
+        Some(match kind {
+            REG_NONE => 0,
+            REG_SZ => 1,
+            REG_EXPAND_SZ => 2,
+            REG_BINARY => 3,
+            REG_DWORD => 4,
+            REG_MULTI_SZ => 7,
+            REG_QWORD => 11,
+            _ => return None,
+        })
+    }
+
+    fn kind(number: u32) -> Option<RegType> {
+        Some(match number {
+            0 => REG_NONE,
+            1 => REG_SZ,
+            2 => REG_EXPAND_SZ,
+            3 => REG_BINARY,
+            4 => REG_DWORD,
+            7 => REG_MULTI_SZ,
+            11 => REG_QWORD,
+            _ => return None,
+        })
+    }
+
+    /// The signed-in user's `Software` key.
+    pub fn software() -> io::Result<RegKey> {
+        RegKey::predef(HKEY_CURRENT_USER).open_subkey_with_flags("Software", KEY_READ)
+    }
+
+    /// The same key, to write application settings into.
+    pub fn software_to_write() -> io::Result<RegKey> {
+        RegKey::predef(HKEY_CURRENT_USER).open_subkey_with_flags("Software", KEY_READ | KEY_WRITE)
+    }
+
+    /// The keys one and two levels below `software` that may be an
+    /// application's own, in the form the name rules take.
+    pub fn candidates(software: &RegKey) -> Vec<Candidate> {
+        let mut found = Vec::new();
+        for first in software.enum_keys().flatten() {
+            let one = vec![first.clone()];
+            if !allowed(&one) {
+                continue;
+            }
+            let Ok(key) = software.open_subkey_with_flags(&first, KEY_READ) else {
+                continue;
+            };
+            for second in key.enum_keys().flatten() {
+                let two = vec![first.clone(), second];
+                if allowed(&two) {
+                    found.push(Candidate {
+                        path: with_area(&two),
+                        has_files: true,
+                    });
+                }
+            }
+            found.push(Candidate {
+                path: with_area(&one),
+                has_files: key.enum_values().next().is_some(),
+            });
+        }
+        found
+    }
+
+    /// The name rules were written for folders below `AppData`, whose paths
+    /// start with the part of `AppData` they are in. `Software` stands in for it.
+    fn with_area(path: &[String]) -> Vec<String> {
+        std::iter::once("Software".to_owned())
+            .chain(path.iter().cloned())
+            .collect()
+    }
+
+    /// Adds the key at `path` and every key below it to `keys`. `room` is how
+    /// many more bytes may be read; running out is an error, as is a key that
+    /// cannot be read, so that a key is carried whole or not at all.
+    fn read(
+        software: &RegKey,
+        path: &[String],
+        room: &mut usize,
+        keys: &mut Vec<Key>,
+    ) -> io::Result<()> {
+        if !allowed(path) {
+            return Err(bad("a key that is not carried"));
+        }
+        let key = software.open_subkey_with_flags(path.join("\\"), KEY_READ)?;
+        let mut spend = |bytes: usize| {
+            *room = room
+                .checked_sub(bytes)
+                .ok_or_else(|| bad("more settings than a backup can carry"))?;
+            Ok::<(), io::Error>(())
+        };
+        spend(OVERHEAD + path.iter().map(String::len).sum::<usize>())?;
+        let mut values = Vec::new();
+        for value in key.enum_values() {
+            let (name, value) = value?;
+            // A kind that is not carried is left out; the rest of the key is still worth having.
+            let Some(kind) = kind_number(&value.vtype) else {
+                continue;
+            };
+            spend(OVERHEAD + name.len() + value.bytes.len())?;
+            values.push(Value {
+                name,
+                kind,
+                data: to_hex(&value.bytes),
+            });
+        }
+        values.sort_by(|a, b| a.name.cmp(&b.name));
+        keys.push(Key {
+            path: path.to_vec(),
+            values,
+        });
+        let mut inner: Vec<String> = key.enum_keys().collect::<io::Result<_>>()?;
+        inner.sort();
+        for name in inner {
+            let mut below = path.to_vec();
+            below.push(name);
+            read(software, &below, room, keys)?;
+        }
+        Ok(())
+    }
+
+    /// Fills in each application's keys below `software`.
+    pub fn find(software: &RegKey, applications: &mut [Application]) {
+        let candidates = candidates(software);
+        for application in applications {
+            let matched: Vec<&[String]> = candidates
+                .iter()
+                .filter(|candidate| applications::holds_data_of(&application.installed, candidate))
+                .map(|candidate| &candidate.path[1..])
+                .collect();
+            application.registry = matched
+                .iter()
+                // A key inside another chosen key adds nothing.
+                .filter(|key| {
+                    !matched
+                        .iter()
+                        .any(|outer| outer.len() < key.len() && key.starts_with(outer))
+                })
+                // A key that is too large, or cannot be read, is not offered.
+                .filter(|key| {
+                    read(software, key, &mut { MAX_APPLICATION }, &mut Vec::new()).is_ok()
+                })
+                .map(|key| key.to_vec())
+                .collect();
+        }
+    }
+
+    /// The keys of `applications` below `software`, as a backup document, or
+    /// nothing if they have none.
+    pub fn capture(
+        software: &RegKey,
+        applications: &[Application],
+        profile: &str,
+    ) -> io::Result<Option<Vec<u8>>> {
+        let mut chosen: Vec<Vec<String>> = applications
+            .iter()
+            .flat_map(|application| application.registry.iter().cloned())
+            .filter(|path| allowed(path))
+            .collect();
+        chosen.sort();
+        chosen.dedup();
+        // A key below another chosen key is already in it.
+        let outer: Vec<Vec<String>> = chosen
+            .iter()
+            .filter(|key| {
+                !chosen
+                    .iter()
+                    .any(|other| other.len() < key.len() && key.starts_with(other))
+            })
+            .cloned()
+            .collect();
+        if outer.is_empty() {
+            return Ok(None);
+        }
+        let (mut keys, mut room) = (Vec::new(), MAX_TOTAL);
+        for path in &outer {
+            read(software, path, &mut room, &mut keys).map_err(|error| {
+                io::Error::new(
+                    error.kind(),
+                    format!(
+                        "The settings in the registry key {} could not be read: {error}",
+                        path.join("\\")
+                    ),
+                )
+            })?;
+        }
+        let saved = Saved {
+            schema: 1,
+            profile: profile.to_owned(),
+            applications: outer,
+            keys,
+        };
+        serde_json::to_vec(&saved)
+            .map(Some)
+            .map_err(io::Error::other)
+    }
+
+    /// Writes the settings in `document` below `software`. A value this PC
+    /// already has is replaced only if `replace` says so.
+    pub fn carry(software: &RegKey, document: &[u8], replace: bool) -> io::Result<Carried> {
+        // Everything is checked here, before the first key is made.
+        let saved = from_document(document)?;
+        let mut carried = Carried {
+            applications: saved.applications.len(),
+            ..Carried::default()
+        };
+        for key in &saved.keys {
+            let Ok((made, _)) = software.create_subkey(key.path.join("\\")) else {
+                carried.failed += key.values.len();
+                continue;
+            };
+            for value in &key.values {
+                if !replace && made.get_raw_value(&value.name).is_ok() {
+                    carried.kept += 1;
+                    continue;
+                }
+                // Both were checked by `from_document`.
+                let (Some(vtype), Some(bytes)) = (kind(value.kind), from_hex(&value.data)) else {
+                    carried.failed += 1;
+                    continue;
+                };
+                let written = made.set_raw_value(
+                    &value.name,
+                    &RegValue {
+                        bytes: bytes.into(),
+                        vtype,
+                    },
+                );
+                match written {
+                    Ok(()) => carried.written += 1,
+                    Err(_) => carried.failed += 1,
+                }
+            }
+        }
+        Ok(carried)
+    }
+}
+
+/// Fills in the keys that each application has in the signed-in user's registry.
+#[cfg(windows)]
+pub fn find(applications: &mut [Application]) {
+    if let Ok(software) = registry::software() {
+        registry::find(&software, applications);
+    }
+}
+
+#[cfg(not(windows))]
+pub fn find(_: &mut [Application]) {}
+
+/// The registry settings of `applications`, read for the signed-in user whose
+/// profile folder is `profile`, as a backup document. Nothing if they have none.
+#[cfg(windows)]
+pub fn capture(applications: &[Application], profile: &str) -> io::Result<Option<Vec<u8>>> {
+    registry::capture(&registry::software()?, applications, profile)
+}
+
+#[cfg(not(windows))]
+pub fn capture(_: &[Application], _: &str) -> io::Result<Option<Vec<u8>>> {
+    Ok(None)
+}
+
+/// Puts the settings from a backup document into the signed-in user's
+/// registry. A value this PC already has is replaced only if `replace` says so.
+#[cfg(windows)]
+pub fn carry(document: &[u8], replace: bool) -> io::Result<Carried> {
+    registry::carry(&registry::software_to_write()?, document, replace)
+}
+
+#[cfg(not(windows))]
+pub fn carry(document: &[u8], _: bool) -> io::Result<Carried> {
+    from_document(document)?;
+    Err(io::Error::new(
+        io::ErrorKind::Unsupported,
+        "application settings can only be put back on Windows",
+    ))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn path(names: &[&str]) -> Vec<String> {
+        names.iter().map(|name| (*name).to_owned()).collect()
+    }
+
+    /// A value as its name, Windows' number for its kind, and its bytes in hexadecimal.
+    type TestValue<'a> = (&'a str, u32, &'a str);
+
+    fn document(applications: &[&[&str]], keys: &[(&[&str], &[TestValue])]) -> Vec<u8> {
+        let saved = Saved {
+            schema: 1,
+            profile: r"C:\Users\Ann".into(),
+            applications: applications.iter().map(|names| path(names)).collect(),
+            keys: keys
+                .iter()
+                .map(|(names, values)| Key {
+                    path: path(names),
+                    values: values
+                        .iter()
+                        .map(|(name, kind, data)| Value {
+                            name: (*name).into(),
+                            kind: *kind,
+                            data: (*data).into(),
+                        })
+                        .collect(),
+                })
+                .collect(),
+        };
+        serde_json::to_vec(&saved).unwrap()
+    }
+
+    #[test]
+    fn windows_own_keys_and_malformed_names_are_never_allowed() {
+        assert!(allowed(&path(&["SimonTatham", "PuTTY", "Sessions"])));
+        assert!(allowed(&path(&["7-Zip"])));
+        for refused in [
+            &["Microsoft", "Windows", "CurrentVersion", "Run"][..],
+            &["microsoft"],
+            &["MICROSOFT", "Office"],
+            &["Classes", ".txt"],
+            &["Policies", "Anything"],
+            &["Clients", "Mail"],
+            &["Wow6432Node", "Vendor"],
+            &["RegisteredApplications"],
+            &["ODBC", "ODBC.INI"],
+            &[],
+            &[""],
+            &["Vendor", ""],
+            &["Vendor\\..\\Microsoft"],
+            &["Vendor", "a\0b"],
+        ] {
+            assert!(!allowed(&path(refused)), "{refused:?}");
+        }
+        assert!(!allowed(&vec!["a".to_owned(); MAX_DEPTH + 1]));
+        assert!(!allowed(&path(&[&"n".repeat(MAX_KEY_NAME + 1)])));
+    }
+
+    #[test]
+    fn bytes_round_trip_through_hexadecimal() {
+        let bytes: Vec<u8> = (0..=255).collect();
+        assert_eq!(from_hex(&to_hex(&bytes)).unwrap(), bytes);
+        assert_eq!(to_hex(&[0, 0x0f, 0xa0]), "000fa0");
+        assert_eq!(from_hex(""), Some(Vec::new()));
+        assert_eq!(from_hex("0"), None);
+        assert_eq!(from_hex("zz"), None);
+    }
+
+    #[test]
+    fn a_document_is_read_back_and_a_forged_one_is_refused_whole() {
+        let good = document(
+            &[&["Vendor", "Product"]],
+            &[
+                (&["Vendor", "Product"], &[("Theme", 1, "640061")]),
+                (&["Vendor", "Product", "Recent"], &[]),
+            ],
+        );
+        let saved = from_document(&good).unwrap();
+        assert_eq!(saved.keys.len(), 2);
+        assert_eq!(profile_of(&good).unwrap(), r"C:\Users\Ann");
+
+        let run = &["Microsoft", "Windows", "CurrentVersion", "Run"][..];
+        for (why, forged) in [
+            (
+                "a key that starts programs",
+                document(&[run], &[(run, &[("evil", 1, "00")])]),
+            ),
+            (
+                "a key outside the applications' own",
+                document(&[&["Vendor"]], &[(&["Other"], &[])]),
+            ),
+            (
+                "a key that climbs out of its application's",
+                document(&[&["Vendor"]], &[(run, &[])]),
+            ),
+            (
+                "a kind of value that is not carried",
+                document(&[&["Vendor"]], &[(&["Vendor"], &[("link", 6, "00")])]),
+            ),
+            (
+                "bytes that are not hexadecimal",
+                document(&[&["Vendor"]], &[(&["Vendor"], &[("v", 3, "xyz")])]),
+            ),
+            (
+                "more than a backup made here could hold",
+                document(
+                    &[&["Vendor"]],
+                    &[(&["Vendor"], &[("v", 3, &"00".repeat(MAX_TOTAL + 1))])],
+                ),
+            ),
+        ] {
+            assert!(from_document(&forged).is_err(), "{why}");
+        }
+        assert!(from_document(b"not json").is_err());
+        let other_schema = String::from_utf8(good)
+            .unwrap()
+            .replace("\"schema\":1", "\"schema\":2");
+        assert!(from_document(other_schema.as_bytes()).is_err());
+    }
+
+    #[cfg(windows)]
+    mod on_windows {
+        use super::super::registry::{candidates, capture, carry, find, software};
+        use super::*;
+        use crate::applications::Installed;
+        use winreg::{RegKey, RegValue, enums::*};
+
+        /// A key of this test's own in the user's registry, standing in for
+        /// `Software`. Removed afterwards.
+        struct Scratch {
+            name: String,
+            key: RegKey,
+        }
+        impl Scratch {
+            fn new(test: &str) -> Self {
+                let name = format!(r"Software\Migrasoft test {test} {}", std::process::id());
+                let (key, _) = RegKey::predef(HKEY_CURRENT_USER)
+                    .create_subkey(&name)
+                    .unwrap();
+                Self { name, key }
+            }
+            fn set(&self, key: &str, name: &str, vtype: RegType, bytes: &[u8]) {
+                let (key, _) = self.key.create_subkey(key).unwrap();
+                key.set_raw_value(
+                    name,
+                    &RegValue {
+                        bytes: bytes.to_vec().into(),
+                        vtype,
+                    },
+                )
+                .unwrap();
+            }
+            fn get(&self, key: &str, name: &str) -> Option<(RegType, Vec<u8>)> {
+                let value = self.key.open_subkey(key).ok()?.get_raw_value(name).ok()?;
+                Some((value.vtype, value.bytes.into_owned()))
+            }
+        }
+        impl Drop for Scratch {
+            fn drop(&mut self) {
+                let _ = RegKey::predef(HKEY_CURRENT_USER).delete_subkey_all(&self.name);
+            }
+        }
+
+        fn application(name: &str, publisher: &str) -> Application {
+            Application {
+                installed: Installed {
+                    name: name.into(),
+                    version: "1.0".into(),
+                    publisher: publisher.into(),
+                },
+                data: Vec::new(),
+                registry: Vec::new(),
+            }
+        }
+
+        fn text(text: &str) -> Vec<u8> {
+            text.encode_utf16()
+                .chain(std::iter::once(0))
+                .flat_map(u16::to_le_bytes)
+                .collect()
+        }
+
+        #[test]
+        fn an_applications_key_is_found_carried_and_put_back_as_it_was() {
+            let old_pc = Scratch::new("old");
+            // PuTTY's key is named after its publisher in full, then the product.
+            old_pc.set(
+                r"SimonTatham\PuTTY\Sessions\work",
+                "HostName",
+                REG_SZ,
+                &text("example.org"),
+            );
+            old_pc.set(
+                r"SimonTatham\PuTTY\Sessions\work",
+                "PortNumber",
+                REG_DWORD,
+                &22u32.to_le_bytes(),
+            );
+            old_pc.set(r"SimonTatham\PuTTY", "Empty", REG_BINARY, &[]);
+            old_pc.set(r"SimonTatham\PuTTY", "Paths", REG_MULTI_SZ, &text("a\0b\0"));
+            // 7-Zip's is named after the product alone.
+            old_pc.set(r"7-Zip\FM", "ShowDots", REG_DWORD, &1u32.to_le_bytes());
+            // Another program's key, and Windows' own, which stay behind.
+            old_pc.set(r"Other Vendor\Other", "Secret", REG_SZ, &text("x"));
+            old_pc.set(
+                r"Microsoft\Windows\CurrentVersion\Run",
+                "Start",
+                REG_SZ,
+                &text("x"),
+            );
+
+            let mut applications = [
+                application("PuTTY release 0.81 (64-bit)", "Simon Tatham"),
+                application("7-Zip 24.08 (x64)", "Igor Pavlov"),
+                application("Nothing In The Registry", "Nobody"),
+            ];
+            find(&old_pc.key, &mut applications);
+            assert_eq!(applications[0].registry, [path(&["SimonTatham", "PuTTY"])]);
+            assert_eq!(applications[1].registry, [path(&["7-Zip"])]);
+            assert!(applications[2].registry.is_empty());
+
+            let document = capture(&old_pc.key, &applications, r"C:\Users\Ann")
+                .unwrap()
+                .expect("two applications have keys");
+            let saved = from_document(&document).unwrap();
+            assert_eq!(saved.applications.len(), 2);
+            let carried_keys: Vec<String> = saved.keys.iter().map(|k| k.path.join("\\")).collect();
+            assert_eq!(
+                carried_keys,
+                [
+                    "7-Zip",
+                    r"7-Zip\FM",
+                    r"SimonTatham\PuTTY",
+                    r"SimonTatham\PuTTY\Sessions",
+                    r"SimonTatham\PuTTY\Sessions\work",
+                ]
+            );
+
+            // The new PC already has one of PuTTY's values, set by its installer.
+            let new_pc = Scratch::new("new");
+            new_pc.set(
+                r"SimonTatham\PuTTY\Sessions\work",
+                "PortNumber",
+                REG_DWORD,
+                &2222u32.to_le_bytes(),
+            );
+
+            let kept = carry(&new_pc.key, &document, false).unwrap();
+            assert_eq!(
+                kept,
+                Carried {
+                    applications: 2,
+                    written: 4,
+                    kept: 1,
+                    failed: 0
+                }
+            );
+            let work = r"SimonTatham\PuTTY\Sessions\work";
+            assert_eq!(
+                new_pc.get(work, "HostName"),
+                Some((REG_SZ, text("example.org")))
+            );
+            assert_eq!(
+                new_pc.get(work, "PortNumber"),
+                Some((REG_DWORD, 2222u32.to_le_bytes().to_vec())),
+                "what this PC had is kept"
+            );
+            assert_eq!(
+                new_pc.get(r"SimonTatham\PuTTY", "Empty"),
+                Some((REG_BINARY, Vec::new()))
+            );
+            assert_eq!(
+                new_pc.get(r"SimonTatham\PuTTY", "Paths"),
+                Some((REG_MULTI_SZ, text("a\0b\0")))
+            );
+            assert_eq!(
+                new_pc.get(r"7-Zip\FM", "ShowDots"),
+                Some((REG_DWORD, 1u32.to_le_bytes().to_vec()))
+            );
+            assert!(new_pc.key.open_subkey("Other Vendor").is_err());
+            assert!(new_pc.key.open_subkey("Microsoft").is_err());
+
+            let replaced = carry(&new_pc.key, &document, true).unwrap();
+            assert_eq!(
+                (replaced.written, replaced.kept, replaced.failed),
+                (5, 0, 0)
+            );
+            assert_eq!(
+                new_pc.get(work, "PortNumber"),
+                Some((REG_DWORD, 22u32.to_le_bytes().to_vec()))
+            );
+        }
+
+        #[test]
+        fn a_forged_document_writes_nothing_at_all() {
+            let new_pc = Scratch::new("forged");
+            let run = &["Microsoft", "Windows", "CurrentVersion", "Run"][..];
+            // One honest key first, then one that would start a program.
+            let forged = document(
+                &[&["Vendor"], run],
+                &[
+                    (&["Vendor"], &[("Theme", 1, "640000")]),
+                    (run, &[("evil", 1, "6500")]),
+                ],
+            );
+            assert!(carry(&new_pc.key, &forged, true).is_err());
+            assert!(
+                new_pc.key.open_subkey("Vendor").is_err(),
+                "the honest key is not written either"
+            );
+            assert!(new_pc.key.open_subkey("Microsoft").is_err());
+        }
+
+        #[test]
+        fn a_key_too_large_to_carry_is_not_offered() {
+            let old_pc = Scratch::new("large");
+            old_pc.set(
+                "BigApp",
+                "Blob",
+                REG_BINARY,
+                &vec![7u8; MAX_APPLICATION + 1],
+            );
+            old_pc.set("SmallApp", "Option", REG_DWORD, &1u32.to_le_bytes());
+            let mut applications = [
+                application("BigApp", "Big"),
+                application("SmallApp", "Small"),
+            ];
+            find(&old_pc.key, &mut applications);
+            assert!(applications[0].registry.is_empty());
+            assert_eq!(applications[1].registry, [path(&["SmallApp"])]);
+            // Asked for all the same, as a changed request might: refused by name, not cut short.
+            applications[0].registry = vec![path(&["BigApp"])];
+            let much = (0..6).map(|n| {
+                old_pc.set(
+                    &format!("Part{n}"),
+                    "Blob",
+                    REG_BINARY,
+                    &vec![7u8; MAX_APPLICATION - 100],
+                );
+                path(&[&format!("Part{n}")])
+            });
+            applications[1].registry = much.collect();
+            let refused = capture(&old_pc.key, &applications, "").unwrap_err();
+            assert!(
+                refused.to_string().contains("could not be read"),
+                "{refused}"
+            );
+        }
+
+        #[test]
+        fn applications_without_keys_make_no_document() {
+            let old_pc = Scratch::new("none");
+            let applications = [application("Nothing", "Nobody")];
+            assert_eq!(capture(&old_pc.key, &applications, "").unwrap(), None);
+            // A key Windows owns is ignored even when a request names it.
+            let mut asked = application("Windows", "Microsoft");
+            asked.registry = vec![path(&["Microsoft", "Windows"])];
+            assert_eq!(capture(&old_pc.key, &[asked], "").unwrap(), None);
+        }
+
+        /// Reads this PC's registry; writes nothing.
+        #[test]
+        fn this_pcs_applications_and_their_keys_are_read() {
+            let software = software().unwrap();
+            for candidate in candidates(&software) {
+                assert!(allowed(&candidate.path[1..]), "{:?}", candidate.path);
+            }
+            let mut applications: Vec<Application> = crate::applications::installed()
+                .into_iter()
+                .map(|installed| Application {
+                    installed,
+                    data: Vec::new(),
+                    registry: Vec::new(),
+                })
+                .collect();
+            find(&software, &mut applications);
+            for application in &applications {
+                for key in &application.registry {
+                    assert!(allowed(key), "{key:?}");
+                    println!("{} -> {}", application.installed.name, key.join("\\"));
+                }
+            }
+        }
+    }
+}

@@ -57,6 +57,12 @@ pub struct Application {
     pub installed: Installed,
     /// Folders below a profile, such as `["AppData", "Roaming", "Mozilla", "Firefox"]`.
     pub data: Vec<Vec<String>>,
+    /// The application's keys in the signed-in user's registry, as names below
+    /// `HKEY_CURRENT_USER\Software`, such as `["SimonTatham", "PuTTY"]`. Found
+    /// by [`crate::application_settings::find`]; a backup made before these were
+    /// carried has none.
+    #[serde(default)]
+    pub registry: Vec<Vec<String>>,
 }
 
 /// The application list as it is stored in a backup.
@@ -329,8 +335,11 @@ pub fn holds_data_of(application: &Installed, candidate: &Candidate) -> bool {
                         && (product_words.is_empty() || candidate.has_files)))
         }
         [_area, publisher, product] => {
-            let by_publisher =
-                is_word(publisher, &publisher_words) || is_word(publisher, &name_words);
+            // Named after one word of the publisher or of the application, or
+            // after the publisher in full: "SimonTatham" is Simon Tatham.
+            let by_publisher = is_word(publisher, &publisher_words)
+                || is_word(publisher, &name_words)
+                || (long_enough(publisher) && squash(publisher) == squash(&application.publisher));
             by_publisher
                 && long_enough(product)
                 && (is_whole_name(product, &application.name) || is_word(product, &name_words))
@@ -426,7 +435,11 @@ pub fn with_data(installed: Vec<Installed>, profiles: &[PathBuf]) -> Vec<Applica
                     path
                 })
                 .collect();
-            Application { installed, data }
+            Application {
+                installed,
+                data,
+                registry: Vec::new(),
+            }
         })
         .collect()
 }
@@ -918,6 +931,7 @@ mod tests {
         .map(|name| Application {
             installed: app(name, ""),
             data: Vec::new(),
+            registry: Vec::new(),
         })
         .collect();
         let here = [
@@ -940,14 +954,20 @@ mod tests {
             Application {
                 installed: app("Mozilla Firefox", "Mozilla"),
                 data: vec![path(&["AppData", "Roaming", "Mozilla", "Firefox"])],
+                registry: vec![path(&["Mozilla", "Firefox"])],
             },
             Application {
                 installed: app("Contoso Accounting", "Contoso"),
                 data: vec![],
+                registry: vec![],
             },
         ];
         let read = from_document(&to_document(&saved)).unwrap();
         assert_eq!(read, saved);
+        // A list made before registry keys were carried has none, and is still read.
+        let earlier = br#"{"schema":1,"applications":[{"name":"Blender","version":"4.1","publisher":"Blender Foundation","data":[]}]}"#;
+        let old = from_document(earlier).expect("a list without registry keys");
+        assert!(old[0].registry.is_empty());
 
         let here = [app("MOZILLA FIREFOX", "Mozilla")];
         let missing = to_reinstall(&read, &here);

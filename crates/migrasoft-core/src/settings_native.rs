@@ -31,7 +31,7 @@ fn parameter(id: &str) -> io::Result<Preference> {
 
 pub(super) fn read(rule: &Rule) -> io::Result<u32> {
     let value = parameter(rule.id)?.read()?;
-    if !settings::valid_value(rule, value) {
+    if !settings::valid_value(rule, &value.into()) {
         return Err(io::Error::new(
             io::ErrorKind::InvalidData,
             "System setting is outside the supported domain",
@@ -41,7 +41,7 @@ pub(super) fn read(rule: &Rule) -> io::Result<u32> {
 }
 
 pub(super) fn replace(rule: &Rule, expected: u32, new: u32) -> io::Result<()> {
-    if !settings::valid_value(rule, expected) || !settings::valid_value(rule, new) {
+    if !settings::valid_value(rule, &expected.into()) || !settings::valid_value(rule, &new.into()) {
         return Err(io::Error::new(
             io::ErrorKind::InvalidInput,
             "Invalid system setting value",

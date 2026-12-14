@@ -1,4 +1,4 @@
-## Unreleased — One full backup, in a wizard
+## 0.11.0 — One full backup, in a wizard
 
 - Replace the application with a wizard. Back up: choose user profiles and other folders, applications, and Windows settings, then a drive or another PC. Restore: open the backup, or receive it, and choose what to put back and where.
 - Replace the backup engine. A backup is one stream, split into 2 GB parts so FAT32 drives work, compressed, and encrypted when a password is set. There is no limit on the number of files. Backups made by earlier versions cannot be opened.
@@ -8,6 +8,9 @@
 - Count what a backup will carry before it starts, refuse one that will not fit on the drive, and show a percentage while it runs.
 - Read a backup back from the drive after writing it and check every file, unless the user skips the check.
 - Choose folders in the Windows folder picker, and save a restore's result as a text file on the desktop.
+- Carry the settings that chosen applications keep in the user's registry, such as PuTTY's sessions and 7-Zip's options, and put them back with the application data. Windows' own keys are never read or written.
+- Carry the desktop picture, the taskbar's alignment and its search and Task View buttons, and the region's date, time, number and currency formats, with the Windows settings. Backups made by 0.10.73 pre-release builds keep their files but their settings are not applied.
+- The app's identifier is now `org.migrasoft.app`.
 - Remove everything outside that scope: repositories, generations, incremental backup, retention, repair, permission capture, and the installer, developer-export, WSL, Docker, Git and Hyper-V workflows.
 
 ## 0.10.73 — Sidebar interface, dependency upgrades and a versioned installer

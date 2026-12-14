@@ -1,10 +1,26 @@
-//! Typed current-user settings supported by SystemParametersInfoW.
-use std::{ffi::c_void, io, mem::size_of};
+//! Typed current-user settings supported by SystemParametersInfoW, the desktop
+//! picture, and telling running programs that settings have changed.
+use std::{
+    ffi::{OsString, c_void},
+    io,
+    mem::size_of,
+    os::windows::ffi::{OsStrExt, OsStringExt},
+    path::{Path, PathBuf},
+};
 
 #[link(name = "user32")]
 unsafe extern "system" {
     fn SystemParametersInfoW(action: u32, ui: u32, data: *mut c_void, flags: u32) -> i32;
     fn GetSystemMetrics(index: i32) -> i32;
+    fn SendMessageTimeoutW(
+        window: isize,
+        message: u32,
+        w: usize,
+        l: *const u16,
+        flags: u32,
+        timeout: u32,
+        result: *mut usize,
+    ) -> isize;
 }
 
 const UPDATE_AND_BROADCAST: u32 = 0x03; // SPIF_UPDATEINIFILE | SPIF_SENDCHANGE
@@ -102,6 +118,65 @@ impl Parameter {
             return Err(io::Error::other("System setting readback differs"));
         }
         Ok(())
+    }
+}
+
+/// The file Windows shows as the desktop picture, or nothing when the desktop
+/// has a plain colour.
+pub fn desktop_picture() -> io::Result<Option<PathBuf>> {
+    // MAX_PATH characters is what Windows documents for this call.
+    let mut path = [0u16; 260];
+    // SAFETY: SPI_GETDESKWALLPAPER writes at most the given number of UTF-16
+    // units, with the zero that ends them, into the writable buffer.
+    let success =
+        unsafe { SystemParametersInfoW(0x0073, path.len() as u32, path.as_mut_ptr().cast(), 0) };
+    if success == 0 {
+        return Err(io::Error::last_os_error());
+    }
+    let length = path.iter().position(|unit| *unit == 0).unwrap_or(0);
+    Ok((length > 0).then(|| PathBuf::from(OsString::from_wide(&path[..length]))))
+}
+
+/// Makes the picture in `file` the signed-in user's desktop picture. Windows
+/// keeps showing this file, so it has to stay where it is.
+pub fn set_desktop_picture(file: &Path) -> io::Result<()> {
+    let mut path: Vec<u16> = file.as_os_str().encode_wide().collect();
+    if path.contains(&0) {
+        return Err(io::Error::new(
+            io::ErrorKind::InvalidInput,
+            "a file name cannot hold a zero",
+        ));
+    }
+    path.push(0);
+    // SAFETY: SPI_SETDESKWALLPAPER reads a zero-terminated UTF-16 path, which
+    // `path` is and stays for the length of the call.
+    let success =
+        unsafe { SystemParametersInfoW(0x0014, 0, path.as_mut_ptr().cast(), UPDATE_AND_BROADCAST) };
+    if success == 0 {
+        return Err(io::Error::last_os_error());
+    }
+    Ok(())
+}
+
+/// Tells the programs that are running that the user's settings of one kind
+/// have changed, as the Settings app does: "intl" for the region formats.
+/// A program that does not answer within a second is passed over.
+pub fn announce(kind: &str) {
+    let kind: Vec<u16> = kind.encode_utf16().chain(std::iter::once(0)).collect();
+    // SAFETY: WM_SETTINGCHANGE (0x001A) to every top-level window (0xFFFF),
+    // with a zero-terminated UTF-16 string that outlives the call. The call
+    // waits for each window, so the string is not used after it returns.
+    // SMTO_ABORTIFHUNG (0x0002) skips a window that does not respond.
+    unsafe {
+        SendMessageTimeoutW(
+            0xFFFF,
+            0x001A,
+            0,
+            kind.as_ptr(),
+            0x0002,
+            1000,
+            std::ptr::null_mut(),
+        );
     }
 }
 

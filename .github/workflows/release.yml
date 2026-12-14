@@ -1,6 +1,6 @@
 name: Release
 
-# Push a tag named after the workspace version (for example v0.10.73) to run the
+# Push a tag named after the workspace version (for example v0.11.0) to run the
 # full validation suite, build the Windows installer and publish a GitHub release.
 # Run the workflow by hand from the Actions tab for a dry run: it does everything except
 # publish, and uploads the installer, SBOMs and checksums as the release-preview artifact.

@@ -40,9 +40,12 @@ There is nothing to set up first. *(Owner, 2026-12-14.)*
 
 All confirmed by the owner on 2026-12-14.
 
-- **Direct transfer** works over a USB transfer cable, a USB-C cable, or the same Wi-Fi or Ethernet network. The new PC shows a short code; typing it on the old PC starts the transfer.
+- **Direct transfer** works over the same Wi-Fi or Ethernet network, or over a cable that Windows shows as a network connection: Ethernet, Thunderbolt, USB4, or a USB transfer cable with its driver. An ordinary USB-C cable does not connect two PCs, and the app says so. The new PC shows a short code; typing it on the old PC starts the transfer.
 - **Password** is optional and on by default. With a password the backup is encrypted. Without one it is readable by anyone who has the drive, and the app says so.
 - **Application data** from the old PC is put back over what a freshly installed application made for itself, by default; the restore screen has a checkbox to turn that off. The user's own files follow "keep" or "replace".
+- **Application settings in the registry** are carried for the chosen applications, when a key below the user's `Software` key clearly belongs to one by its name or its publisher's, and are put back with the application data. Windows' own keys are never read or written. They are the signed-in user's, and go where that user's profile goes.
+- **Windows settings** include the desktop picture, the taskbar's alignment and its search and Task View buttons, and the region's formats. Start and taskbar pins, default apps, Wi-Fi passwords and printers are left out: Windows does not let another program set them reliably.
+- **Version 0.11.0** is the first of the rework, with the identifier `org.migrasoft.app`. It is still a pre-release until it has been run on real hardware.
 - **Folders are chosen** in the Windows folder picker, with a Browse button beside every path field. A path can still be typed.
 - **A restore leaves a report** on the signed-in user's desktop, as a text file: what was restored, the applications to install again, the settings to set by hand and anything that was skipped. It is written without asking, and never over an earlier report.
 - **Administrator rights** are requested only when needed: when a profile other than the signed-in user's is selected. The app starts without them.
@@ -54,7 +57,6 @@ All confirmed by the owner on 2026-12-14.
 - Installed programs cannot be copied reliably between PCs. Migrasoft saves an application's data and lists what to reinstall; it does not move the program itself.
 - How the backup is stored is an implementation detail. The words "repository", "generation" and "chunk" do not appear in the interface.
 - The window is 1280×800 by default and never opens larger than the screen. It can be made as small as 960×600, so that it fits a 1080p laptop at 150% scaling. From 1120×720 up the page does not scroll; below that a step's body scrolls while its buttons stay in sight. *(Owner, 2026-12-14, replacing the 1120×720 minimum of 2026-12-13.)*
-- Direct transfer uses the network, so a cable works when Windows shows it as a network connection: a USB transfer cable with its driver, a Thunderbolt or USB4 cable between two PCs, or Ethernet. An ordinary USB-C cable between two PCs does not make one. *(Found in testing, 2026-12-14; the owner has not yet ruled on it.)*
 - Native Windows behavior has not yet been validated on real hardware. The product is pre-release and says so.
 - Undecided: brand assets beyond the "Migrasoft" wordmark, and clearance of the name.
 

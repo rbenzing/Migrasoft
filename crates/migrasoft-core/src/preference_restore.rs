@@ -3,11 +3,12 @@
 //! Only the settings in [`settings::RULES`] that [`settings::writable`] allows
 //! are written. No registry key is created or deleted, and nothing is written
 //! for another user. These are the user's own preferences, the same values the
-//! Settings app writes; where an organisation sets one of them by policy, the
+//! Settings app writes. A setting that a new PC starts without is created when
+//! its value from the backup differs from what Windows does without it; where an organisation sets one of them by policy, the
 //! policy still decides what Windows does. Reading a value back proves the registry holds it, not
 //! that Windows already acts on it: some settings take effect after signing out.
 //! A program that writes the same value at the same moment can still interfere.
-use crate::settings::Snapshot;
+use crate::settings::{Snapshot, Value};
 // Writing settings is Windows code; the tests run it on a stand-in everywhere.
 #[cfg(any(windows, test))]
 use crate::settings::{self, RULES, Rule};
@@ -19,8 +20,8 @@ use std::io;
 pub struct Change {
     pub id: String,
     pub label: String,
-    pub before: u32,
-    pub after: u32,
+    pub before: Value,
+    pub after: Value,
 }
 #[derive(Debug, Clone, Copy, Serialize, PartialEq, Eq)]
 #[serde(rename_all = "snake_case")]
@@ -47,9 +48,9 @@ fn rule(id: &str) -> io::Result<&'static Rule> {
 
 #[cfg(any(windows, test))]
 trait Store {
-    fn read(&mut self, r: &Rule) -> io::Result<u32>;
+    fn read(&mut self, r: &Rule) -> io::Result<Value>;
     /// Compare then write; no atomic registry compare-and-swap is provided.
-    fn replace(&mut self, r: &Rule, expected: u32, value: u32) -> io::Result<()>;
+    fn replace(&mut self, r: &Rule, expected: &Value, value: &Value) -> io::Result<()>;
 }
 /// Writes `changes`, all or nothing. Returns what happened and, unless every
 /// change was applied, why not.
@@ -67,7 +68,7 @@ fn apply<S: Store>(store: &mut S, changes: &[Change]) -> (Status, String) {
         for c in changes {
             // A failed write is ambiguous: inspect but never compensate that write automatically.
             uncertain = Some(c);
-            store.replace(rule(&c.id)?, c.before, c.after)?;
+            store.replace(rule(&c.id)?, &c.before, &c.after)?;
             uncertain = None;
             applied.push(c);
             if store.read(rule(&c.id)?)? != c.after {
@@ -98,7 +99,7 @@ fn apply<S: Store>(store: &mut S, changes: &[Change]) -> (Status, String) {
                     match store.read(r)? {
                         v if v == c.before => Ok(()),
                         v if v == c.after => {
-                            store.replace(r, c.after, c.before)?;
+                            store.replace(r, &c.after, &c.before)?;
                             if store.read(r)? != c.before {
                                 return Err(bad("rollback verification failed"));
                             }
@@ -124,25 +125,39 @@ fn apply<S: Store>(store: &mut S, changes: &[Change]) -> (Status, String) {
 }
 
 #[cfg(windows)]
-fn canonical_value(r: &Rule, v: &winreg::RegValue) -> io::Result<u32> {
-    use winreg::enums::*;
-    let encoding = match v.vtype {
-        REG_DWORD => settings::Encoding::Dword,
-        REG_SZ => settings::Encoding::DecimalString,
-        _ => {
-            return Err(bad(
-                "a setting is stored in a form Migrasoft does not write",
-            ));
-        }
-    };
+fn canonical_value(r: &Rule, v: &winreg::RegValue) -> io::Result<Value> {
+    let encoding = settings::encoding_of(r, &v.vtype)
+        .ok_or_else(|| bad("a setting is stored in a form Migrasoft does not write"))?;
     let value = settings::decode(r, encoding, &v.bytes)
         .ok_or_else(|| bad("a setting on this PC holds a value Migrasoft does not know"))?;
-    if settings::encode(r, value).as_deref() != Some(&*v.bytes) {
+    // A number must be stored exactly as it would be written, so that putting
+    // it back leaves the registry as it was. Text may lack the zero that ends it.
+    if encoding != settings::Encoding::Text
+        && settings::encode(r, &value).as_deref() != Some(&*v.bytes)
+    {
         return Err(bad(
             "a setting is stored in a form Migrasoft does not write",
         ));
     }
     Ok(value)
+}
+/// The value in `key`, or what Windows acts on when a setting that may be
+/// absent has none; with the registry type to write it as.
+#[cfg(windows)]
+fn stored(r: &Rule, key: &winreg::RegKey) -> io::Result<(Value, winreg::enums::RegType)> {
+    use winreg::enums::*;
+    match key.get_raw_value(r.value) {
+        Ok(v) => Ok((canonical_value(r, &v)?, v.vtype)),
+        Err(e) if e.kind() == io::ErrorKind::NotFound => {
+            let default = settings::absent(r).ok_or(e)?;
+            let kind = match r.encoding {
+                settings::Encoding::Dword => REG_DWORD,
+                _ => REG_SZ,
+            };
+            Ok((Value::Number(default), kind))
+        }
+        Err(e) => Err(e),
+    }
 }
 /// The settings are written the way Windows 11 version 22H2 and later store
 /// them; an older Windows may read them differently.
@@ -172,38 +187,38 @@ impl Registry {
 }
 #[cfg(windows)]
 impl Store for Registry {
-    fn read(&mut self, r: &Rule) -> io::Result<u32> {
+    fn read(&mut self, r: &Rule) -> io::Result<Value> {
         use winreg::enums::*;
         if r.encoding == settings::Encoding::System {
-            return crate::settings_native::read(r);
+            return crate::settings_native::read(r).map(Value::Number);
         }
-        let v = self
-            .root
-            .open_subkey_with_flags(r.key, KEY_READ)?
-            .get_raw_value(r.value)?;
-        canonical_value(r, &v)
+        let key = self.root.open_subkey_with_flags(r.key, KEY_READ)?;
+        Ok(stored(r, &key)?.0)
     }
-    fn replace(&mut self, r: &Rule, expected: u32, value: u32) -> io::Result<()> {
+    fn replace(&mut self, r: &Rule, expected: &Value, value: &Value) -> io::Result<()> {
         use winreg::enums::*;
         if !settings::writable(r) {
             return Err(bad("invalid replacement"));
         }
         if r.encoding == settings::Encoding::System {
-            return crate::settings_native::replace(r, expected, value);
+            let (Value::Number(expected), Value::Number(value)) = (expected, value) else {
+                return Err(bad("invalid replacement"));
+            };
+            return crate::settings_native::replace(r, *expected, *value);
         }
         let bytes = settings::encode(r, value).ok_or_else(|| bad("invalid replacement"))?;
         let k = self
             .root
             .open_subkey_with_flags(r.key, KEY_READ | KEY_SET_VALUE)?;
-        let v = k.get_raw_value(r.value)?;
-        if canonical_value(r, &v)? != expected {
+        let (current, vtype) = stored(r, &k)?;
+        if current != *expected {
             return Err(bad("a setting changed before it could be applied"));
         }
         k.set_raw_value(
             r.value,
             &winreg::RegValue {
                 bytes: bytes.into(),
-                vtype: v.vtype,
+                vtype,
             },
         )
     }
@@ -217,7 +232,7 @@ pub const DOCUMENT: &str = "settings";
 #[derive(Debug, Clone, Serialize, PartialEq, Eq)]
 pub struct ByHand {
     pub label: String,
-    pub value: u32,
+    pub value: Value,
 }
 
 /// What carrying a backup's settings onto this PC did.
@@ -256,21 +271,21 @@ fn carry<S: Store>(store: &mut S, source: &Snapshot, current: &Snapshot) -> io::
     current.validate()?;
     let (mut changed, mut same, mut by_hand) = (Vec::new(), 0, Vec::new());
     for rule in RULES {
-        let Some(&after) = source.values.get(rule.id) else {
+        let Some(after) = source.values.get(rule.id) else {
             continue;
         };
         match current.values.get(rule.id) {
-            Some(&before) if before == after => same += 1,
-            Some(&before) if settings::writable(rule) => changed.push(Change {
+            Some(before) if before == after => same += 1,
+            Some(before) if settings::writable(rule) => changed.push(Change {
                 id: rule.id.into(),
                 label: rule.label.into(),
-                before,
-                after,
+                before: before.clone(),
+                after: after.clone(),
             }),
             // Not on the write list, or this PC has no such setting to change.
             _ => by_hand.push(ByHand {
                 label: rule.label.into(),
-                value: after,
+                value: after.clone(),
             }),
         }
     }
@@ -293,7 +308,17 @@ fn carry<S: Store>(store: &mut S, source: &Snapshot, current: &Snapshot) -> io::
 pub fn carry_settings(source: &Snapshot) -> io::Result<Carried> {
     check_destination()?;
     let current = settings::capture()?;
-    carry(&mut Registry::signed_in_user(), source, &current)
+    let carried = carry(&mut Registry::signed_in_user(), source, &current)?;
+    // Programs that are running read the region formats once and are told when
+    // they change; the taskbar is told the same way.
+    if carried.status == Status::Applied {
+        for (settings, kind) in [("region.", "intl"), ("taskbar.", "TraySettings")] {
+            if carried.changed.iter().any(|c| c.id.starts_with(settings)) {
+                migrasoft_winfs::user_preferences::announce(kind);
+            }
+        }
+    }
+    Ok(carried)
 }
 
 #[cfg(not(windows))]
@@ -322,7 +347,7 @@ mod tests {
         };
         for (id, value) in values {
             s.omitted.remove(*id);
-            s.values.insert((*id).into(), *value);
+            s.values.insert((*id).into(), (*value).into());
         }
         s
     }
@@ -337,13 +362,13 @@ mod tests {
             .map(|id| Change {
                 id: id.into(),
                 label: rule(id).unwrap().label.into(),
-                before: 0,
-                after: 1,
+                before: 0.into(),
+                after: 1.into(),
             })
             .collect()
     }
     struct Fake {
-        data: BTreeMap<String, u32>,
+        data: BTreeMap<String, Value>,
         writes: usize,
         fail_at: Option<usize>,
         concurrent: bool,
@@ -364,11 +389,11 @@ mod tests {
         }
     }
     impl Store for Fake {
-        fn read(&mut self, r: &Rule) -> io::Result<u32> {
-            self.data.get(r.id).copied().ok_or_else(|| bad("missing"))
+        fn read(&mut self, r: &Rule) -> io::Result<Value> {
+            self.data.get(r.id).cloned().ok_or_else(|| bad("missing"))
         }
-        fn replace(&mut self, r: &Rule, expected: u32, value: u32) -> io::Result<()> {
-            if self.read(r)? != expected {
+        fn replace(&mut self, r: &Rule, expected: &Value, value: &Value) -> io::Result<()> {
+            if self.read(r)? != *expected {
                 return Err(bad("stale"));
             }
             self.writes += 1;
@@ -377,11 +402,11 @@ mod tests {
                     self.data.remove("theme.apps_light");
                 }
                 if self.ambiguous {
-                    self.data.insert(r.id.into(), value);
+                    self.data.insert(r.id.into(), value.clone());
                 }
                 return Err(bad("injected failure"));
             }
-            self.data.insert(r.id.into(), value);
+            self.data.insert(r.id.into(), value.clone());
             Ok(())
         }
     }
@@ -394,7 +419,7 @@ mod tests {
     #[test]
     fn a_setting_that_changed_since_it_was_read_stops_every_write() {
         let mut s = Fake::new();
-        s.data.insert("theme.system_light".into(), 1);
+        s.data.insert("theme.system_light".into(), 1.into());
         let (status, detail) = apply(&mut s, &changes());
         assert_eq!(status, Status::NoChanges);
         assert!(!detail.is_empty());
@@ -415,8 +440,8 @@ mod tests {
         s.fail_at = Some(2);
         s.ambiguous = true;
         assert_eq!(apply(&mut s, &changes()).0, Status::RecoveryRequired);
-        assert_eq!(s.data["theme.system_light"], 1);
-        assert_eq!(s.data["theme.apps_light"], 0);
+        assert_eq!(s.data["theme.system_light"], 1.into());
+        assert_eq!(s.data["theme.apps_light"], 0.into());
     }
     #[test]
     fn concurrent_change_requires_recovery() {
@@ -431,15 +456,15 @@ mod tests {
         // Read from the old PC, but not applied; and a name that is no setting at all.
         for id in ["start.layout", "arbitrary.key"] {
             let mut s = Fake::new();
-            s.data.insert(id.into(), 0);
+            s.data.insert(id.into(), 0.into());
             let change = Change {
                 id: id.into(),
                 label: String::new(),
-                before: 0,
-                after: 1,
+                before: 0.into(),
+                after: 1.into(),
             };
             assert_eq!(apply(&mut s, &[change]).0, Status::NoChanges, "{id}");
-            assert_eq!((s.writes, s.data[id]), (0, 0), "{id}");
+            assert_eq!((s.writes, &s.data[id]), (0, &0.into()), "{id}");
         }
     }
 
@@ -468,21 +493,25 @@ mod tests {
         let changed: Vec<_> = carried
             .changed
             .iter()
-            .map(|c| (c.id.as_str(), c.before, c.after))
+            .map(|c| (c.id.as_str(), c.before.clone(), c.after.clone()))
             .collect();
         assert_eq!(
             changed,
-            [("theme.apps_light", 1, 0), ("explorer.hidden", 2, 1)]
+            [
+                ("theme.apps_light", 1.into(), 0.into()),
+                ("explorer.hidden", 2.into(), 1.into())
+            ]
         );
         assert_eq!(carried.same, 1);
-        let by_hand: Vec<_> = carried.by_hand.iter().map(|b| b.value).collect();
+        let by_hand: Vec<_> = carried.by_hand.iter().map(|b| b.value.clone()).collect();
         assert_eq!(by_hand.len(), 2, "{:?}", carried.by_hand);
-        assert_eq!(by_hand, [1, 1]);
+        assert_eq!(by_hand, [1.into(), 1.into()]);
 
-        assert_eq!(registry.data["theme.apps_light"], 0);
-        assert_eq!(registry.data["explorer.hidden"], 1);
+        assert_eq!(registry.data["theme.apps_light"], 0.into());
+        assert_eq!(registry.data["explorer.hidden"], 1.into());
         assert_eq!(
-            registry.data["explorer.separate_process"], 0,
+            registry.data["explorer.separate_process"],
+            0.into(),
             "not on the write list"
         );
         assert_eq!(registry.writes, 2);
@@ -524,7 +553,7 @@ mod tests {
         assert!(from_document(forged.as_bytes()).is_err());
         // An invalid snapshot is not written either.
         let mut invalid = pc.clone();
-        invalid.values.insert("theme.apps_light".into(), 7);
+        invalid.values.insert("theme.apps_light".into(), 7.into());
         assert!(to_document(&invalid).is_err());
     }
 
@@ -545,16 +574,16 @@ mod tests {
             Self { name, key }
         }
         /// Stores `value` for the setting `id` the way Windows stores it.
-        fn set(&self, id: &str, value: u32) {
+        fn set(&self, id: &str, value: impl Into<Value>) {
             use winreg::{RegValue, enums::*};
             let rule = rule(id).unwrap();
             let (key, _) = self.key.create_subkey(rule.key).unwrap();
             let vtype = match rule.encoding {
                 settings::Encoding::Dword => REG_DWORD,
-                settings::Encoding::DecimalString => REG_SZ,
+                settings::Encoding::DecimalString | settings::Encoding::Text => REG_SZ,
                 settings::Encoding::System => panic!("{id} is not kept in the registry"),
             };
-            let bytes = settings::encode(rule, value).unwrap();
+            let bytes = settings::encode(rule, &value.into()).unwrap();
             key.set_raw_value(
                 rule.value,
                 &RegValue {
@@ -621,6 +650,89 @@ mod tests {
 
     #[cfg(windows)]
     #[test]
+    fn text_is_written_as_text_and_a_setting_a_new_pc_lacks_is_created() {
+        use winreg::enums::*;
+        let scratch = ScratchKey::new("text");
+        scratch.set("region.short_date", "M/d/yyyy");
+        // Another setting in the taskbar's key, so that the key is there, as it
+        // is on every PC. The taskbar alignment itself has no value: a new PC
+        // has none until someone changes it, and Windows then centres it.
+        scratch.set("explorer.hidden", 1);
+        let mut registry = Registry {
+            root: scratch
+                .key
+                .open_subkey_with_flags("", KEY_ALL_ACCESS)
+                .unwrap(),
+        };
+        let this_pc = |date: &str, alignment: u32| {
+            let mut pc = snapshot(&[("explorer.hidden", 1), ("taskbar.alignment", alignment)]);
+            pc.omitted.remove("region.short_date");
+            pc.values.insert("region.short_date".into(), date.into());
+            pc
+        };
+        let (new_pc, old_pc) = (this_pc("M/d/yyyy", 1), this_pc("dd/MM/yyyy", 0));
+        assert_eq!(
+            registry.read(rule("taskbar.alignment").unwrap()).unwrap(),
+            1.into(),
+            "no value reads as what Windows does without one"
+        );
+
+        let carried = carry(&mut registry, &old_pc, &new_pc).unwrap();
+        assert_eq!(
+            (carried.status, carried.changed.len(), carried.same),
+            (Status::Applied, 2, 1),
+            "{}",
+            carried.detail
+        );
+        let date = scratch.raw("region.short_date");
+        let text: Vec<u8> = "dd/MM/yyyy\0"
+            .encode_utf16()
+            .flat_map(u16::to_le_bytes)
+            .collect();
+        assert_eq!((date.vtype, &date.bytes[..]), (REG_SZ, &text[..]));
+        let alignment = scratch.raw("taskbar.alignment");
+        assert_eq!(
+            (alignment.vtype, &alignment.bytes[..]),
+            (REG_DWORD, &[0u8, 0, 0, 0][..])
+        );
+
+        // And back again, as when a later write fails: the value stays, now
+        // saying outright what Windows did without it.
+        let back = carry(&mut registry, &new_pc, &old_pc).unwrap();
+        assert_eq!(back.status, Status::Applied, "{}", back.detail);
+        assert_eq!(scratch.raw("taskbar.alignment").bytes[..], [1, 0, 0, 0]);
+    }
+
+    #[cfg(windows)]
+    #[test]
+    fn text_stored_without_its_ending_is_still_read_and_replaced() {
+        use winreg::{RegValue, enums::*};
+        let scratch = ScratchKey::new("unterminated");
+        let rule = rule("region.decimal").unwrap();
+        let (key, _) = scratch.key.create_subkey(rule.key).unwrap();
+        key.set_raw_value(
+            rule.value,
+            &RegValue {
+                bytes: ".".encode_utf16().flat_map(u16::to_le_bytes).collect(),
+                vtype: REG_SZ,
+            },
+        )
+        .unwrap();
+        let mut registry = Registry {
+            root: scratch
+                .key
+                .open_subkey_with_flags("", KEY_ALL_ACCESS)
+                .unwrap(),
+        };
+        assert_eq!(registry.read(rule).unwrap(), ".".into());
+        registry.replace(rule, &".".into(), &",".into()).unwrap();
+        assert_eq!(registry.read(rule).unwrap(), ",".into());
+        // What is there is checked first, for text as for numbers.
+        assert!(registry.replace(rule, &".".into(), &";".into()).is_err());
+    }
+
+    #[cfg(windows)]
+    #[test]
     fn a_setting_this_pc_does_not_have_stops_the_rest_from_being_written() {
         let scratch = ScratchKey::new("missing");
         scratch.set("theme.apps_light", 1);
@@ -648,6 +760,23 @@ mod tests {
         } else {
             assert!(check_destination().is_err());
         }
+    }
+
+    /// Reads this PC's real settings twice, by the code that lists them and by
+    /// the code that checks each one before writing it. Writes nothing.
+    #[cfg(windows)]
+    #[test]
+    fn what_is_listed_for_this_pc_is_what_the_writing_code_finds_there() {
+        let pc = settings::capture().unwrap();
+        let mut registry = Registry::signed_in_user();
+        let mut checked = 0;
+        for (id, listed) in &pc.values {
+            // Only the settings this app writes are read that way.
+            let Ok(rule) = rule(id) else { continue };
+            assert_eq!(&registry.read(rule).unwrap(), listed, "{id}");
+            checked += 1;
+        }
+        assert!(checked > 0, "no setting could be checked");
     }
 
     /// Reads this PC's real settings; writes only to the in-memory store.

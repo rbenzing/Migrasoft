@@ -24,8 +24,8 @@ Migrasoft moves a person's setup from one Windows 11 PC to another. On the old P
 ## ✨ Features
 
 - **👤 Profiles and folders**: one or several user profiles, plus any other folders you add. Other people's profiles need administrator rights, which the app asks for only then. Hidden and system files stay hidden.
-- **🧩 Applications**: programs cannot be moved between PCs, so Migrasoft carries each chosen application's data from `AppData`, without its caches, and lists what to install again on the new PC.
-- **⚙️ Windows settings**: the signed-in user's theme, mouse, keyboard and File Explorer settings are applied on the new PC; the ones it cannot apply are listed with their old values.
+- **🧩 Applications**: programs cannot be moved between PCs, so Migrasoft carries each chosen application's data from `AppData`, without its caches, and the settings it keeps in your part of the registry, and lists what to install again on the new PC.
+- **⚙️ Windows settings**: the signed-in user's theme, desktop picture, taskbar, region formats, mouse, keyboard and File Explorer settings are applied on the new PC; the ones it cannot apply are listed with their old values.
 - **💾 One backup folder**: written to a USB stick or drive as 2 GB parts, so FAT32 drives work. The app counts what it will carry first and refuses a backup that will not fit. When it is written, it is read back from the drive and checked, so a bad drive is found on the old PC.
 - **🔁 Straight to the new PC**: over the same network, or a cable that Windows shows as a network connection (a USB transfer cable, Thunderbolt, Ethernet). The new PC shows an eight-digit code; typing it on the old PC sends the backup encrypted to that PC only, and the new PC restores it as it arrives, with no second copy.
 - **🔐 Optional password**: on by default, at least eight characters. With one, the backup is encrypted (AES-256-GCM, key from Argon2id). Without one, anyone who has the drive can read it, and the app says so.
@@ -126,8 +126,8 @@ This produces an **unsigned** executable at `apps/desktop/src-tauri/target/relea
 3. Push a matching tag:
 
 ```powershell
-git tag v0.10.73
-git push origin v0.10.73
+git tag v0.11.0
+git push origin v0.11.0
 ```
 
 The workflow then:
@@ -176,9 +176,9 @@ The snapshot test takes a real Windows snapshot only when it runs as administrat
 
 - **Not validated on real hardware.** The app has been driven end to end on one PC with test files: a backup to a drive, a restore, and a transfer between two copies of the app. No run on two physical PCs, a real USB stick or a real profile has been recorded yet. Do not rely on a Migrasoft backup as the only copy of important data.
 - **Files in use need administrator rights.** Without them, a file another program holds open is skipped and listed. With them it is read from a Windows snapshot; this is tested with a real snapshot on the CI runner but not yet on other machines. The snapshot covers built-in NTFS drives; a folder on any other kind of drive is read where it is, and the result says so. Restarting as administrator from inside the app has not been tried on a real PC.
-- **Programs are not moved.** Only their data is, and only when its folder can be told from the application's name; the rest are listed to install again. Settings an application keeps in the registry are not carried, and Microsoft Store applications are not covered. Application data from the backup replaces what a freshly installed application made for itself, unless you untick that on the restore screen.
+- **Programs are not moved.** Only their data and settings are, and only when a folder or registry key can be told from the application's name or its publisher's; the rest are listed to install again. Settings below Windows' own registry keys are not carried, which leaves out Microsoft Office's options, and Microsoft Store applications are not covered. A registry value that names a folder on the old PC still names it on the new one. Application data and settings from the backup replace what a freshly installed application made for itself, unless you untick that on the restore screen.
 - **Browser passwords stay behind.** Saved passwords and sign-ins in Chrome, Edge and similar browsers are locked to the Windows account on the old PC. Bookmarks, history and settings carry over.
-- **Settings are the signed-in user's.** Other accounts' settings are not carried, and only some settings can be applied automatically: the theme, mouse, keyboard, File Explorer and accessibility-key options. Wallpaper, taskbar, language, default apps, Wi-Fi and printers are not among them.
+- **Settings are the signed-in user's.** Other accounts' settings are not carried, and only some settings can be applied automatically: the theme, desktop picture, taskbar alignment and buttons, region formats, mouse, keyboard, File Explorer and accessibility-key options. Of a slide show or Windows Spotlight, the one picture showing is carried. Windows refuses a program's change to the Widgets button, so it is listed to set by hand. Start and taskbar pins, language, default apps, Wi-Fi and printers are not carried.
 - **Direct transfer is untested between real PCs.** It is tested between two copies of the app on one PC, not yet across two machines or a real cable. The new PC shows a Windows Firewall prompt the first time it waits, which must be allowed for private networks. A transfer that stops part-way leaves the files already restored in place.
 
 ## 📖 Documentation

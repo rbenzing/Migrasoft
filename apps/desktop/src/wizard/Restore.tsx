@@ -285,7 +285,7 @@ function Contents(props: {
   // Application data is put back over what a freshly installed application
   // made for itself, unless the user says otherwise: carrying it is the point.
   const [replaceData, setReplaceData] = useState(true);
-  const carriesData = info.applications.some(app => app.data.length > 0);
+  const carriesData = info.applications.some(app => app.data.length > 0 || app.registry.length > 0);
   const [settings, setSettings] = useState(info.settings !== null);
   const [elevating, setElevating] = useState('');
   // A profile in the backup whose namesake here belongs to someone else.
@@ -514,6 +514,18 @@ function restoreFacts(result: RestoreDone): [label: string, value: string][] {
   if (report.kept > 0) facts.push(['Left as they were', `${count(report.kept, 'file', 'files')} already on this PC`]);
   if (settings) facts.push(['Windows settings', settingsSummary(settings)]);
   if (settingsError) facts.push(['Windows settings', `Not applied. ${settingsError}`]);
+  // A desktop picture that was set is there to see; one that was not needs saying.
+  if (result.desktop_picture_error) facts.push(['Desktop picture', `Not set. ${result.desktop_picture_error}`]);
+  const registry = result.application_settings;
+  if (registry) {
+    const parts = [`Registry settings of ${count(registry.applications, 'application', 'applications')} put back.`];
+    if (registry.kept > 0) parts.push(`${count(registry.kept, 'value', 'values')} already here ${registry.kept === 1 ? 'was' : 'were'} kept.`);
+    if (registry.failed > 0) parts.push(`${count(registry.failed, 'value', 'values')} could not be written.`);
+    facts.push(['Application settings', parts.join(' ')]);
+  }
+  if (result.application_settings_note) {
+    facts.push(['Application settings', `Registry settings not put back. ${result.application_settings_note}`]);
+  }
   return facts;
 }
 

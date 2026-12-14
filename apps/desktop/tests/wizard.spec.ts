@@ -54,7 +54,7 @@ test.describe('back up', () => {
     const { request } = await lastCall(page, 'wizard_start_backup');
     expect(request.profiles).toEqual(['C:\\Users\\Ann']);
     expect(request.folders).toEqual([]);
-    expect(request.applications.map((a: { name: string }) => a.name)).toEqual(['Mozilla Firefox', 'Slack', 'Contoso Accounting']);
+    expect(request.applications.map((a: { name: string }) => a.name)).toEqual(['Mozilla Firefox', 'Slack', 'Contoso Accounting', 'PuTTY release 0.81']);
     expect(request.other_data).toEqual([]);
     expect(request.settings).toBe(true);
     expect(request.destination).toBe('E:\\');
@@ -88,7 +88,7 @@ test.describe('back up', () => {
 
     const { request } = await lastCall(page, 'wizard_start_backup');
     expect(request.folders).toEqual(['D:\\Projects']);
-    expect(request.applications.map((a: { name: string }) => a.name)).toEqual(['Mozilla Firefox', 'Contoso Accounting']);
+    expect(request.applications.map((a: { name: string }) => a.name)).toEqual(['Mozilla Firefox', 'Contoso Accounting', 'PuTTY release 0.81']);
     expect(request.other_data).toEqual([['AppData', 'Roaming', 'NuGet']]);
     expect(request.settings).toBe(false);
     expect(request.password).toBeNull();
@@ -171,7 +171,7 @@ test.describe('back up', () => {
     await expect(page.getByRole('heading', { name: 'Backing up' })).toBeVisible();
     const { request } = await lastCall(page, 'wizard_start_backup');
     expect(request.folders).toEqual(['D:\\Projects']);
-    expect(request.applications.map((a: { name: string }) => a.name)).toEqual(['Mozilla Firefox', 'Contoso Accounting']);
+    expect(request.applications.map((a: { name: string }) => a.name)).toEqual(['Mozilla Firefox', 'Contoso Accounting', 'PuTTY release 0.81']);
   });
 
   test('a password too short to protect anything is not accepted', async ({ page }) => {
@@ -492,6 +492,21 @@ test.describe('restore', () => {
   });
 });
 
+test('an application that keeps its settings in the registry is carried for them, and the new cables are named', async ({ page }) => {
+  await openWithMockIpc(page);
+  await page.getByRole('button', { name: 'Back up this PC' }).click();
+  await next(page);
+  const putty = page.getByRole('listitem').filter({ hasText: 'PuTTY release 0.81' });
+  await expect(putty.getByText('settings in the registry')).toBeVisible();
+  await expect(putty.getByText('Data carried')).toBeVisible();
+  // Three of the four have something to carry; one is only listed to install again.
+  await expect(page.getByText('4 applications · data found for 3')).toBeVisible();
+  await next(page);
+  await next(page);
+  await page.getByRole('radio', { name: 'Another PC' }).check();
+  await expect(page.getByText('An ordinary USB-C cable does not connect two PCs.')).toBeVisible();
+});
+
 test.describe('the Windows folder picker', () => {
   test('Browse adds the folder chosen to the backup', async ({ page }) => {
     await openWithMockIpc(page);
@@ -554,6 +569,7 @@ test.describe('the report of a restore', () => {
       'Restored: 48,100 files, 57.2 GB',
       'Left as they were: 111 files already on this PC',
       'Windows settings: 1 setting changed. Some take effect after you sign out.',
+      'Application settings: Registry settings of 1 application put back. 3 values already here were kept.',
       '',
       'Applications to install again',
       '- Slack 4.41 (its data is in place)',
@@ -568,6 +584,18 @@ test.describe('the report of a restore', () => {
       '2 items were skipped when the backup was made, so they are not in it.',
       '',
     ]);
+  });
+
+  test('says when registry settings or the desktop picture were not put back, and why', async ({ page }) => {
+    await openWithMockIpc(page, { settingsNotMine: true, pictureNotSet: true });
+    await restore(page);
+    await expect(page.getByText('Not set. The file is not a picture.')).toBeVisible();
+    await expect(page.getByText(
+      'Registry settings not put back. They belong with a profile from the old PC that was not put into yours.',
+    )).toBeVisible();
+    const report: string = (await lastCall(page, 'wizard_save_report')).report;
+    expect(report).toContain('Desktop picture: Not set. The file is not a picture.');
+    expect(report).toContain('Application settings: Registry settings not put back.');
   });
 
   test('that cannot be saved says so and why', async ({ page }) => {

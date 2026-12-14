@@ -5,8 +5,10 @@
 //! for its status while it runs, and may cancel it.
 
 use migrasoft_core::{
+    application_settings,
     applications::{self, Application},
     backup::{self, Existing, Progress, Protection, RestoreReport, RootKind, Totals},
+    desktop_picture,
     job::{self, Document, Plan, Source},
     preference_restore::{self, Carried},
     profiles::{self, Profile},
@@ -90,6 +92,15 @@ pub struct RestoreDone {
     reinstall: Vec<Application>,
     /// True if the backup has a list of applications at all.
     applications_listed: bool,
+    /// What putting the applications' registry settings back did, if the backup
+    /// had any and they belonged here.
+    application_settings: Option<application_settings::Carried>,
+    /// Why those settings were not put back, when they were not.
+    application_settings_note: Option<String>,
+    /// True if the desktop picture from the backup is now this PC's.
+    desktop_picture: bool,
+    /// Why the desktop picture could not be set, when it could not.
+    desktop_picture_error: Option<String>,
     /// Where this restore's report was saved, once it has been.
     #[serde(skip)]
     report_file: Option<String>,
@@ -350,11 +361,14 @@ pub struct ApplicationList {
 #[tauri::command]
 pub async fn wizard_applications(profiles: Vec<String>) -> CommandResult<ApplicationList> {
     tauri::async_runtime::spawn_blocking(move || {
-        let folders: Vec<PathBuf> = chosen_profiles(&profiles)?
-            .iter()
-            .map(|p| PathBuf::from(&p.path))
-            .collect();
-        let applications = applications::with_data(applications::installed(), &folders);
+        let chosen = chosen_profiles(&profiles)?;
+        let folders: Vec<PathBuf> = chosen.iter().map(|p| PathBuf::from(&p.path)).collect();
+        let mut applications = applications::with_data(applications::installed(), &folders);
+        // The registry that can be read is the signed-in user's, so settings
+        // kept there are carried when that user's profile is.
+        if chosen.iter().any(|profile| profile.current) {
+            application_settings::find(&mut applications);
+        }
         let other = applications::unclaimed(&applications, &folders);
         Ok(ApplicationList {
             applications,
@@ -376,6 +390,10 @@ pub struct SettingRow {
 pub async fn wizard_settings() -> CommandResult<Vec<SettingRow>> {
     tauri::async_runtime::spawn_blocking(|| {
         let snapshot = settings::capture().map_err(text)?;
+        let picture = desktop_picture::capture().map(|_| SettingRow {
+            label: "Desktop picture".into(),
+            applied: true,
+        });
         Ok(settings::RULES
             .iter()
             .filter(|rule| snapshot.values.contains_key(rule.id))
@@ -383,6 +401,7 @@ pub async fn wizard_settings() -> CommandResult<Vec<SettingRow>> {
                 label: rule.label.into(),
                 applied: settings::writable(rule),
             })
+            .chain(picture)
             .collect())
     })
     .await
@@ -470,7 +489,12 @@ fn plan(request: &BackupRequest, created: u64) -> CommandResult<Plan> {
         .collect();
     app_data.sort();
     app_data.dedup();
-    let mut sources: Vec<Source> = chosen_profiles(&request.profiles)?
+    let profiles = chosen_profiles(&request.profiles)?;
+    let signed_in = profiles
+        .iter()
+        .find(|profile| profile.current)
+        .map(|profile| profile.path.clone());
+    let mut sources: Vec<Source> = profiles
         .into_iter()
         .map(|profile| Source {
             kind: RootKind::Profile,
@@ -504,6 +528,16 @@ fn plan(request: &BackupRequest, created: u64) -> CommandResult<Plan> {
             name: applications::DOCUMENT.into(),
             bytes: applications::to_document(&request.applications),
         });
+        // Their settings in the registry, which is the signed-in user's.
+        if let Some(profile) = &signed_in
+            && let Some(bytes) =
+                application_settings::capture(&request.applications, profile).map_err(text)?
+        {
+            documents.push(Document {
+                name: application_settings::DOCUMENT.into(),
+                bytes,
+            });
+        }
     }
     if request.settings {
         let snapshot = settings::capture().map_err(text)?;
@@ -511,6 +545,12 @@ fn plan(request: &BackupRequest, created: u64) -> CommandResult<Plan> {
             name: preference_restore::DOCUMENT.into(),
             bytes: preference_restore::to_document(&snapshot).map_err(text)?,
         });
+        if let Some(bytes) = desktop_picture::capture() {
+            documents.push(Document {
+                name: desktop_picture::DOCUMENT.into(),
+                bytes,
+            });
+        }
     }
     apart(&sources)?;
     Ok(Plan {
@@ -1023,6 +1063,28 @@ fn restore_targets(
         .collect()
 }
 
+/// True if the registry settings read for the profile at `old_profile` on the
+/// old PC belong to the signed-in user of this PC, whose profile is `mine`:
+/// that is, if that profile is being put into this one. Put anywhere else, or
+/// left out, its applications' settings are not this user's to have.
+fn settings_belong_here(
+    roots: &[backup::Root],
+    targets: &[Option<PathBuf>],
+    old_profile: &str,
+    mine: Option<&Path>,
+) -> bool {
+    let Some(mine) = mine else {
+        return false;
+    };
+    roots.iter().zip(targets).any(|(root, target)| {
+        root.kind == RootKind::Profile
+            && root.origin.eq_ignore_ascii_case(old_profile)
+            && target
+                .as_deref()
+                .is_some_and(|target| target.as_os_str().eq_ignore_ascii_case(mine.as_os_str()))
+    })
+}
+
 /// Puts back the rest of an open backup, then applies its settings and works out
 /// what to install again. `documents` are the ones already read from it.
 fn restore_from<S: backup::Source>(
@@ -1041,9 +1103,8 @@ fn restore_from<S: backup::Source>(
     };
     let target = |root: u32| targets.get(root as usize).cloned().flatten();
     // A profile's application data is what lies in its AppData folder.
-    let profiles: Vec<bool> = reader
-        .begin()
-        .roots
+    let roots = reader.begin().roots.clone();
+    let profiles: Vec<bool> = roots
         .iter()
         .map(|root| root.kind == RootKind::Profile)
         .collect();
@@ -1069,6 +1130,36 @@ fn restore_from<S: backup::Source>(
         Some(Err(error)) => (None, Some(error.to_string())),
         None => (None, None),
     };
+    // The picture after the settings, which say how it is fitted to the screen.
+    let picture = document(desktop_picture::DOCUMENT)
+        .filter(|_| apply_settings)
+        .map(|saved| {
+            let kept_in = std::env::var_os("LOCALAPPDATA")
+                .map(|folder| PathBuf::from(folder).join("Migrasoft"))
+                .ok_or_else(|| std::io::Error::other("this user's data folder was not found"))?;
+            desktop_picture::carry(&saved.bytes, &kept_in)
+        });
+    let registry = document(application_settings::DOCUMENT).map(|saved| {
+        let old_profile = application_settings::profile_of(&saved.bytes)?;
+        let mine = profiles::list()
+            .into_iter()
+            .find(|profile| profile.current)
+            .map(|profile| PathBuf::from(profile.path));
+        if !settings_belong_here(&roots, targets, &old_profile, mine.as_deref()) {
+            return Ok(None);
+        }
+        let replace = if_there.application_data == Existing::Replace;
+        application_settings::carry(&saved.bytes, replace).map(Some)
+    });
+    let (application_settings, application_settings_note) = match registry {
+        None => (None, None),
+        Some(Ok(Some(carried))) => (Some(carried), None),
+        Some(Ok(None)) => (
+            None,
+            Some("They belong with a profile from the old PC that was not put into yours.".into()),
+        ),
+        Some(Err(error)) => (None, Some(error.to_string())),
+    };
     let here = applications::installed();
     let reinstall = document(applications::DOCUMENT)
         .and_then(|saved| applications::from_document(&saved.bytes))
@@ -1085,6 +1176,10 @@ fn restore_from<S: backup::Source>(
         settings_error,
         reinstall,
         applications_listed: document(applications::DOCUMENT).is_some(),
+        application_settings,
+        application_settings_note,
+        desktop_picture: matches!(picture, Some(Ok(()))),
+        desktop_picture_error: picture.and_then(Result::err).map(|e| e.to_string()),
         report_file: None,
     })
 }
@@ -1644,6 +1739,59 @@ mod tests {
         *super::status() = Status::default();
         assert!(save_report(desktop.path(), "report").is_err());
         assert_eq!(fs::read_dir(desktop.path()).unwrap().count(), 2);
+    }
+
+    #[test]
+    fn application_settings_go_where_their_profile_goes_and_nowhere_else() {
+        let root = |kind, label: &str, origin: &str| backup::Root {
+            id: label.into(),
+            kind,
+            label: label.into(),
+            origin: origin.into(),
+        };
+        let roots = [
+            root(RootKind::Profile, "Ann", r"C:\Users\Ann"),
+            root(RootKind::Profile, "Ben", r"C:\Users\Ben"),
+            root(RootKind::Folder, "Projects", r"D:\Projects"),
+        ];
+        let mine = Path::new(r"C:\Users\ann.smith");
+        let put = |ann: Option<&str>, ben: Option<&str>| {
+            vec![ann.map(PathBuf::from), ben.map(PathBuf::from), None]
+        };
+        let here = |targets: &[Option<PathBuf>], whose: &str| {
+            settings_belong_here(&roots, targets, whose, Some(mine))
+        };
+        // Ann's settings were read on the old PC. Her profile goes into mine: they are mine.
+        let into_mine = put(Some(r"c:\users\ANN.SMITH"), None);
+        assert!(here(&into_mine, r"C:\Users\Ann"));
+        assert!(here(&into_mine, r"c:\users\ann"), "whatever the case");
+        // Her profile left out, or put into someone else's: they are not.
+        assert!(!here(&put(None, None), r"C:\Users\Ann"));
+        assert!(!here(
+            &put(Some(r"C:\Users\Someone"), None),
+            r"C:\Users\Ann"
+        ));
+        // Ben's profile put into mine does not make Ann's settings mine.
+        assert!(!here(
+            &put(None, Some(r"C:\Users\ann.smith")),
+            r"C:\Users\Ann"
+        ));
+        // A folder that happens to come from the same place is not a profile.
+        let folder = [root(RootKind::Folder, "Ann", r"C:\Users\Ann")];
+        let target = [Some(mine.to_path_buf())];
+        assert!(!settings_belong_here(
+            &folder,
+            &target,
+            r"C:\Users\Ann",
+            Some(mine)
+        ));
+        // And when it is not known who is signed in, nothing is written.
+        assert!(!settings_belong_here(
+            &roots,
+            &into_mine,
+            r"C:\Users\Ann",
+            None
+        ));
     }
 
     #[test]

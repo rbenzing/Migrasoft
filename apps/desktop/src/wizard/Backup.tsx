@@ -364,7 +364,12 @@ function ApplicationsStep(props: {
 }) {
   const { list, selected } = props;
   const all = list.applications.map(a => a.name);
-  const withData = list.applications.filter(a => a.data.length > 0).length;
+  // What is carried for an application: its data folders, and its settings in the registry.
+  const carried = (app: Application) => [
+    ...app.data.map(folder => folderPath(folder.slice(1))),
+    ...(app.registry.length > 0 ? ['settings in the registry'] : []),
+  ];
+  const withData = list.applications.filter(a => carried(a).length > 0).length;
   const toggle = (name: string, on: boolean) =>
     props.onSelect(on ? [...selected, name] : [...selected].filter(n => n !== name));
   return (
@@ -388,14 +393,10 @@ function ApplicationsStep(props: {
                 />
                 <span>
                   <strong>{app.name}</strong>
-                  <small>
-                    {app.data.length > 0
-                      ? app.data.map(d => folderPath(d.slice(1))).join(', ')
-                      : 'No data found: listed to install again'}
-                  </small>
+                  <small>{carried(app).join(', ') || 'No data found: listed to install again'}</small>
                 </span>
-                <span className={app.data.length > 0 ? 'tag ok' : 'tag'}>
-                  {app.data.length > 0 ? 'Data carried' : 'Reinstall only'}
+                <span className={carried(app).length > 0 ? 'tag ok' : 'tag'}>
+                  {carried(app).length > 0 ? 'Data carried' : 'Reinstall only'}
                 </span>
               </label>
             </li>
@@ -560,7 +561,8 @@ function AnotherPc(props: { choices: Choices; set: (change: Partial<Choices>) =>
         <legend>The new PC</legend>
         <p className="hint">
           On the new PC, open Migrasoft and choose Restore to this PC, then Receive from another PC.
-          Connect the two with a USB transfer cable, or put both on the same network.
+          Put both PCs on the same network, or join them with Ethernet, Thunderbolt, USB4 or a USB
+          transfer cable. An ordinary USB-C cable does not connect two PCs.
         </p>
         <Problem>{found.error}</Problem>
         {!found.value && !found.error && <p className="hint">Looking for the new PC…</p>}
