@@ -1,0 +1,384 @@
+// Restore to this PC: choose the backup, choose what to put back and where, go.
+import React, { useEffect, useState } from 'react';
+import {
+  api, count, message, size,
+  type BackupInfo, type CarriedSettings, type Found, type Overview, type RestoreDone,
+} from './api';
+import { Fact, Note, Problem, Running, SkippedList, Step, Steps, useJob, useLoaded } from './common';
+
+const STEPS = ['Backup', 'Contents', 'Restore'];
+
+interface Opened {
+  folder: string;
+  password: string | null;
+  info: BackupInfo;
+}
+
+export function Restore(props: { overview: Overview; onExit: () => void }) {
+  const [opened, setOpened] = useState<Opened | null>(null);
+  const [started, setStarted] = useState(false);
+  const step = started ? 2 : opened ? 1 : 0;
+  return (
+    <>
+      <Steps names={STEPS} current={step} />
+      {!opened && <ChooseBackup onOpen={setOpened} onExit={props.onExit} />}
+      {opened && !started && (
+        <Contents
+          overview={props.overview}
+          opened={opened}
+          onBack={() => setOpened(null)}
+          onStarted={() => setStarted(true)}
+        />
+      )}
+      {opened && started && <RestoreRun roots={opened.info.roots.map(r => r.label)} onExit={props.onExit} />}
+    </>
+  );
+}
+
+function ChooseBackup(props: { onOpen: (opened: Opened) => void; onExit: () => void }) {
+  const found = useLoaded<Found[]>(() => api.findBackups(), []);
+  const [folder, setFolder] = useState('');
+  const [password, setPassword] = useState('');
+  const [problem, setProblem] = useState('');
+  const [busy, setBusy] = useState(false);
+  // The first backup found is chosen until the user picks another.
+  useEffect(() => {
+    if (!folder && found.value?.length) setFolder(found.value[0].folder);
+  }, [found.value, folder]);
+  const chosen = found.value?.find(b => b.folder === folder);
+  // A folder typed by hand may need a password; one from the list says whether it does.
+  const needsPassword = chosen ? chosen.protected : folder.trim() !== '';
+  const open = async () => {
+    setProblem('');
+    setBusy(true);
+    try {
+      const secret = password === '' ? null : password;
+      const info = await api.openBackup(folder.trim(), secret);
+      props.onOpen({ folder: folder.trim(), password: secret, info });
+    } catch (failed) {
+      setProblem(message(failed));
+    } finally {
+      setBusy(false);
+    }
+  };
+  return (
+    <Step
+      title="Which backup should be restored?"
+      lead="Plug in the drive that holds the backup."
+      actions={<>
+        <button onClick={props.onExit}>Cancel</button>
+        <button className="primary" disabled={!folder.trim() || busy} onClick={open}>
+          {busy ? 'Opening…' : 'Open backup'}
+        </button>
+      </>}
+    >
+      <Problem>{found.error || problem}</Problem>
+      <div className="columns">
+        <fieldset className="panel">
+          <legend>Backups found</legend>
+          {!found.value && !found.error && <p className="hint">Looking on your drives…</p>}
+          {found.value?.length === 0 && (
+            <p className="hint">No backup was found at the top of a drive. Enter its folder on the right.</p>
+          )}
+          <ul className="choices scroll">
+            {found.value?.map(backup => (
+              <li key={backup.folder}>
+                <label className="check">
+                  <input
+                    type="radio"
+                    name="backup"
+                    checked={folder === backup.folder}
+                    onChange={() => setFolder(backup.folder)}
+                  />
+                  <span>
+                    <strong>{backup.name}</strong>
+                    <small>{backup.folder}</small>
+                  </span>
+                  <span className={backup.protected ? 'tag ok' : 'tag'}>
+                    {backup.protected ? 'Protected' : 'Not protected'}
+                  </span>
+                </label>
+              </li>
+            ))}
+          </ul>
+        </fieldset>
+        <fieldset className="panel">
+          <legend>Open</legend>
+          <div className="fields">
+            <label>
+              Backup folder
+              <input value={folder} placeholder="E:\Migrasoft Backup OLD-PC 2026-12-14" onChange={e => setFolder(e.target.value)} />
+            </label>
+            {needsPassword && (
+              <label>
+                Password
+                <input
+                  type="password"
+                  autoComplete="current-password"
+                  value={password}
+                  onChange={e => setPassword(e.target.value)}
+                  onKeyDown={e => e.key === 'Enter' && open()}
+                />
+              </label>
+            )}
+          </div>
+        </fieldset>
+      </div>
+    </Step>
+  );
+}
+
+function Contents(props: {
+  overview: Overview;
+  opened: Opened;
+  onBack: () => void;
+  onStarted: () => void;
+}) {
+  const { overview, opened } = props;
+  const { info } = opened;
+  const mine = overview.profiles.find(p => p.current)?.path ?? '';
+  // A profile goes into the signed-in user's profile unless the user picks another;
+  // any other folder goes back where it was.
+  const [targets, setTargets] = useState<(string | null)[]>(
+    info.roots.map(root => (root.kind === 'profile' ? mine : root.origin)),
+  );
+  const [replace, setReplace] = useState(false);
+  const [settings, setSettings] = useState(info.settings !== null);
+  const [problem, setProblem] = useState('');
+  const setTarget = (index: number, target: string | null) =>
+    setTargets(now => now.map((t, i) => (i === index ? target : t)));
+  const allowed = overview.profiles.filter(p => p.current || overview.elevated);
+  const anything = targets.some(t => t !== null && t !== '') || settings;
+
+  const start = async () => {
+    setProblem('');
+    try {
+      await api.startRestore({
+        folder: opened.folder,
+        password: opened.password,
+        targets: targets.map(t => (t === '' ? null : t)),
+        replace_existing: replace,
+        settings,
+      });
+      props.onStarted();
+    } catch (failed) {
+      setProblem(message(failed));
+    }
+  };
+
+  return (
+    <Step
+      title="What should be put back?"
+      lead={`Backup of ${info.computer}, made ${new Date(info.created * 1000).toLocaleDateString('en-US', { dateStyle: 'long' })}.`}
+      actions={<>
+        <button onClick={props.onBack}>Back</button>
+        <button className="primary" disabled={!anything} onClick={start}>
+          Start restore
+        </button>
+      </>}
+    >
+      <Problem>{problem}</Problem>
+      <div className="columns wide-first">
+        <fieldset className="panel fill">
+          <legend>Files</legend>
+          <ul className="choices scroll">
+            {info.roots.map((root, index) => {
+              const on = targets[index] !== null;
+              const id = `target-${index}`;
+              return (
+                <li key={index} className="target">
+                  <label className="check">
+                    <input
+                      type="checkbox"
+                      checked={on}
+                      onChange={e =>
+                        setTarget(index, e.target.checked ? (root.kind === 'profile' ? mine : root.origin) : null)
+                      }
+                    />
+                    <span>
+                      <strong>{root.label}</strong>
+                      <small>
+                        {root.kind === 'profile' ? 'Profile' : 'Folder'} from {root.origin}
+                      </small>
+                    </span>
+                  </label>
+                  {on && (
+                    <label className="into" htmlFor={id}>
+                      Put into
+                      {root.kind === 'profile' ? (
+                        <select id={id} value={targets[index] ?? ''} onChange={e => setTarget(index, e.target.value)}>
+                          {allowed.map(profile => (
+                            <option key={profile.sid} value={profile.path}>
+                              {profile.name}
+                              {profile.current ? ' (signed in now)' : ''}
+                            </option>
+                          ))}
+                        </select>
+                      ) : (
+                        <input id={id} value={targets[index] ?? ''} onChange={e => setTarget(index, e.target.value)} />
+                      )}
+                    </label>
+                  )}
+                </li>
+              );
+            })}
+          </ul>
+        </fieldset>
+        <div className="stack">
+          <fieldset className="panel">
+            <legend>If a file is already there</legend>
+            <label className="check">
+              <input type="radio" name="existing" checked={!replace} onChange={() => setReplace(false)} />
+              <span>
+                <strong>Keep the file on this PC</strong>
+                <small>Nothing already here is changed.</small>
+              </span>
+            </label>
+            <label className="check">
+              <input type="radio" name="existing" checked={replace} onChange={() => setReplace(true)} />
+              <span>
+                <strong>Replace it with the one from the backup</strong>
+                <small>The file on this PC is overwritten.</small>
+              </span>
+            </label>
+          </fieldset>
+          <fieldset className="panel">
+            <legend>Also in this backup</legend>
+            {info.settings !== null ? (
+              <label className="check">
+                <input type="checkbox" checked={settings} onChange={e => setSettings(e.target.checked)} />
+                <span>
+                  <strong>Apply Windows settings</strong>
+                  <small>{count(info.settings, 'setting', 'settings')}, for the person signed in now.</small>
+                </span>
+              </label>
+            ) : (
+              <p className="hint">No Windows settings.</p>
+            )}
+            <p className="hint">
+              {info.applications.length > 0
+                ? `${count(info.applications.length, 'application', 'applications')} listed. After the restore you will see which to install again.`
+                : 'No application list.'}
+            </p>
+          </fieldset>
+        </div>
+      </div>
+    </Step>
+  );
+}
+
+function RestoreRun(props: { roots: string[]; onExit: () => void }) {
+  const status = useJob(true);
+  const [cancelling, setCancelling] = useState(false);
+  if (!status || status.state === 'running') {
+    return (
+      <Step
+        title="Restoring"
+        lead="Keep the drive plugged in."
+        actions={
+          <button
+            disabled={cancelling}
+            onClick={() => {
+              setCancelling(true);
+              void api.cancel();
+            }}
+          >
+            {cancelling ? 'Stopping…' : 'Stop the restore'}
+          </button>
+        }
+      >
+        <Running status={status} verb="Restoring" />
+      </Step>
+    );
+  }
+  const done = <button className="primary" onClick={props.onExit}>Done</button>;
+  if (status.state === 'done' && status.restore) {
+    return (
+      <Step title="The restore is complete" actions={done}>
+        <RestoreResult result={status.restore} roots={props.roots} />
+      </Step>
+    );
+  }
+  return (
+    <Step
+      title={status.state === 'cancelled' ? 'The restore was stopped' : 'The restore did not finish'}
+      lead="Files already restored stay where they are. You can run the restore again."
+      actions={done}
+    >
+      <Problem>{status.message}</Problem>
+    </Step>
+  );
+}
+
+function settingsSummary(settings: CarriedSettings): string {
+  switch (settings.status) {
+    case 'applied':
+      return `${count(settings.changed.length, 'setting', 'settings')} changed. Some take effect after you sign out.`;
+    case 'no_changes':
+      return 'Already the same as on the old PC.';
+    case 'rolled_back':
+      return `Not applied, and this PC's settings are as they were. ${settings.detail}`;
+    case 'recovery_required':
+      return `Stopped part-way. Check the settings listed below by hand. ${settings.detail}`;
+  }
+}
+
+function RestoreResult(props: { result: RestoreDone; roots: string[] }) {
+  const { report, settings, settings_error: settingsError, reinstall } = props.result;
+  const byHand = settings?.by_hand ?? [];
+  return (
+    <div className="columns wide-first">
+      <div className="stack">
+        <dl className="facts">
+          <Fact label="Restored">
+            {count(report.files, 'file', 'files')}, {size(report.bytes)}
+          </Fact>
+          {report.kept > 0 && (
+            <Fact label="Left as they were">{count(report.kept, 'file', 'files')} already on this PC</Fact>
+          )}
+          {settings && <Fact label="Windows settings">{settingsSummary(settings)}</Fact>}
+          {settingsError && <Fact label="Windows settings">Not applied. {settingsError}</Fact>}
+        </dl>
+        <SkippedList total={report.skipped} listed={report.skipped_listed} roots={props.roots} />
+        {report.backup.skipped > 0 && (
+          <Note>
+            {count(report.backup.skipped, 'item was', 'items were')} skipped when the backup was made, so
+            {report.backup.skipped === 1 ? ' it is' : ' they are'} not in it.
+          </Note>
+        )}
+        {byHand.length > 0 && (
+          <details className="skipped">
+            <summary>{count(byHand.length, 'setting', 'settings')} to set by hand</summary>
+            <ul className="rows scroll">
+              {byHand.map(item => (
+                <li key={item.label}>
+                  <span>{item.label}</span>
+                  <span className="tag">Old PC: {item.value}</span>
+                </li>
+              ))}
+            </ul>
+          </details>
+        )}
+      </div>
+      <fieldset className="panel fill">
+        <legend>Applications to install again</legend>
+        {reinstall.length === 0 ? (
+          <p className="hint">Every application in the backup's list is already installed here.</p>
+        ) : (
+          <ul className="rows scroll">
+            {reinstall.map(app => (
+              <li key={app.name}>
+                <span>
+                  <strong>{app.name}</strong> {app.version}
+                </span>
+                <span className={app.data.length > 0 ? 'tag ok' : 'tag'}>
+                  {app.data.length > 0 ? 'Data restored' : 'No data'}
+                </span>
+              </li>
+            ))}
+          </ul>
+        )}
+      </fieldset>
+    </div>
+  );
+}

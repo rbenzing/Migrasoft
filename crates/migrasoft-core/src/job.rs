@@ -8,8 +8,8 @@ use crate::{
     adapter::valid_component,
     applications,
     backup::{
-        BackupReader, BackupWriter, Begin, Error, FolderSink, FolderSource, PART_BYTES, Progress,
-        Protection, Result, Root, RootKind, Sink, Totals, add_tree, is_part_name,
+        BackupReader, BackupWriter, Begin, Error, FolderSink, FolderSource, Item, PART_BYTES,
+        Progress, Protection, Result, Root, RootKind, Sink, Totals, add_tree, is_part_name,
     },
     profiles,
 };
@@ -130,6 +130,10 @@ impl Plan {
     ) -> Result<Totals> {
         self.checked_sources()?;
         let mut writer = BackupWriter::create(sink, protection, self.begin())?;
+        // Documents go first, so a backup can say what it holds without being read through.
+        for document in &self.documents {
+            writer.document(&document.name, &document.bytes)?;
+        }
         for (index, source) in self.sources.iter().enumerate() {
             let leave_out = |path: &[String]| match source.kind {
                 RootKind::Profile => profiles::leave_out(path, &source.app_data),
@@ -142,9 +146,6 @@ impl Plan {
                 &leave_out,
                 progress,
             )?;
-        }
-        for document in &self.documents {
-            writer.document(&document.name, &document.bytes)?;
         }
         writer.finish()
     }
@@ -215,6 +216,54 @@ fn remove_parts(folder: &Path) -> io::Result<()> {
         fs::remove_file(entry.path())?;
     }
     fs::remove_dir(folder)
+}
+
+/// What a backup says it holds, and its documents, read from the start of the
+/// backup without going through the files.
+pub fn describe(folder: &Path, password: Option<&[u8]>) -> Result<(Begin, Vec<Document>)> {
+    let mut reader = open_folder(folder, password)?;
+    let mut documents = Vec::new();
+    while documents.len() < reader.begin().documents.len() {
+        match reader.next_item()? {
+            Item::Document { name, bytes } => documents.push(Document { name, bytes }),
+            // Documents are written before any file, so the rest come later or never.
+            _ => break,
+        }
+    }
+    Ok((reader.begin().clone(), documents))
+}
+
+/// A folder name for a backup of `computer` made at `created` (seconds since
+/// 1970-01-01 UTC), such as `Migrasoft Backup OFFICE-PC 2026-12-14`.
+pub fn backup_name(computer: &str, created: u64) -> String {
+    let computer: String = computer
+        .chars()
+        .map(|c| {
+            if c.is_alphanumeric() || matches!(c, '-' | '_') {
+                c
+            } else {
+                '-'
+            }
+        })
+        .take(32)
+        .collect();
+    let computer = if computer.is_empty() { "PC" } else { &computer };
+    // Days to a calendar date, by Howard Hinnant's `civil_from_days`.
+    let days = (created / 86_400) as i64 + 719_468;
+    let era = days.div_euclid(146_097);
+    let day_of_era = days.rem_euclid(146_097);
+    let year_of_era =
+        (day_of_era - day_of_era / 1_460 + day_of_era / 36_524 - day_of_era / 146_096) / 365;
+    let day_of_year = day_of_era - (365 * year_of_era + year_of_era / 4 - year_of_era / 100);
+    let month_index = (5 * day_of_year + 2) / 153;
+    let day = day_of_year - (153 * month_index + 2) / 5 + 1;
+    let month = if month_index < 10 {
+        month_index + 3
+    } else {
+        month_index - 9
+    };
+    let year = year_of_era + era * 400 + i64::from(month <= 2);
+    format!("Migrasoft Backup {computer} {year:04}-{month:02}-{day:02}")
 }
 
 /// Opens the backup in `folder` for reading.
@@ -422,6 +471,72 @@ mod tests {
         // ...but in any other folder those names mean nothing.
         assert!(new_pc.path().join("Photos/AppData").is_file());
         assert!(new_pc.path().join("Photos/NTUSER.DAT").is_file());
+    }
+
+    #[test]
+    fn a_backup_describes_itself_and_gives_its_documents_without_reading_the_files() {
+        let (pc, drive) = (tempfile::tempdir().unwrap(), tempfile::tempdir().unwrap());
+        let alice = profile(pc.path());
+        let plan = plan(
+            vec![source(RootKind::Profile, "Alice", &alice)],
+            &[("applications", b"[1]"), ("settings", b"{}")],
+        );
+        let (folder, _) = plan
+            .run_to_folder(
+                drive.path(),
+                "Backup",
+                &Protection::Password(b"pw"),
+                &mut |_| true,
+            )
+            .unwrap();
+        let (begin, documents) = describe(&folder, Some(b"pw")).unwrap();
+        assert_eq!((begin.computer.as_str(), begin.roots.len()), ("OLD-PC", 1));
+        let read: Vec<_> = documents
+            .iter()
+            .map(|d| (d.name.as_str(), &d.bytes[..]))
+            .collect();
+        assert_eq!(
+            read,
+            [("applications", &b"[1]"[..]), ("settings", &b"{}"[..])]
+        );
+        assert!(matches!(
+            describe(&folder, Some(b"no")),
+            Err(Error::WrongPassword)
+        ));
+
+        // A backup with no documents describes itself too.
+        let bare = self::plan(vec![source(RootKind::Profile, "Alice", &alice)], &[]);
+        let (folder, _) = bare
+            .run_to_folder(drive.path(), "Bare", &Protection::None, &mut |_| true)
+            .unwrap();
+        assert!(describe(&folder, None).unwrap().1.is_empty());
+    }
+
+    #[test]
+    fn a_backup_is_named_after_the_pc_and_the_date() {
+        assert_eq!(
+            backup_name("OFFICE-PC", 1_797_206_400),
+            "Migrasoft Backup OFFICE-PC 2026-12-14"
+        );
+        assert_eq!(
+            backup_name("OFFICE-PC", 1_797_292_799),
+            "Migrasoft Backup OFFICE-PC 2026-12-14"
+        );
+        assert_eq!(backup_name("a", 0), "Migrasoft Backup a 1970-01-01");
+        assert_eq!(
+            backup_name("a", 951_782_400),
+            "Migrasoft Backup a 2000-02-29"
+        );
+        assert_eq!(
+            backup_name("a", 4_102_444_799),
+            "Migrasoft Backup a 2099-12-31"
+        );
+        // Whatever the PC is called, the result is a usable folder name.
+        for computer in ["", "My PC", "a/b\\c:d", "nul.", &"x".repeat(300)] {
+            let name = backup_name(computer, 1_797_206_400);
+            assert!(valid_component(&name), "{name}");
+        }
+        assert_eq!(backup_name("", 0), "Migrasoft Backup PC 1970-01-01");
     }
 
     #[test]

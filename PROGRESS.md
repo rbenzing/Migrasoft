@@ -22,7 +22,7 @@ The owner reviewed the app and reset its scope; [PRODUCT.md](PRODUCT.md) is the 
 | 3. Profiles and extra folders: list accounts, what to leave out, files in use, administrator prompt | Partly done: `profiles.rs`, `job.rs`, `migrasoft-winfs/src/elevate.rs`. Files in use are skipped and listed; reading them from a snapshot is not wired in |
 | 4. Applications: data to carry and a reinstall list | Done in the engine: `applications.rs`. Restoring onto a different account name and the wizard's lists come with steps 6 |
 | 5. Windows settings carried in the same backup | Done in the engine: `carry_settings` in `preference_restore.rs` |
-| 6. The wizard, replacing the current 18 screens | Not started |
+| 6. The wizard, replacing the current 18 screens | Done: `apps/desktop/src/wizard/` and `src-tauri/src/wizard.rs`. Not yet run as the real app by a person |
 | 7. Direct transfer: discovery, pairing code, the same stream over the network | Not started |
 | 8. Delete the old engine, its screens, tests and documents | Not started |
 | 9. Run it on real hardware | Not started |
@@ -57,6 +57,16 @@ Limits to state in the interface: saved passwords and cookies in Chrome, Edge an
 - A settings document is checked when written and when read: a value outside a setting's range, as a damaged or forged backup might hold, is refused.
 
 Limits to state in the interface: the settings are those of the signed-in user on the old PC, applied to the signed-in user on the new one; other accounts' settings are not carried, because their registry is not loaded. Of the settings read, the ones this app may write are the theme, mouse, keyboard and File Explorer options and the settings Windows exposes through its own programming interface; the rest are listed for the user to set by hand. Some take effect only after signing out.
+
+**The wizard (step 6).** The 18 screens are gone. The app opens on two choices, Back up this PC and Restore to this PC.
+
+- Backing up is five steps: profiles and other folders, applications, Windows settings, destination, and the run with its result. Restoring is three: choose the backup (those at the top of each drive are found automatically), choose what to put back and where, and the run with its result. Each step is one question that fits the window; long lists scroll inside their own panel.
+- Defaults do the expected thing: the signed-in profile, every application, the settings, a password. A profile is restored into the signed-in user's profile unless another is picked; any other folder goes back where it was; files already on the new PC are kept.
+- `wizard.rs` holds the eleven commands behind it. One backup or restore runs at a time on its own thread; the interface asks for its status and can stop it. A profile path from the interface is accepted only if it is a profile on this PC that the app has the right to read, and a profile is only ever restored into a profile.
+- The result screens say what was carried, what was skipped and why, which settings changed and which to set by hand, and which applications to install again.
+- Checked by test: 14 interface tests of both flows with mocked commands (defaults, every choice changed, a wrong password, a refused administrator prompt, failure, stopping, nothing chosen, no drive, no backup found), no accessibility violations on any of the 11 screens in either theme, keyboard operation and focus, and no window scrolling at 1280×800 and 1120×720. A native test runs a real password-protected backup and restore of a folder through the same commands and compares the files; CI now runs it on Windows.
+
+Not yet done: nobody has clicked through the real app window, and the interface tests use mocked commands, so the wiring between the two is verified only by types and by the native command test. There is no folder picker (paths are typed), no size estimate before a backup, and no percentage while it runs, because the total is not known in advance. The backup folder's date is in UTC while the restore screen shows local time. The old commands and engine are still compiled into the app, unused, until step 8.
 
 Checked by test: round trips with and without a password; wrong and missing passwords told apart from damage; any changed byte, swapped blocks, a missing part, a part from another backup and a stream cut short are all detected; 60,000 files in one backup; forged backups that name paths outside their roots or lie about counts and digests are refused; keep or replace existing files; cancelling.
 

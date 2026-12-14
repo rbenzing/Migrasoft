@@ -1,0 +1,180 @@
+// The native commands the wizard calls, and the shapes they return.
+import { invoke } from '@tauri-apps/api/core';
+
+export interface Profile {
+  sid: string;
+  name: string;
+  path: string;
+  /** The account running the app. Other profiles need administrator rights. */
+  current: boolean;
+}
+
+export interface Overview {
+  computer: string;
+  elevated: boolean;
+  profiles: Profile[];
+}
+
+export interface Application {
+  name: string;
+  version: string;
+  publisher: string;
+  /** Data folders below a profile, each as a list of names starting with AppData. */
+  data: string[][];
+}
+
+export interface ApplicationList {
+  applications: Application[];
+  /** Data folders that no listed application claims. */
+  other: string[][];
+}
+
+export interface SettingRow {
+  label: string;
+  /** True if the app sets it on the new PC; false if the user sets it by hand. */
+  applied: boolean;
+}
+
+export interface Drive {
+  root: string;
+  label: string;
+  removable: boolean;
+  free: number;
+  total: number;
+}
+
+export interface Skipped {
+  root: number;
+  path: string;
+  reason: string;
+}
+
+export interface Totals {
+  files: number;
+  directories: number;
+  bytes: number;
+  skipped: number;
+  skipped_listed: Skipped[];
+}
+
+export interface BackupDone {
+  folder: string;
+  protected: boolean;
+  totals: Totals;
+}
+
+export interface SettingChange {
+  id: string;
+  label: string;
+  before: number;
+  after: number;
+}
+
+export interface CarriedSettings {
+  status: 'applied' | 'no_changes' | 'rolled_back' | 'recovery_required';
+  changed: SettingChange[];
+  same: number;
+  by_hand: { label: string; value: number }[];
+  detail: string;
+}
+
+export interface RestoreDone {
+  report: {
+    files: number;
+    directories: number;
+    bytes: number;
+    kept: number;
+    skipped: number;
+    skipped_listed: Skipped[];
+    backup: Totals;
+  };
+  settings: CarriedSettings | null;
+  settings_error: string | null;
+  reinstall: Application[];
+}
+
+export interface Status {
+  state: 'idle' | 'running' | 'done' | 'failed' | 'cancelled';
+  restoring: boolean;
+  files: number;
+  bytes: number;
+  current: string;
+  message: string;
+  backup: BackupDone | null;
+  restore: RestoreDone | null;
+}
+
+export interface Found {
+  folder: string;
+  name: string;
+  protected: boolean;
+}
+
+export interface BackupInfo {
+  computer: string;
+  created: number;
+  roots: { kind: 'profile' | 'folder'; label: string; origin: string }[];
+  applications: Application[];
+  settings: number | null;
+}
+
+export interface BackupRequest {
+  profiles: string[];
+  folders: string[];
+  applications: Application[];
+  other_data: string[][];
+  settings: boolean;
+  destination: string;
+  password: string | null;
+}
+
+export interface RestoreRequest {
+  folder: string;
+  password: string | null;
+  targets: (string | null)[];
+  replace_existing: boolean;
+  settings: boolean;
+}
+
+export const api = {
+  overview: () => invoke<Overview>('wizard_overview'),
+  applications: (profiles: string[]) => invoke<ApplicationList>('wizard_applications', { profiles }),
+  settings: () => invoke<SettingRow[]>('wizard_settings'),
+  drives: () => invoke<Drive[]>('wizard_drives'),
+  startBackup: (request: BackupRequest) => invoke<void>('wizard_start_backup', { request }),
+  status: () => invoke<Status>('wizard_status'),
+  cancel: () => invoke<void>('wizard_cancel'),
+  findBackups: () => invoke<Found[]>('wizard_find_backups'),
+  openBackup: (folder: string, password: string | null) =>
+    invoke<BackupInfo>('wizard_open_backup', { folder, password }),
+  startRestore: (request: RestoreRequest) => invoke<void>('wizard_start_restore', { request }),
+  restartAsAdministrator: () => invoke<boolean>('wizard_restart_as_administrator'),
+};
+
+/** A native command's failure as text for the user. */
+export function message(error: unknown): string {
+  return typeof error === 'string' ? error : error instanceof Error ? error.message : String(error);
+}
+
+const UNITS = ['bytes', 'KB', 'MB', 'GB', 'TB'];
+
+/** A size for people: "1.5 GB", "320 MB". */
+export function size(bytes: number): string {
+  let value = bytes;
+  let unit = 0;
+  while (value >= 1024 && unit < UNITS.length - 1) {
+    value /= 1024;
+    unit += 1;
+  }
+  const digits = unit === 0 || value >= 100 ? 0 : 1;
+  return `${value.toFixed(digits)} ${UNITS[unit]}`;
+}
+
+export function count(n: number, one: string, many: string): string {
+  return `${n.toLocaleString('en-US')} ${n === 1 ? one : many}`;
+}
+
+/** A data folder as the user would see it in File Explorer. */
+export function folderPath(names: string[]): string {
+  return names.join('\\');
+}

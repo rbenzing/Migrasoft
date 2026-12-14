@@ -27,7 +27,7 @@ const PARTIAL_SUFFIX: &str = ".migrasoft-partial";
 const MAX_SKIPPED_LISTED: usize = 2000;
 
 /// How far a backup or restore has got.
-#[derive(Debug, Clone, Default)]
+#[derive(Debug, Clone, Default, serde::Serialize)]
 pub struct Progress {
     pub files: u64,
     pub bytes: u64,
@@ -45,7 +45,7 @@ pub enum Existing {
 }
 
 /// What a restore did.
-#[derive(Debug, Clone, Default, PartialEq, Eq)]
+#[derive(Debug, Clone, Default, PartialEq, Eq, serde::Serialize)]
 pub struct RestoreReport {
     pub files: u64,
     pub directories: u64,

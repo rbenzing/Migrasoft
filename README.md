@@ -7,9 +7,9 @@
 [![License](https://img.shields.io/badge/License-Apache--2.0-blue?style=for-the-badge)](LICENSE)
 [![Buy Me A Coffee](https://img.shields.io/badge/Buy%20Me%20A%20Coffee-FFDD00?style=for-the-badge&logo=buymeacoffee&logoColor=black)](https://buymeacoffee.com/russellbenzing)
 
-**Encrypted, offline backup and migration for Windows 11 PCs**
+**One full backup of a Windows 11 PC, put back on the new one**
 
-🔐 **Encrypted repositories** • 🔁 **PC-to-PC transfer** • 🧭 **Selective recovery** • 🛡️ **NTFS-aware capture**
+👤 **Profiles and folders** • 🧩 **Application data** • ⚙️ **Windows settings** • 🔐 **Optional password**
 
 [Features](#-features) • [Screenshots](#-screenshots) • [Build](#-build) • [Use](#-use) • [Limitations](#-limitations) • [Documentation](#-documentation)
 
@@ -17,28 +17,27 @@
 
 ---
 
-Migrasoft is a portable, GUI-only Windows 11 x64 application for moving users, files, settings and applications between PCs. It uses no cloud service, account or telemetry: data goes into encrypted repositories on local or external storage, or directly to another PC on the local network.
+Migrasoft moves a person's setup from one Windows 11 PC to another. On the old PC you choose the user profiles and any other folders, the applications whose data to keep, and your Windows settings, then a drive to put them on. On the new PC you open the backup and choose what to put back. There is nothing to set up first, no schedule and no history to manage, and no cloud service, account or telemetry.
 
-> **Pre-alpha. Not GA. Use test data only.** Version `1.0.0` will mean the scoped product code is complete. Most Windows-native features are implemented in source but not yet validated on real hardware. Implementation status is tracked in [PROGRESS.md](PROGRESS.md) and the [phase tracker](docs/PHASE-TRACKER.md).
+> **Pre-release. Use test data only.** The app is being rebuilt around this simpler flow; [PROGRESS.md](PROGRESS.md) has the plan and what is done. It has not yet been validated on real hardware, and sending a backup straight to another PC is not in the wizard yet.
 
 ## ✨ Features
 
-- **🔐 Encrypted repositories** — password-encrypted repositories with an optional offline recovery key; deduplicated 4 MiB chunks with adaptive Zstandard compression; full verification of every generation; portable `.migra` export and import.
-- **📁 Folder and personal backup** — back up trusted folders or the eight Windows known folders as full or NTFS incremental generations, including from temporary VSS snapshots across multiple volumes.
-- **🧭 Recovery** — restore to a new folder; preview and resume selective recovery with an authenticated journal; recover several generations step by step; experimental restricted merge into the current user profile.
-- **🛡️ NTFS metadata** — timestamps, basic attributes, named data streams, compression, sparse files, complete hard-link groups and supported owner/group/DACL descriptors, with restricted protected restore.
-- **🔁 Peer transfer** — one-time private invitation and TLS 1.3 archive transfer on an approved local IPv4 interface.
-- **⚙️ Settings and applications** — review 281 Windows settings on the destination, capture 41 preferences and restore up to 29; application inventory, a VS Code adapter, and MSI trust review with interactive installation.
-- **🧑‍💻 Developer migration** — Git bundles, Docker images, WSL distributions, Hyper-V VMs, SQLite databases and explicitly selected developer export bundles.
-- **♻️ Repository maintenance** — retention and reactivation, retired-generation export and purge, orphan cleanup, donor-based repair and repository-wide audit.
+- **👤 Profiles and folders**: one or several user profiles, plus any other folders you add. Other people's profiles need administrator rights, which the app asks for only then.
+- **🧩 Applications**: programs cannot be moved between PCs, so Migrasoft carries each chosen application's data from `AppData`, without its caches, and lists what to install again on the new PC.
+- **⚙️ Windows settings**: the signed-in user's theme, mouse, keyboard and File Explorer settings are applied on the new PC; the ones it cannot apply are listed with their old values.
+- **💾 One backup folder**: written to a USB stick or drive as 2 GB parts, so FAT32 drives work. A backup that fails or is stopped leaves nothing behind.
+- **🔐 Optional password**: on by default. With one, the backup is encrypted (AES-256-GCM, key from Argon2id). Without one, anyone who has the drive can read it, and the app says so.
+- **🧾 A plain result**: what was carried, what was skipped and why. Files open in another program, links and online-only cloud files are skipped and listed, never silently lost.
+- **↩️ Careful restore**: each file is checked against its digest before it takes its real name. Files already on the new PC are kept unless you choose to replace them.
 
 ## 📸 Screenshots
 
 <div align="center">
 
-<a href="docs/screenshots/home-light.png"><picture><source media="(prefers-color-scheme: dark)" srcset="docs/screenshots/home-dark.png"><img src="docs/screenshots/home-light.png" alt="Home: a four-step path for moving to a new PC, with the repository state in the header" width="720"></picture></a>
+<a href="docs/screenshots/home-light.png"><picture><source media="(prefers-color-scheme: dark)" srcset="docs/screenshots/home-dark.png"><img src="docs/screenshots/home-light.png" alt="Home: two choices, back up this PC or restore to this PC" width="720"></picture></a>
 
-**One task at a time** — a sidebar of tasks, a four-step path for moving to a new PC, and the repository's lock state always in view. Nothing scrolls the window: every task fits it.
+**Two tasks.** Back up on the old PC, restore on the new one.
 
 </div>
 
@@ -46,38 +45,54 @@ Migrasoft is a portable, GUI-only Windows 11 x64 application for moving users, f
 <tr>
 <td width="50%" valign="top">
 
-<a href="docs/screenshots/backup-light.png"><picture><source media="(prefers-color-scheme: dark)" srcset="docs/screenshots/backup-dark.png"><img src="docs/screenshots/backup-light.png" alt="Back up: a folder, the open repository and the committed result in the status bar" width="440"></picture></a>
+<a href="docs/screenshots/backup-profiles-light.png"><picture><source media="(prefers-color-scheme: dark)" srcset="docs/screenshots/backup-profiles-dark.png"><img src="docs/screenshots/backup-profiles-light.png" alt="Step 1: choose user profiles and add other folders"></picture></a>
 
-**Back up** — save a folder as a new verified generation; the result always appears in the status bar, next to what you just did.
+**1. Profiles and folders.** Whose files to carry, and any folders outside them.
 
 </td>
 <td width="50%" valign="top">
 
-<a href="docs/screenshots/recovery-light.png"><picture><source media="(prefers-color-scheme: dark)" srcset="docs/screenshots/recovery-dark.png"><img src="docs/screenshots/recovery-light.png" alt="Restore: choose a generation, preview a selective recovery and approve the exact plan" width="440"></picture></a>
+<a href="docs/screenshots/backup-applications-light.png"><picture><source media="(prefers-color-scheme: dark)" srcset="docs/screenshots/backup-applications-dark.png"><img src="docs/screenshots/backup-applications-light.png" alt="Step 2: choose applications; each shows whether its data was found"></picture></a>
 
-**Recover** — pick a generation, then restore it whole or preview a selective recovery and approve the exact plan before anything is written.
+**2. Applications.** Each one shows the data found for it, or that it is reinstall-only.
 
 </td>
 </tr>
 <tr>
 <td width="50%" valign="top">
 
-<a href="docs/screenshots/settings-light.png"><picture><source media="(prefers-color-scheme: dark)" srcset="docs/screenshots/settings-dark.png"><img src="docs/screenshots/settings-light.png" alt="Windows settings coverage review for the selected backup" width="440"></picture></a>
+<a href="docs/screenshots/backup-destination-light.png"><picture><source media="(prefers-color-scheme: dark)" srcset="docs/screenshots/backup-destination-dark.png"><img src="docs/screenshots/backup-destination-light.png" alt="Step 4: choose a drive and a password"></picture></a>
 
-**Review settings** — see which Windows settings a backup captured, which can be restored and which need another workflow.
+**4. Destination.** A drive, and a password unless you opt out.
 
 </td>
 <td width="50%" valign="top">
 
-<a href="docs/screenshots/peer-light.png"><picture><source media="(prefers-color-scheme: dark)" srcset="docs/screenshots/peer-dark.png"><img src="docs/screenshots/peer-light.png" alt="Peer transfer: receive an encrypted archive from a sender on the local network" width="440"></picture></a>
+<a href="docs/screenshots/backup-complete-light.png"><picture><source media="(prefers-color-scheme: dark)" srcset="docs/screenshots/backup-complete-dark.png"><img src="docs/screenshots/backup-complete-light.png" alt="The result: what was carried and what was skipped, with reasons"></picture></a>
 
-**Transfer directly** — send an encrypted archive from one PC to another over a private, one-time invitation.
+**The result.** What was carried, and what was skipped and why.
+
+</td>
+</tr>
+<tr>
+<td width="50%" valign="top">
+
+<a href="docs/screenshots/restore-contents-light.png"><picture><source media="(prefers-color-scheme: dark)" srcset="docs/screenshots/restore-contents-dark.png"><img src="docs/screenshots/restore-contents-light.png" alt="Restore: choose what to put back and where"></picture></a>
+
+**Restore.** What to put back, into which profile or folder.
+
+</td>
+<td width="50%" valign="top">
+
+<a href="docs/screenshots/restore-complete-light.png"><picture><source media="(prefers-color-scheme: dark)" srcset="docs/screenshots/restore-complete-dark.png"><img src="docs/screenshots/restore-complete-light.png" alt="After a restore: files restored, settings applied and applications to install again"></picture></a>
+
+**Afterwards.** Settings applied, and the applications to install again.
 
 </td>
 </tr>
 </table>
 
-<sub>The pictures are the real application window at its default size (1280×800) with mocked native commands and sample data, in your system's light or dark theme; no backup, restore or transfer is performed. Each links to the full-size image. Regenerate them with `npm run screenshots` in `apps/desktop`.</sub>
+<sub>The pictures are the real application window at its default size (1280×800) with mocked native commands and sample data, in your system's light or dark theme; no backup or restore is performed to make them. Regenerate them with `npm run screenshots` in `apps/desktop`.</sub>
 
 ## 🏗️ Build
 
@@ -126,16 +141,19 @@ To test the pipeline without publishing anything, run the **Release** workflow b
 
 ## 🚀 Use
 
-Run Migrasoft only in a disposable Windows VM with synthetic files. A first session:
+Until the app has been validated on real hardware, try it only in a disposable Windows VM with test files.
 
-1. Create a folder with a few test documents, Unicode names, subdirectories and an empty file.
-2. Create a new repository outside that folder and back the folder up.
-3. Edit, add and remove some files, then back up again.
-4. List and verify both generations, and restore each to its own newly created directory.
-5. Export the newer generation, import it into a third new repository, and verify it.
-6. Compare the restored data with the test fixtures.
+On the old PC:
 
-Run the native tests before opening the desktop app. See the [two-PC archive transfer plan](docs/10-peer-archive-alpha.md) and the [Windows lab guide](docs/07-windows-lab.md) for broader physical tests.
+1. Close your other applications. A file that is open in another program is skipped.
+2. Choose **Back up this PC**, then the profiles and any other folders, the applications, and whether to carry your Windows settings.
+3. Choose a drive and a password, and start. The backup is one folder on the drive, named after the PC and the date.
+
+On the new PC:
+
+1. Install the applications you need, sign in, and plug in the drive.
+2. Choose **Restore to this PC**, open the backup, and choose what to put back and where.
+3. Read the result: what was restored, which settings to set by hand, and which applications to install again.
 
 ## 🧪 Testing
 
@@ -165,24 +183,20 @@ npm run test:ui
 
 CI runs the full reference list on Linux; see [`validation.yml`](.github/workflows/validation.yml).
 
-The screenshot harness captures light and dark evidence. After human review, generate and commit reference snapshots using `MIGRASOFT_COMPARE_VISUAL=1` and Playwright's update-snapshots flag, then enable comparison. Do not treat newly generated baselines as passed regression tests.
+The native tests run with `cargo test --workspace`; the new backup engine, the profile, application and settings code and the backup job are covered there.
 
 The synthetic benchmark runs with `cargo run --release -p migrasoft-core --example repository_benchmark`.
 
 ## ⚠️ Limitations
 
-- **Test data only.** Use a disposable Windows VM and synthetic files, not real profile backups. Never use Migrasoft's outputs as the only copy of important data.
-- **Not yet supported:** integrated VSS capture, handle-relative Windows path security, full NTFS metadata fidelity, general live application consistency, production crypto review, verified physical peer transport, automatic discovery and unattended resume, general profile reconstruction, full settings restore, general app reconstruction, permanent deletion of retired generations, arbitrary repository repair, and general rollback.
-- **Unverified features:** the experimental MPA2 resume, matching-copy repair and restricted current-user merge are not suitable for important data. Source consistency checks are best-effort, not snapshots.
-- **Failure leftovers:**
-  - A failed backup can leave orphaned encrypted chunks.
-  - A failed restore leaves an incomplete folder.
-  - A failed import leaves a new, unusable folder without a header.
-  - A failed export can leave a truncated file.
-- **Repository lock:** the persistent `writer.lock` marker must stay in place. Legacy or incomplete markers fail closed; investigate them offline without deleting or bypassing an active lock.
-- **Storage:** use only trusted local directories that are not subject to concurrent or malicious changes. SMB, USB4 and external-drive durability are not validated.
-
-For details, see [journaled recovery](docs/11-journaled-recovery-alpha.md), including plaintext staging and local NTFS restrictions; the [peer protocol](docs/10-peer-archive-alpha.md) and its trust and filesystem constraints; the [local repository](docs/09-local-repository-alpha.md); and the [validation register](qa/release-blockers.csv).
+- **Not validated on real hardware.** The engine and the wizard are covered by automated tests, but no end-to-end run on physical PCs and USB drives has been recorded yet. Do not rely on a Migrasoft backup as the only copy of important data.
+- **Files in use are skipped.** A file another program holds open is listed as skipped. Reading such files from a Windows snapshot is not wired in yet.
+- **Programs are not moved.** Only their data is, and only when its folder can be told from the application's name; the rest are listed to install again. Microsoft Store applications are not covered.
+- **Browser passwords stay behind.** Saved passwords and sign-ins in Chrome, Edge and similar browsers are locked to the Windows account on the old PC. Bookmarks, history and settings carry over.
+- **Settings are the signed-in user's.** Other accounts' settings are not carried, and only some settings can be applied automatically.
+- **No direct PC-to-PC transfer yet.** A backup goes to a drive. Sending it over a cable or the network is planned.
+- **No free-space check before a backup.** A full drive ends the backup with an error and removes the partial folder.
+- **The old engine is still in the source.** The earlier repository-based code and its documents remain until the rework's last step removes them; the app no longer uses them.
 
 ## 📖 Documentation
 

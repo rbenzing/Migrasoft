@@ -1,0 +1,267 @@
+import { expect, test, type Page } from '@playwright/test';
+import { lastCall, openWithMockIpc } from './mock-ipc';
+
+// Dates are shown in the user's time zone; the tests fix one so the expected text is stable.
+test.use({ timezoneId: 'UTC', locale: 'en-US' });
+
+const next = (page: Page) => page.getByRole('button', { name: 'Next' }).click();
+
+/** Walks the backup wizard to the destination step with the defaults. */
+async function toDestination(page: Page) {
+  await page.getByRole('button', { name: 'Back up this PC' }).click();
+  await next(page);
+  await expect(page.getByRole('heading', { name: 'Which applications should be preserved?' })).toBeVisible();
+  await expect(page.getByText('Mozilla Firefox')).toBeVisible();
+  await next(page);
+  await expect(page.getByText('3 settings: 2 set for you')).toBeVisible();
+  await next(page);
+  await expect(page.getByRole('heading', { name: 'Where should the backup go?' })).toBeVisible();
+}
+
+test.describe('back up', () => {
+  test('the defaults carry the signed-in profile, every application, the settings, with a password', async ({ page }) => {
+    await openWithMockIpc(page);
+    await toDestination(page);
+    const start = page.getByRole('button', { name: 'Start backup' });
+    await expect(start).toBeDisabled();
+    await page.getByRole('radio', { name: /SANDISK/ }).check();
+    await expect(start).toBeDisabled();
+    await page.getByLabel('Password', { exact: true }).fill('correct horse');
+    await page.getByLabel('Password again').fill('correct hors');
+    await expect(page.getByText('The two passwords are not the same.')).toBeVisible();
+    await expect(start).toBeDisabled();
+    await page.getByLabel('Password again').fill('correct horse');
+    await start.click();
+
+    await expect(page.getByRole('heading', { name: 'Backing up' })).toBeVisible();
+    await expect(page.getByRole('status')).toContainText('files');
+    await expect(page.getByRole('heading', { name: 'The backup is complete' })).toBeVisible();
+    await expect(page.getByText('E:\\Migrasoft Backup OLD-PC 2026-12-14')).toBeVisible();
+    await expect(page.getByText('48,213 files in 3,120 folders, 57.3 GB')).toBeVisible();
+    await expect(page.getByText('Encrypted with your password')).toBeVisible();
+    await page.getByText('2 items were skipped').click();
+    await expect(page.getByText('an online-only file (not downloaded)')).toBeVisible();
+
+    const { request } = await lastCall(page, 'wizard_start_backup');
+    expect(request.profiles).toEqual(['C:\\Users\\Ann']);
+    expect(request.folders).toEqual([]);
+    expect(request.applications.map((a: { name: string }) => a.name)).toEqual(['Mozilla Firefox', 'Slack', 'Contoso Accounting']);
+    expect(request.other_data).toEqual([]);
+    expect(request.settings).toBe(true);
+    expect(request.destination).toBe('E:\\');
+    expect(request.password).toBe('correct horse');
+
+    await page.getByRole('button', { name: 'Done' }).click();
+    await expect(page.getByRole('heading', { name: 'Move to a new PC' })).toBeVisible();
+  });
+
+  test('the user can add folders, drop applications and settings, and go without a password', async ({ page }) => {
+    await openWithMockIpc(page);
+    await page.getByRole('button', { name: 'Back up this PC' }).click();
+    await page.getByLabel('Folder to add').fill('D:\\Projects');
+    await page.getByRole('button', { name: 'Add folder' }).click();
+    await page.getByLabel('Folder to add').fill('D:\\Photos');
+    await page.getByLabel('Folder to add').press('Enter');
+    await page.getByRole('button', { name: 'Remove D:\\Photos' }).click();
+    await next(page);
+
+    await page.getByRole('checkbox', { name: /Slack/ }).uncheck();
+    await page.getByRole('checkbox', { name: 'Roaming\\NuGet' }).check();
+    await next(page);
+    await page.getByRole('checkbox', { name: /Carry Windows settings/ }).uncheck();
+    await next(page);
+
+    await page.getByRole('radio', { name: /SANDISK/ }).check();
+    await page.getByRole('checkbox', { name: /Protect the backup with a password/ }).uncheck();
+    await expect(page.getByText('anyone who has this drive can read everything')).toBeVisible();
+    await page.getByRole('button', { name: 'Start backup' }).click();
+    await expect(page.getByRole('heading', { name: 'The backup is complete' })).toBeVisible();
+
+    const { request } = await lastCall(page, 'wizard_start_backup');
+    expect(request.folders).toEqual(['D:\\Projects']);
+    expect(request.applications.map((a: { name: string }) => a.name)).toEqual(['Mozilla Firefox', 'Contoso Accounting']);
+    expect(request.other_data).toEqual([['AppData', 'Roaming', 'NuGet']]);
+    expect(request.settings).toBe(false);
+    expect(request.password).toBeNull();
+  });
+
+  test("another person's profile needs administrator rights, and a refusal is explained", async ({ page }) => {
+    await openWithMockIpc(page, { elevationGranted: false });
+    await page.getByRole('button', { name: 'Back up this PC' }).click();
+    await expect(page.getByRole('checkbox', { name: /Ann/ })).toBeChecked();
+    await expect(page.getByRole('checkbox', { name: /Ben/ })).toBeDisabled();
+    await page.getByRole('button', { name: 'Restart as administrator' }).click();
+    await expect(page.getByRole('alert')).toContainText('only your own profile can be chosen');
+  });
+
+  test('with administrator rights every profile can be chosen', async ({ page }) => {
+    await openWithMockIpc(page, { elevated: true });
+    await page.getByRole('button', { name: 'Back up this PC' }).click();
+    await expect(page.getByRole('button', { name: 'Restart as administrator' })).toHaveCount(0);
+    await page.getByRole('checkbox', { name: /Ben/ }).check();
+    await next(page);
+    expect((await lastCall(page, 'wizard_applications')).profiles).toEqual(['C:\\Users\\Ann', 'C:\\Users\\Ben']);
+  });
+
+  test('nothing chosen cannot go on, and no drive is explained', async ({ page }) => {
+    await openWithMockIpc(page, { noDrives: true });
+    await page.getByRole('button', { name: 'Back up this PC' }).click();
+    await page.getByRole('checkbox', { name: /Ann/ }).uncheck();
+    await expect(page.getByRole('button', { name: 'Next' })).toBeDisabled();
+    await page.getByRole('checkbox', { name: /Ann/ }).check();
+    await next(page);
+    await next(page);
+    await next(page);
+    await expect(page.getByText('No drive is ready.')).toBeVisible();
+    await expect(page.getByRole('button', { name: 'Start backup' })).toBeDisabled();
+  });
+
+  test('a failed backup says why and that nothing was left behind', async ({ page }) => {
+    await openWithMockIpc(page, { outcome: 'failed' });
+    await toDestination(page);
+    await page.getByRole('radio', { name: /SANDISK/ }).check();
+    await page.getByRole('checkbox', { name: /Protect the backup with a password/ }).uncheck();
+    await page.getByRole('button', { name: 'Start backup' }).click();
+    await expect(page.getByRole('heading', { name: 'The backup did not finish' })).toBeVisible();
+    await expect(page.getByRole('alert')).toContainText('not enough space');
+    await expect(page.getByText('Nothing was left on the drive.')).toBeVisible();
+  });
+
+  test('a backup that cannot start keeps the user on the destination step with the reason', async ({ page }) => {
+    await openWithMockIpc(page, { outcome: 'failed' });
+    await toDestination(page);
+    await page.getByRole('radio', { name: /Windows \(C:\)/ }).check();
+    await page.getByRole('checkbox', { name: /Protect the backup with a password/ }).uncheck();
+    await page.getByRole('button', { name: 'Start backup' }).click();
+    await expect(page.getByRole('alert')).toContainText('inside a folder that is being backed up');
+    await expect(page.getByRole('heading', { name: 'Where should the backup go?' })).toBeVisible();
+  });
+
+  test('a running backup can be stopped', async ({ page }) => {
+    await openWithMockIpc(page);
+    await toDestination(page);
+    await page.getByRole('radio', { name: /SANDISK/ }).check();
+    await page.getByRole('checkbox', { name: /Protect the backup with a password/ }).uncheck();
+    await page.getByRole('button', { name: 'Start backup' }).click();
+    await page.getByRole('button', { name: 'Stop the backup' }).click();
+    await expect(page.getByRole('heading', { name: 'The backup was stopped' })).toBeVisible();
+    expect(await lastCall(page, 'wizard_cancel')).toBeDefined();
+  });
+});
+
+test.describe('restore', () => {
+  test('a protected backup opens with its password and is put back with the defaults', async ({ page }) => {
+    await openWithMockIpc(page);
+    await page.getByRole('button', { name: 'Restore to this PC' }).click();
+    await expect(page.getByRole('radio', { name: /2026-12-14/ })).toBeChecked();
+    await page.getByRole('button', { name: 'Open backup' }).click();
+    await expect(page.getByRole('alert')).toContainText('needs its password');
+    await page.getByRole('textbox', { name: 'Password' }).fill('wrong');
+    await page.getByRole('button', { name: 'Open backup' }).click();
+    await expect(page.getByRole('alert')).toContainText('not correct');
+    await page.getByRole('textbox', { name: 'Password' }).fill('correct horse');
+    await page.getByRole('button', { name: 'Open backup' }).click();
+
+    await expect(page.getByRole('heading', { name: 'What should be put back?' })).toBeVisible();
+    await expect(page.getByText('Backup of OLD-PC, made December 14, 2026.')).toBeVisible();
+    await expect(page.getByLabel('Put into').first()).toHaveValue('C:\\Users\\Ann');
+    await expect(page.getByLabel('Put into').nth(1)).toHaveValue('D:\\Projects');
+    await expect(page.getByRole('radio', { name: /Keep the file on this PC/ })).toBeChecked();
+    await page.getByRole('button', { name: 'Start restore' }).click();
+
+    await expect(page.getByRole('heading', { name: 'The restore is complete' })).toBeVisible();
+    await expect(page.getByText('48,100 files, 57.2 GB')).toBeVisible();
+    await expect(page.getByText('111 files already on this PC')).toBeVisible();
+    await expect(page.getByText('1 setting changed.')).toBeVisible();
+    await expect(page.getByText('2 items were skipped when the backup was made')).toBeVisible();
+    const reinstall = page.getByRole('group', { name: 'Applications to install again' });
+    await expect(reinstall.getByText('Slack')).toBeVisible();
+    await expect(reinstall.getByText('Mozilla Firefox')).toHaveCount(0);
+
+    const { request } = await lastCall(page, 'wizard_start_restore');
+    expect(request).toEqual({
+      folder: 'E:\\Migrasoft Backup OLD-PC 2026-12-14',
+      password: 'correct horse',
+      targets: ['C:\\Users\\Ann', 'D:\\Projects'],
+      replace_existing: false,
+      settings: true,
+    });
+  });
+
+  test('the user can leave things out, send a folder elsewhere and replace existing files', async ({ page }) => {
+    await openWithMockIpc(page);
+    await page.getByRole('button', { name: 'Restore to this PC' }).click();
+    await page.getByRole('radio', { name: /2026-12-01/ }).check();
+    await expect(page.getByRole('textbox', { name: 'Password' })).toHaveCount(0);
+    await page.getByRole('button', { name: 'Open backup' }).click();
+
+    await page.getByRole('checkbox', { name: /Ann/ }).uncheck();
+    await page.getByLabel('Put into').fill('D:\\Restored Projects');
+    await page.getByRole('radio', { name: /Replace it with the one from the backup/ }).check();
+    await page.getByRole('checkbox', { name: /Apply Windows settings/ }).uncheck();
+    await page.getByRole('button', { name: 'Start restore' }).click();
+    await expect(page.getByRole('heading', { name: 'The restore is complete' })).toBeVisible();
+
+    const { request } = await lastCall(page, 'wizard_start_restore');
+    expect(request).toEqual({
+      folder: 'E:\\Migrasoft Backup OLD-PC 2026-12-01',
+      password: null,
+      targets: [null, 'D:\\Restored Projects'],
+      replace_existing: true,
+      settings: false,
+    });
+  });
+
+  test('with nothing chosen the restore cannot start', async ({ page }) => {
+    await openWithMockIpc(page);
+    await page.getByRole('button', { name: 'Restore to this PC' }).click();
+    await page.getByRole('radio', { name: /2026-12-01/ }).check();
+    await page.getByRole('button', { name: 'Open backup' }).click();
+    await page.getByRole('checkbox', { name: /Ann/ }).uncheck();
+    await page.getByRole('checkbox', { name: /Projects/ }).uncheck();
+    await page.getByRole('checkbox', { name: /Apply Windows settings/ }).uncheck();
+    await expect(page.getByRole('button', { name: 'Start restore' })).toBeDisabled();
+  });
+
+  test('when no backup is found the folder can be entered by hand', async ({ page }) => {
+    await openWithMockIpc(page, { noBackups: true });
+    await page.getByRole('button', { name: 'Restore to this PC' }).click();
+    await expect(page.getByText('No backup was found at the top of a drive.')).toBeVisible();
+    await expect(page.getByRole('button', { name: 'Open backup' })).toBeDisabled();
+    await page.getByLabel('Backup folder').fill('F:\\Old\\Migrasoft Backup OLD-PC 2026-11-30');
+    await page.getByRole('button', { name: 'Open backup' }).click();
+    await expect(page.getByRole('heading', { name: 'What should be put back?' })).toBeVisible();
+    expect((await lastCall(page, 'wizard_open_backup')).folder).toBe('F:\\Old\\Migrasoft Backup OLD-PC 2026-11-30');
+  });
+
+  test('a failed restore says why and that it can be run again', async ({ page }) => {
+    await openWithMockIpc(page, { outcome: 'failed' });
+    await page.getByRole('button', { name: 'Restore to this PC' }).click();
+    await page.getByRole('radio', { name: /2026-12-01/ }).check();
+    await page.getByRole('button', { name: 'Open backup' }).click();
+    await page.getByRole('button', { name: 'Start restore' }).click();
+    await expect(page.getByRole('heading', { name: 'The restore did not finish' })).toBeVisible();
+    await expect(page.getByText('You can run the restore again.')).toBeVisible();
+  });
+});
+
+test('the window never scrolls at its default and minimum sizes', async ({ page }) => {
+  for (const viewport of [{ width: 1280, height: 800 }, { width: 1120, height: 720 }]) {
+    await page.setViewportSize(viewport);
+    await openWithMockIpc(page);
+    const fits = () => page.evaluate(() => {
+      const root = document.documentElement;
+      return root.scrollHeight <= root.clientHeight && root.scrollWidth <= root.clientWidth;
+    });
+    expect(await fits(), 'home').toBe(true);
+    await page.getByRole('button', { name: 'Back up this PC' }).click();
+    for (const step of ['profiles', 'applications', 'settings']) {
+      expect(await fits(), step).toBe(true);
+      // Every button stays inside the window.
+      const box = await page.getByRole('button', { name: 'Next' }).boundingBox();
+      expect(box!.y + box!.height, step).toBeLessThanOrEqual(viewport.height);
+      await next(page);
+    }
+    expect(await fits(), 'destination').toBe(true);
+  }
+});

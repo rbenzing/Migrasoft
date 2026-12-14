@@ -6,6 +6,8 @@ use migrasoft_core::{
 use serde::Serialize;
 use std::{path::Path, sync::Mutex};
 use zeroize::Zeroizing;
+
+mod wizard;
 static OPERATION: Mutex<()> = Mutex::new(());
 fn run<T>(f: impl FnOnce() -> std::io::Result<T>) -> Result<T, String> {
     let _lock = OPERATION
@@ -2141,7 +2143,18 @@ fn main() {
             preview_developer,
             capture_developer,
             inspect_developer,
-            stage_developer
+            stage_developer,
+            wizard::wizard_overview,
+            wizard::wizard_applications,
+            wizard::wizard_settings,
+            wizard::wizard_drives,
+            wizard::wizard_start_backup,
+            wizard::wizard_status,
+            wizard::wizard_cancel,
+            wizard::wizard_find_backups,
+            wizard::wizard_open_backup,
+            wizard::wizard_start_restore,
+            wizard::wizard_restart_as_administrator
         ])
         .run(tauri::generate_context!())
         .expect("Migrasoft desktop launch failed");

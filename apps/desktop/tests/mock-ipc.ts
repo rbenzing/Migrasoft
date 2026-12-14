@@ -1,19 +1,143 @@
-import type {Page} from '@playwright/test';
-export const summary={id:'a'.repeat(32),timestamp:1700000000,files:2,directories:1,bytes:13};
-/** Replaces the Tauri bridge with mocked native commands before the page loads, then opens the app. */
-export async function openWithMockIpc(page:Page){await page.addInitScript(({summary})=>{Object.defineProperty(window,'__TAURI_INTERNALS__',{value:{invoke:async(cmd:string,args?:{id?:string|null;sources?:string[];components?:boolean;source?:string;path?:string;approval?:string;confirmed?:boolean;baseline?:string;mapping?:string;location?:string;choices?:{source_sid:string;destination_sid:string}[]})=>{if(cmd==='review_windows_settings')return {build:26100,archive_schema:args?.id?3:null,captured_rules:41,writable_rules:29,rows:[{id:'mouse.scroll_amount',label:'Vertical wheel lines',location:'Bluetooth & devices > Mouse',disposition:'restorable',applicability:'available',action:'Compare the backup with this PC.',setting_id:'mouse.wheel_lines',local_value:4294967295,archived_value:args?.id?3:null},{id:'touch_feedback.indicator',label:'Touch contact feedback',location:'Accessibility > Mouse pointer and touch',disposition:'restorable',applicability:'hardware_unavailable',action:'Review the destination.',setting_id:'touch.feedback',local_value:null,archived_value:null},{id:'credentials.profile',label:'Wi-Fi profiles',location:'Network & internet > Wi-Fi',disposition:'other_workflow',applicability:'needs_review',action:'Use an administrator-approved profile.',setting_id:null,local_value:null,archived_value:null}]};if(cmd==='preview_folder_snapshot')return {locations:{source:{path:args?.sources?.[0],volume:'Source NTFS'},destination:{path:args?.path,volume:'Repository NTFS'}},sources:args?.sources?.map((path,index)=>({path,volume:index===0?'Source NTFS':'Additional NTFS'})),components:args?.components,approval:'vss-fixture-approval'};if(cmd==='create_folder_snapshot'){if(args?.approval!=='vss-fixture-approval'||args.confirmed!==true)throw new Error('Missing snapshot approval');return {generation:summary};}if(cmd==='preview_journal_status')return {drive:'C',serial:'1234ABCD',volume:'fixture NTFS volume',approval:'e'.repeat(64)};if(cmd==='query_journal_status')return {journal_id:'18446744073709551614',first:'0',next:'70',lowest_valid:'0',maximum_size:'65536'};if(cmd==='preview_vscode_restore')return {destination:'C:\\Users\\Lab\\AppData\\Roaming\\Code\\User\\settings.json',items:['editor.tabSize = 2'],omitted:1,status:'ready',approval:'b'.repeat(64)};if(cmd==='apply_vscode_restore')return {destination:'C:\\Users\\Lab\\AppData\\Roaming\\Code\\User\\settings.json',items:['editor.tabSize = 2'],omitted:1,status:'restored',approval:'b'.repeat(64)};if(cmd==='load_docker_image')return {image_id:'sha256:'+'a'.repeat(64),normalized_archive:'C:\\DockerRecovery\\untagged.tar',registered:true,review:{source_sha256:'b'.repeat(64),layers:1,layer_bytes:1024}};if(cmd==='snapshot_preflight'){const source={path:'C:\\Fixture',volume:'volume-a',relative:'Fixture',filesystem:'NTFS',serial:1,file_index:'2',drive_type:3};return {source,destination:{...source,path:'E:\\FixtureRepo',volume:'volume-b',serial:2},candidate:true,note:'Candidate only. No snapshot created.'};}if(cmd==='preview_acl_tree_restore')return {generation:summary.id,destination:'C:\\Users\\Fixture\\TreeRecovery',source_owner:'S-1-5-21-1-2-3-1001',source_group:'S-1-5-21-1-2-3-513',destination_owner:'S-1-5-21-4-5-6-1002',destination_group:'S-1-5-21-4-5-6-513',files:2,directories:1,bytes:13,administrator_files:0,permissions:[{path:['Tree','fixture.txt'],entries:[{kind:'allow',flags:0,mask:'0x00120089',trustee:'S-1-5-18'}]}],approval:'d'.repeat(64)};if(cmd==='restore_acl_tree')return {destination:'C:\\Users\\Fixture\\TreeRecovery',files:2,permissions_verified:true,content_verified:true};if(cmd==='preview_acl_file_restore')return {generation:summary.id,source:['Tree','fixture.txt'],destination:'C:\\Users\\Fixture\\PrivateRecovery',source_owner:'S-1-5-21-1-2-3-1001',source_group:'S-1-5-21-1-2-3-513',destination_owner:'S-1-5-21-4-5-6-1002',destination_group:'S-1-5-21-4-5-6-513',trustees:['S-1-5-21-4-5-6-1002','S-1-5-18'],entries:[{kind:'allow',flags:0,mask:'0x001f01ff',trustee:'S-1-5-21-4-5-6-1002'},{kind:'allow',flags:0,mask:'0x00120089',trustee:'S-1-5-18'}],size:5,approval:'c'.repeat(64)};if(cmd==='restore_acl_file')return {path:'C:\\Users\\Fixture\\PrivateRecovery\\fixture.txt',permissions_verified:true,content_verified:true};if(cmd==='list_manifest_repair_sources')return [{generation:summary,location:'retired'}];if(cmd==='preview_manifest_repair')return {donor:'retired',target:args?.location,approval:'a'.repeat(64),generation:summary,damaged_manifest:true,missing_chunks:1,damaged_chunks:1,required_bytes:123};if(cmd==='execute_manifest_repair')return {generation:summary,repaired_chunks:2,quarantined:2};if(cmd==='preview_repository_repair')return {approval:'a'.repeat(64),missing:1,corrupt:1,unavailable:0,bytes:123};if(cmd==='execute_repository_repair')return {repaired:2,quarantined:1,verified_generations:1};if(cmd==='preview_offline_catalog')return {plan:{rows:[],order:[0],warnings:[]},packages:[{path:'C:\\Catalog\\Runtime\\runtime.msi',expected:{name:'Fixture Runtime',version:'1.0',publisher:'Fixture Publisher',sha256:'a'.repeat(64)}}],approval:'e'.repeat(64)};if(cmd==='install_offline_catalog')return {completed:true,pending:[],steps:[{index:0,result:{status:'installed_registration_verified',exit_code:0},error:null}]};if(cmd==='preview_msi_batch')return {order:[0],approval:'a'.repeat(64)};if(cmd==='execute_msi_batch')return {completed:false,pending:[0],steps:[{index:0,result:{exit_code:3010,status:'reboot_required_review_after_restart'},error:null}]};if(cmd==='profile_mapping_destinations')return [{sid:'S-1-5-21-1-2-3-1001',path:'E:\\Profiles\\Mapped'}];if(cmd==='preview_account_mapping')return {source_sid:'S-1-5-21-4-5-6-1002',source_path:'C:\\Users\\Old',destination:{sid:'S-1-5-21-1-2-3-1001',path:'E:\\Profiles\\Mapped'},approval:'e'.repeat(64)};if(cmd==='save_account_mapping')return {id:'f'.repeat(32),destination:{sid:'S-1-5-21-1-2-3-1001',path:'E:\\Profiles\\Mapped'}};if(cmd==='preview_personal_merge'&&args?.mapping==='f'.repeat(32))return {source_sid:'S-1-5-21-4-5-6-1002',source_profile:'C:\\Users\\Old',sid:'S-1-5-21-1-2-3-1001',root:'E:\\Profiles\\Mapped\\Documents',new_files:0,renamed_files:0,existing_files:0,new_dirs:0,items:[],approval:'b'.repeat(64)};if(cmd==='preview_personal_merge')return {folder:'Documents',source_sid:'S-1-5-21-4-5-6-1002',source_profile:'C:\\Users\\Source',sid:'S-1-5-21-1-2-3-1001',root:'C:\\Users\\Fixture\\Documents',approval:'a'.repeat(64),items:[{source:['Documents','fixture.txt'],destination:['fixture.txt.migrasoft-aaaaaaaa-bbbbbbbb'],action:'preserve_both'}],new_files:1,existing_files:0,renamed_files:1,new_dirs:0};if(cmd==='execute_personal_merge')return {created_files:1,created_dirs:0,existing_files:0,completed:true,error:null};if(cmd==='archive_page')return {entries:[{path:['Documents','fixture.txt'],directory:false,size:5,named_streams:0,permissions:false}],total:1,next_offset:null};if(['preview_workflow','start_workflow','inspect_workflow','step_workflow','abandon_workflow'].includes(cmd)){const preview={approval:'a'.repeat(64),destination:'C:\\WorkflowReview',items:[{generation:summary.id,folder:'generation-'+summary.id,files:1,directories:0,bytes:5,child_approval:'b'.repeat(64)}],total_bytes:5};if(cmd==='preview_workflow')return preview;const verified=cmd==='step_workflow'?1:0;return {preview,states:[verified?'verified':'pending'],verified,pending_files:0,abandoned:cmd==='abandon_workflow'};}if(cmd==='discover_personal_folders')return [{id:'Desktop',path:'C:\\FixtureDesktop',warning:null},{id:'Documents',path:'D:\\FixtureDocs',warning:null},{id:'Downloads',path:null,warning:'Unavailable'}];if(cmd==='preview_personal_backup')return {origin:{source_sid:'S-1-5-21-1-2-3-1001',source_profile:'C:\\Users\\Fixture',folders:['Desktop']},folders:[{id:'Desktop',path:'C:\\FixtureDesktop'}],approval:'a'.repeat(64)};if(cmd==='backup_personal_folders')return {generation:summary};if(cmd==='broker_lab_available')return true;if(cmd==='broker_lab_diagnostic')return {worker_pid:1234,session_id:1};if(cmd==='install_msi_interactive')return {exit_code:3010,reboot_required:true,observed_version:null,verified_installed:false,status:'reboot_required_review_after_restart'};if(cmd==='export_sqlite')return {path:'C:\\Snapshot\\snapshot.sqlite3',bytes:4096,sha256:'a'.repeat(64),quick_check_ok:true};if(cmd==='current_profile_identity')return {sid:'S-1-5-21-1-2-3-1001',token_profile:'C:\\Users\\Fixture',registry_profile:'C:\\Users\\Fixture',path_matches:true,eligible:true,elevated:false};if(cmd==='peer_addresses')return [{address:'169.254.1.2',mask:'255.255.0.0',interface_index:7}];if(cmd==='review_msi_signature')return {sha256:'a'.repeat(64),size:123,policy_accepted:false,policy_status:'0x800B0100',revocation_mode:'cached chain revocation only',note:'Not authorization to execute.'};if(cmd==='list_wsl')return [{name:'Ubuntu',version:2}];if(cmd==='export_wsl')return {path:'C:\\WslExport\\distribution.tar',size:123,sha256:'a'.repeat(64)};if(cmd==='import_wsl')return {name:'RecoveredUbuntu',directory:'C:\\WslImport',sha256:'a'.repeat(64),registered:true};if(cmd==='installer_plan')return {rows:[{source_index:0,application:{name:'Fixture MSI',version:'1.0',publisher:'Fixture',scope:'machine',view:'64-bit',registry_id:'{12345678-1234-1234-1234-123456789abc}'},action:'manual_install_candidate',requires:[],expected_sha256:null}],order:[0],warnings:[]};if(cmd==='preview_developer')return {bundle:{schema:1,artifacts:[{kind:'wsl_tar',filename:'Ubuntu.tar',size:123,sha256:'a'.repeat(64)}]},sources:['C:\\Exports\\Ubuntu.tar'],approval:'b'.repeat(64)};if(cmd==='capture_developer')return {generation:summary};if(cmd==='inspect_developer')return {schema:1,artifacts:[{kind:'wsl_tar',filename:'Ubuntu.tar',size:123,sha256:'a'.repeat(64)}]};if(cmd==='stage_developer')return summary;if(cmd==='capture_installer')return {generation:summary};if(cmd==='inspect_installer')return {application:{name:'Fixture MSI',version:'1.0'},filename:'fixture.msi',size:123,sha256:'a'.repeat(64)};if(cmd==='stage_installer')return summary;if(cmd==='capture_app_inventory'||cmd==='capture_vscode')return {generation:summary,new_chunks:1,reused_chunks:0};if(cmd==='compare_app_inventory')return {rows:[{source:{name:'Fixture Editor',version:'1',publisher:'Fixture',scope:'machine',view:'64-bit',registry_id:'fixture'},destination_versions:['2'],status:'version_differs'}],source_warnings:[],destination_warnings:[]};if(cmd==='capture_permissions')return {generation:summary};if(cmd==='preview_permissions'){const source='S-1-5-21-1-2-3-1001',destination=args?.choices?.[0]?.destination_sid??null;return {source_path:'C:\\Fixture.txt',directory:false,descriptor:{owner:source,group:'S-1-5-32-545',control:'0x8004',protected:false,entries:[{kind:'allow',flags:0,mask:'0x00120089',trustee:source}]},identities:[{source,destination,status:destination?'explicit_unverified_mapping':'unresolved'}],unresolved:destination?0:1,warnings:['Preview only. No ACL write is available.']};}if(cmd==='capture_preferences')return {generation:summary,new_chunks:1,reused_chunks:0};if(cmd==='preview_preferences')return {generation:summary.id,approval:'d'.repeat(64),changes:[{id:'theme.apps_light',label:'Light app theme',before:0,after:1}]};if(cmd==='list_preference_checkpoints')return [summary];if(cmd==='preview_preference_recovery')return {checkpoint:summary.id,approval:'a'.repeat(64),changes:[{change:{id:'theme.apps_light',label:'Apps theme',before:0,after:1},current:1,state:'can_restore'},{change:{id:'theme.system_light',label:'System theme',before:0,after:1},current:null,state:'unavailable'}]};if(cmd==='execute_preference_recovery')return {checkpoint:summary.id,status:'rolled_back',detail:'Eligible registry values returned to their original values.'};if(cmd==='apply_preferences')return {checkpoint:'e'.repeat(32),status:'applied',detail:'Registry values verified'};if(cmd==='compare_preferences')return [{id:'theme.apps_light',label:'Light app theme',source:1,destination:0,writable:true,status:'different'}];if(cmd==='inspect_metadata')return {directory:false,bytes:5,attributes:{sparse:true},creation_filetime:'123',modified_filetime:'124',accessed_filetime:'125',special_capture_required:true,native:{volume_serial:'abcdef01',file_index:'0000000000000001',links:2,streams:[{name:':extra:$DATA',size:'7',allocated:'4096'}],security_sddl:'O:SYG:SYD:(A;;FA;;;SY)',security_warning:null}};if(cmd==='inspect_backup_source')return {files:2,directories:1,entries_examined:3,logical_bytes:'10',chunk_references:2,issues:[],issue_count:0,complete:true,candidate:true,hard_link_groups:1};if(cmd==='preview_selective_restore')return {generation:summary.id,plan_id:'c'.repeat(64),files:2,directories:1,bytes:10,hard_link_groups:1};if(cmd==='execute_selective_restore')return {newly_restored:1,already_verified:0,pending_files:0};if(cmd==='list_restore_roots')return ['Documents'];if(cmd==='find_peers')return ['169.254.10.21'];if(cmd==='advertise_peer'||cmd==='stop_peer_discovery')return null;if(cmd==='prepare_peer')return 'fixture-invitation';if(cmd==='discard_peer')return null;if(cmd==='receive_peer'||cmd==='send_peer')return {bytes:123,sha256:'a'.repeat(64)};if(cmd==='preview_retention')return {active:[summary,{...summary,id:'b'.repeat(32)}],retired:[],suggested_retire:['b'.repeat(32)],plan_id:'f'.repeat(64),keep_latest:1};if(cmd==='change_retention')return {active:[summary],retired:[{...summary,id:'b'.repeat(32)}],suggested_retire:[],plan_id:'e'.repeat(64),keep_latest:1};if(cmd==='audit_repository')return {generations:1,retired_generations:0,orphan_bytes:10,referenced_objects:2,orphan_objects:1,pending_files:1,unexpected_entries:0};if(cmd==='create_repository')return {recovery_key:'b'.repeat(64)};if(cmd==='backup_folder_incremental')return {backup:{generation:summary,new_chunks:1,reused_chunks:1},journal_available:true,files_reused_without_read:args?.baseline===summary.id?1:0};if(cmd==='backup_folder')return {generation:summary,new_chunks:1,reused_chunks:1};if(cmd==='list_generations')return [summary];if(cmd==='restore_folder'||cmd==='verify_generation'||cmd==='import_archive'||cmd==='export_archive')return summary;if(cmd==='application_inventory')return {applications:[{name:'Fixture Editor',version:'1',publisher:'Fixture',scope:'current user',view:'64-bit',registry_id:'fixture'}],warnings:[]};throw Error('Unexpected mock command');}}});},{summary});await page.goto('/');}
+import type { Page } from '@playwright/test';
 
-/**
- * Opens a view from the sidebar. Items of the collapsed Advanced group are reached by opening that group first.
- * The badge of an experimental or lab item is part of its accessible name ("WSL Experimental"), so the name is matched as the exact label with an optional badge.
- */
-export async function goTo(page:Page,label:string){
-  const nav=page.getByRole('navigation',{name:'Main'});
-  const escaped=label.replace(/[.*+?^${}()|[\]\\]/g,'\\$&');
-  const item=nav.getByRole('button',{name:new RegExp(`^${escaped}(?: (?:Experimental|Lab))?$`)});
-  if(!await item.isVisible())await nav.locator('summary').click();
-  await item.click();
+/** How the mocked PC differs from the default for one test. */
+export interface Scenario {
+  elevated?: boolean;
+  /** What the Windows consent prompt answers. */
+  elevationGranted?: boolean;
+  noDrives?: boolean;
+  noBackups?: boolean;
+  /** The backup or restore ends this way. */
+  outcome?: 'done' | 'failed' | 'cancelled';
+  /** The password that opens the protected backup. */
+  password?: string;
 }
 
-/** Selects an in-view tab. Inactive panels stay mounted but hidden, so select the tab before acting in its panel. */
-export async function openTab(page:Page,label:string){await page.getByRole('tab',{name:label,exact:true}).click();}
+/**
+ * Replaces the native commands with a sample PC before the page loads, then
+ * opens the app. Every call is recorded on `window.__calls` for the test to read.
+ */
+export async function openWithMockIpc(page: Page, scenario: Scenario = {}) {
+  await page.addInitScript((scenario: Scenario) => {
+    const calls: { cmd: string; args: unknown }[] = [];
+    Object.defineProperty(window, '__calls', { value: calls });
+    const firefox = ['AppData', 'Roaming', 'Mozilla', 'Firefox'];
+    const applications = [
+      { name: 'Mozilla Firefox', version: '133.0', publisher: 'Mozilla', data: [firefox] },
+      { name: 'Slack', version: '4.41', publisher: 'Slack Technologies', data: [['AppData', 'Roaming', 'Slack']] },
+      { name: 'Contoso Accounting', version: '9.2', publisher: 'Contoso', data: [] },
+    ];
+    const totals = {
+      files: 48213, directories: 3120, bytes: 61_500_000_000, skipped: 2,
+      skipped_listed: [
+        { root: 0, path: 'Documents\\budget.xlsx', reason: 'The process cannot access the file because it is being used by another process.' },
+        { root: 0, path: 'OneDrive\\Photos\\2019.zip', reason: 'an online-only file (not downloaded)' },
+      ],
+    };
+    let polls = 0;
+    let restoring = false;
+    let cancelled = false;
+    const invoke = async (cmd: string, args?: Record<string, any>) => {
+      calls.push({ cmd, args });
+      switch (cmd) {
+        case 'wizard_overview':
+          return {
+            computer: 'OLD-PC',
+            elevated: scenario.elevated ?? false,
+            profiles: [
+              { sid: 'S-1-5-21-1-2-3-1001', name: 'Ann', path: 'C:\\Users\\Ann', current: true },
+              { sid: 'S-1-5-21-1-2-3-1002', name: 'Ben', path: 'C:\\Users\\Ben', current: false },
+            ],
+          };
+        case 'wizard_restart_as_administrator':
+          return scenario.elevationGranted ?? false;
+        case 'wizard_applications':
+          return { applications, other: [['AppData', 'Roaming', 'NuGet'], ['AppData', 'Local', 'Blender Foundation']] };
+        case 'wizard_settings':
+          return [
+            { label: 'Light app theme', applied: true },
+            { label: 'Mouse pointer speed', applied: true },
+            { label: 'Start layout', applied: false },
+          ];
+        case 'wizard_drives':
+          return scenario.noDrives ? [] : [
+            { root: 'C:\\', label: 'Windows', removable: false, free: 120_000_000_000, total: 500_000_000_000 },
+            { root: 'E:\\', label: 'SANDISK', removable: true, free: 230_000_000_000, total: 256_000_000_000 },
+          ];
+        case 'wizard_find_backups':
+          return scenario.noBackups ? [] : [
+            { folder: 'E:\\Migrasoft Backup OLD-PC 2026-12-14', name: 'Migrasoft Backup OLD-PC 2026-12-14', protected: true },
+            { folder: 'E:\\Migrasoft Backup OLD-PC 2026-12-01', name: 'Migrasoft Backup OLD-PC 2026-12-01', protected: false },
+          ];
+        case 'wizard_open_backup':
+          if (args?.folder.endsWith('2026-12-14') && args.password !== (scenario.password ?? 'correct horse')) {
+            throw args.password ? 'The password is not correct for this backup.' : 'This backup needs its password.';
+          }
+          return {
+            computer: 'OLD-PC',
+            created: 1_797_206_400,
+            roots: [
+              { kind: 'profile', label: 'Ann', origin: 'C:\\Users\\Ann' },
+              { kind: 'folder', label: 'Projects', origin: 'D:\\Projects' },
+            ],
+            applications,
+            settings: 27,
+          };
+        case 'wizard_start_backup':
+          if (args?.request.destination === 'C:\\' && scenario.outcome === 'failed') {
+            throw 'The destination is inside a folder that is being backed up.';
+          }
+          polls = 0; restoring = false; cancelled = false;
+          return null;
+        case 'wizard_start_restore':
+          polls = 0; restoring = true; cancelled = false;
+          return null;
+        case 'wizard_cancel':
+          cancelled = true;
+          return null;
+        case 'wizard_status': {
+          polls += 1;
+          const base = { restoring, files: 0, bytes: 0, current: '', message: '', backup: null, restore: null };
+          if (cancelled || scenario.outcome === 'cancelled') return { ...base, state: 'cancelled' };
+          if (polls < 3) {
+            return { ...base, state: 'running', files: polls * 9000, bytes: polls * 11_000_000_000, current: 'Documents\\Taxes\\2025.pdf' };
+          }
+          if (scenario.outcome === 'failed') {
+            return { ...base, state: 'failed', message: 'There is not enough space on the disk.' };
+          }
+          if (restoring) {
+            return {
+              ...base, state: 'done',
+              restore: {
+                report: { files: 48100, directories: 3120, bytes: 61_400_000_000, kept: 111, skipped: 1,
+                  skipped_listed: [{ root: 0, path: 'Desktop\\notes.txt', reason: 'Access is denied.' }], backup: totals },
+                settings: {
+                  status: 'applied',
+                  changed: [{ id: 'theme.apps_light', label: 'Light app theme', before: 1, after: 0 }],
+                  same: 20,
+                  by_hand: [{ label: 'Start layout', value: 2 }],
+                  detail: '',
+                },
+                settings_error: null,
+                reinstall: [applications[1], applications[2]],
+              },
+            };
+          }
+          return { ...base, state: 'done', backup: { folder: 'E:\\Migrasoft Backup OLD-PC 2026-12-14', protected: true, totals } };
+        }
+        default:
+          throw `Unexpected command ${cmd}`;
+      }
+    };
+    Object.defineProperty(window, '__TAURI_INTERNALS__', { value: { invoke } });
+  }, scenario);
+  await page.goto('/');
+}
+
+/** The arguments of the last call to a native command. */
+export async function lastCall(page: Page, cmd: string): Promise<any> {
+  return page.evaluate(
+    name => (window as any).__calls.filter((c: { cmd: string }) => c.cmd === name).at(-1)?.args,
+    cmd,
+  );
+}

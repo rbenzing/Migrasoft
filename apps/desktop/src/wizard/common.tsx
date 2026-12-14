@@ -1,0 +1,166 @@
+// Pieces shared by the backup and restore wizards.
+import React, { useEffect, useRef, useState } from 'react';
+import { api, count, message, size, type Skipped, type Status } from './api';
+
+/** The page for one step: a heading that takes focus, the content, and the buttons. */
+export function Step(props: {
+  title: string;
+  lead?: React.ReactNode;
+  children: React.ReactNode;
+  actions: React.ReactNode;
+}) {
+  const heading = useRef<HTMLHeadingElement>(null);
+  useEffect(() => heading.current?.focus(), [props.title]);
+  return (
+    <section className="step" aria-labelledby="step-title">
+      <header className="step-head">
+        <h1 id="step-title" tabIndex={-1} ref={heading}>
+          {props.title}
+        </h1>
+        {props.lead && <p className="lead">{props.lead}</p>}
+      </header>
+      <div className="step-body">{props.children}</div>
+      <footer className="step-actions">{props.actions}</footer>
+    </section>
+  );
+}
+
+/** Where the user is in the wizard. */
+export function Steps(props: { names: string[]; current: number }) {
+  return (
+    <ol className="steps" aria-label="Steps">
+      {props.names.map((name, index) => (
+        <li
+          key={name}
+          className={index === props.current ? 'now' : index < props.current ? 'done' : undefined}
+          aria-current={index === props.current ? 'step' : undefined}
+        >
+          <span className="step-number" aria-hidden="true">
+            {index + 1}
+          </span>
+          {name}
+        </li>
+      ))}
+    </ol>
+  );
+}
+
+export function Problem(props: { children: React.ReactNode }) {
+  return props.children ? (
+    <p className="problem" role="alert">
+      {props.children}
+    </p>
+  ) : null;
+}
+
+export function Note(props: { tone?: 'warning'; children: React.ReactNode }) {
+  return <p className={props.tone === 'warning' ? 'note warning' : 'note'}>{props.children}</p>;
+}
+
+/** Loads something when the step opens, and says so while it loads or if it fails. */
+export function useLoaded<T>(load: () => Promise<T>, deps: React.DependencyList) {
+  const [value, setValue] = useState<T | null>(null);
+  const [error, setError] = useState('');
+  useEffect(() => {
+    let current = true;
+    setValue(null);
+    setError('');
+    load().then(
+      loaded => current && setValue(loaded),
+      failed => current && setError(message(failed)),
+    );
+    return () => {
+      current = false;
+    };
+    // The caller lists what the load depends on.
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, deps);
+  return { value, error };
+}
+
+/** Follows the running backup or restore until it ends. */
+export function useJob(running: boolean) {
+  const [status, setStatus] = useState<Status | null>(null);
+  useEffect(() => {
+    if (!running) return;
+    let current = true;
+    let timer: number | undefined;
+    const poll = async () => {
+      try {
+        const next = await api.status();
+        if (!current) return;
+        setStatus(next);
+        if (next.state === 'running') timer = window.setTimeout(poll, 400);
+      } catch (failed) {
+        if (current) {
+          setStatus({
+            state: 'failed', restoring: false, files: 0, bytes: 0, current: '',
+            message: message(failed), backup: null, restore: null,
+          });
+        }
+      }
+    };
+    void poll();
+    return () => {
+      current = false;
+      window.clearTimeout(timer);
+    };
+  }, [running]);
+  return status;
+}
+
+/** Progress while a job runs. */
+export function Running(props: { status: Status | null; verb: string }) {
+  const { status } = props;
+  return (
+    <div className="running">
+      <div className="spinner" aria-hidden="true" />
+      <p className="running-count" role="status">
+        {status ? `${count(status.files, 'file', 'files')}, ${size(status.bytes)}` : 'Starting'}
+      </p>
+      <p className="running-file">{status?.current || `${props.verb}…`}</p>
+    </div>
+  );
+}
+
+/** The items that could not be carried, behind a disclosure. */
+export function SkippedList(props: { total: number; listed: Skipped[]; roots: string[] }) {
+  if (props.total === 0) return null;
+  return (
+    <details className="skipped">
+      <summary>{count(props.total, 'item was', 'items were')} skipped</summary>
+      <div className="scroll">
+        <table>
+          <thead>
+            <tr>
+              <th scope="col">Where</th>
+              <th scope="col">Item</th>
+              <th scope="col">Why</th>
+            </tr>
+          </thead>
+          <tbody>
+            {props.listed.map((item, index) => (
+              <tr key={index}>
+                <td>{props.roots[item.root] ?? ''}</td>
+                <td className="path">{item.path}</td>
+                <td>{item.reason}</td>
+              </tr>
+            ))}
+          </tbody>
+        </table>
+      </div>
+      {props.total > props.listed.length && (
+        <p className="hint">The first {props.listed.length.toLocaleString('en-US')} are shown.</p>
+      )}
+    </details>
+  );
+}
+
+export function Fact(props: { label: string; children: React.ReactNode }) {
+  return (
+    <div className="fact">
+      <dt>{props.label}</dt>
+      <dd>{props.children}</dd>
+    </div>
+  );
+}

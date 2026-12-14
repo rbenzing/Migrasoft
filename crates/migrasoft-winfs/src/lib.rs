@@ -366,6 +366,7 @@ pub use private_restore::{
 #[cfg(windows)]
 pub use token::current_primary_group;
 
+pub mod drives;
 pub mod elevate;
 pub mod volume;
 

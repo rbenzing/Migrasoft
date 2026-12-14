@@ -12,5 +12,11 @@ migrasoft-core = { path = "../../../crates/migrasoft-core", features = ["vss-pro
 serde = { version = "1", features = ["derive"] }
 zeroize = "1.8"
 
+[dev-dependencies]
+tempfile = "3"
+
+[target.'cfg(windows)'.dependencies]
+migrasoft-winfs = { path = "../../../crates/migrasoft-winfs" }
+
 [features]
 broker-lab = []
