@@ -13,7 +13,7 @@
     "windows": [
       {
         "label": "main",
-        "title": "Migrasoft \u2014 Development preview",
+        "title": "Migrasoft",
         "width": 1280,
         "height": 800,
         "minWidth": 1120,
@@ -27,6 +27,11 @@
   "bundle": {
     "active": true,
     "targets": ["nsis"],
+    "windows": {
+      "nsis": {
+        "installMode": "perMachine"
+      }
+    },
     "icon": [
       "icons/icon.ico"
     ]

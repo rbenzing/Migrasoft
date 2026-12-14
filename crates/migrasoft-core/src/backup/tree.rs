@@ -7,10 +7,19 @@
 //! Restoring writes each file under a temporary name and renames it into place
 //! only after its digest has been checked, so a failed restore never leaves a
 //! half-written file under a real name. It refuses to write through a link.
+//!
+//! Carried with each file: its contents, when it was created and changed, and
+//! whether it is read-only, hidden or a system file. Not carried: who may
+//! open it (its permissions), extra named streams, and whether it was
+//! compressed, sparse or encrypted by Windows; a file like that is restored
+//! as an ordinary file.
 
 use super::{
     Error, Result,
-    record::{BackupReader, BackupWriter, Entry, EntryKind, Item, Skipped, Stored, Totals},
+    record::{
+        BackupReader, BackupWriter, Entry, EntryKind, Item, MAX_SKIPPED_LISTED, Skipped, Stored,
+        Totals,
+    },
     stream::{Sink, Source},
 };
 use crate::file_name::valid_component;
@@ -22,9 +31,10 @@ use std::{
     time::{Duration, SystemTime, UNIX_EPOCH},
 };
 
-const PARTIAL_SUFFIX: &str = ".migrasoft-partial";
-/// How many skipped items a restore lists by name. All of them are counted.
-const MAX_SKIPPED_LISTED: usize = 2000;
+/// The name a file has while it is being restored. One file is restored at a
+/// time, so one name per folder is enough, and it is short enough to sit
+/// beside a file whose own name is as long as Windows allows.
+const PARTIAL_NAME: &str = ".migrasoft-partial";
 
 /// How far a backup or restore has got.
 #[derive(Debug, Clone, Default, serde::Serialize)]
@@ -64,7 +74,6 @@ mod attributes {
     use std::{fs::Metadata, os::windows::fs::MetadataExt};
     const HIDDEN: u32 = 0x2;
     const SYSTEM: u32 = 0x4;
-    const REPARSE_POINT: u32 = 0x400;
     const OFFLINE: u32 = 0x1000;
     const RECALL_ON_OPEN: u32 = 0x4_0000;
     const RECALL_ON_DATA_ACCESS: u32 = 0x40_0000;
@@ -72,15 +81,20 @@ mod attributes {
     pub fn hidden(m: &Metadata) -> bool {
         m.file_attributes() & HIDDEN != 0
     }
-    /// Symbolic links, junctions and every other reparse point.
+    pub fn system(m: &Metadata) -> bool {
+        m.file_attributes() & SYSTEM != 0
+    }
+    /// A symbolic link or a junction: a name that stands for another place.
+    /// Other reparse points are not links. A cloud folder's files carry one,
+    /// for instance, and are ordinary files once their data is on this PC.
     pub fn link(m: &Metadata) -> bool {
-        m.file_attributes() & REPARSE_POINT != 0
+        m.file_type().is_symlink()
     }
     /// A hidden system junction such as "My Documents" or "Application Data", which
     /// Windows keeps in every profile for old programs. It holds no data of its own.
     pub fn compatibility_junction(m: &Metadata) -> bool {
-        let all = HIDDEN | SYSTEM | REPARSE_POINT;
-        m.file_attributes() & all == all
+        let marks = HIDDEN | SYSTEM;
+        link(m) && m.file_attributes() & marks == marks
     }
     /// A cloud file whose data is not on this PC. Reading it would download it.
     pub fn online_only(m: &Metadata) -> bool {
@@ -92,6 +106,9 @@ mod attributes {
 mod attributes {
     use std::fs::Metadata;
     pub fn hidden(_: &Metadata) -> bool {
+        false
+    }
+    pub fn system(_: &Metadata) -> bool {
         false
     }
     pub fn link(m: &Metadata) -> bool {
@@ -123,14 +140,29 @@ fn entry(root: u32, path: &[String], kind: EntryKind, m: &Metadata) -> Entry {
         created: nanoseconds(m.created()),
         read_only: m.permissions().readonly(),
         hidden: attributes::hidden(m),
+        system: attributes::system(m),
     }
+}
+
+/// Marks a restored file or folder hidden or as a system file, as it was.
+#[cfg(windows)]
+fn mark(path: &Path, entry: &Entry) -> io::Result<()> {
+    migrasoft_winfs::attributes::mark(path, entry.hidden, entry.system)
+}
+
+#[cfg(not(windows))]
+fn mark(_: &Path, _: &Entry) -> io::Result<()> {
+    Ok(())
 }
 
 /// Adds everything under `base` to the backup, below root number `root`.
 ///
 /// `exclude` is asked about every path (as names below `base`); what it excludes
-/// is left out without being listed as skipped. `progress` is called for every
-/// file and returns false to cancel.
+/// is left out without being listed as skipped. `progress` is called several
+/// times a second while a file is read, and returns false to cancel.
+///
+/// A folder inside `base` that cannot be read is skipped and listed. `base`
+/// itself failing to be read is an error: there would be nothing to carry.
 pub fn add_tree<S: Sink>(
     writer: &mut BackupWriter<S>,
     root: u32,
@@ -142,6 +174,7 @@ pub fn add_tree<S: Sink>(
     while let Some((directory, path)) = pending.pop() {
         let children = match read_sorted(&directory) {
             Ok(children) => children,
+            Err(e) if path.is_empty() => return Err(Error::Io(e)),
             Err(e) => {
                 skip(writer, root, &path, &e.to_string());
                 continue;
@@ -165,7 +198,19 @@ pub fn add_tree<S: Sink>(
             match add_one(writer, root, &child, &child_path, progress)? {
                 Outcome::Stored | Outcome::LeftOut => {}
                 Outcome::Folder => folders.push((child, child_path)),
-                Outcome::Skipped(reason) => skip(writer, root, &child_path, &reason),
+                Outcome::Skipped(reason) => {
+                    skip(writer, root, &child_path, &reason);
+                    // A run of skipped files must still be possible to stop.
+                    let totals = writer.totals();
+                    let update = Progress {
+                        files: totals.files,
+                        bytes: totals.bytes,
+                        current: child_path.join("\\"),
+                    };
+                    if !progress(&update) {
+                        return Err(Error::Cancelled);
+                    }
+                }
             }
         }
         // The last one pushed is visited first, so push in reverse name order.
@@ -196,6 +241,10 @@ fn classify(path: &Path, names: &[String]) -> Kind {
     let skipped = |reason: &str| Kind::Skipped(reason.to_owned());
     if !names.last().is_some_and(|n| valid_component(n)) {
         return skipped("the name cannot be used on Windows");
+    }
+    // Left behind by a restore that was interrupted: not the user's file.
+    if names.last().is_some_and(|n| n == PARTIAL_NAME) {
+        return Kind::LeftOut;
     }
     let metadata = match fs::symlink_metadata(path) {
         Ok(m) => m,
@@ -240,16 +289,27 @@ fn add_one<S: Sink>(
         Ok(f) => f,
         Err(e) => return Ok(Outcome::Skipped(e.to_string())),
     };
-    let stored = writer.file(&entry(root, names, EntryKind::File, &metadata), &mut file)?;
+    let before = writer.totals();
+    let (files, bytes) = (before.files, before.bytes);
+    let mut update = Progress {
+        files,
+        bytes,
+        current: names.join("\\"),
+    };
+    let stored = writer.file_with(
+        &entry(root, names, EntryKind::File, &metadata),
+        &mut file,
+        &mut |so_far| {
+            update.bytes = bytes + so_far;
+            progress(&update)
+        },
+    )?;
     if let Stored::Unreadable(e) = stored {
         return Ok(Outcome::Skipped(e.to_string()));
     }
     let totals = writer.totals();
-    let update = Progress {
-        files: totals.files,
-        bytes: totals.bytes,
-        current: names.join("\\"),
-    };
+    update.files = totals.files;
+    update.bytes = totals.bytes;
     if !progress(&update) {
         return Err(Error::Cancelled);
     }
@@ -339,8 +399,12 @@ pub fn verify<S: Source>(reader: &mut BackupReader<S>) -> Result<Totals> {
 /// Restores a backup.
 ///
 /// `target` gives the folder for each root number, or `None` to leave that root
-/// out. `document` receives each named document. `progress` is called for every
-/// file and returns false to cancel.
+/// out. `document` receives each named document. `progress` is called several
+/// times a second with how much of the backup has been read, whether or not
+/// what was read is being put back, and returns false to cancel.
+///
+/// A file that cannot be written is skipped and listed, and the restore goes
+/// on. A full drive is an error: every file after it would fail the same way.
 pub fn restore<S: Source>(
     reader: &mut BackupReader<S>,
     target: &dyn Fn(u32) -> Option<PathBuf>,
@@ -350,6 +414,8 @@ pub fn restore<S: Source>(
 ) -> Result<RestoreReport> {
     let mut report = RestoreReport::default();
     let mut folders = Folders::default();
+    // Bytes read from the backup so far.
+    let mut read = 0u64;
     loop {
         match reader.next_item()? {
             Item::Directory(entry) => {
@@ -357,21 +423,42 @@ pub fn restore<S: Source>(
                     continue;
                 };
                 match folders.ensure(&base, &entry.path) {
-                    Ok(_) => report.directories += 1,
+                    Ok((folder, created)) => {
+                        report.directories += 1;
+                        if created {
+                            // How a folder looks is not worth failing its contents for.
+                            let _ = mark(&folder, &entry);
+                        }
+                    }
                     Err(e) => skip_restore(&mut report, &entry, &e.to_string()),
                 }
             }
             Item::File(entry) => {
-                let Some(base) = target(entry.root) else {
-                    reader.read_file(&mut io::sink())?;
-                    continue;
-                };
-                restore_file(reader, &mut folders, &base, &entry, existing, &mut report)?;
-                let update = Progress {
+                let mut update = Progress {
                     files: report.files,
-                    bytes: report.bytes,
+                    bytes: read,
                     current: entry.path.join("\\"),
                 };
+                let mut each_piece = |so_far: u64| {
+                    update.bytes = read + so_far;
+                    progress(&update)
+                };
+                match target(entry.root) {
+                    Some(base) => restore_file(
+                        reader,
+                        &mut folders,
+                        &base,
+                        &entry,
+                        existing,
+                        &mut report,
+                        &mut each_piece,
+                    )?,
+                    None => {
+                        reader.read_file_with(&mut io::sink(), &mut each_piece)?;
+                    }
+                }
+                read = update.bytes;
+                update.files = report.files;
                 if !progress(&update) {
                     return Err(Error::Cancelled);
                 }
@@ -403,37 +490,36 @@ fn restore_file<S: Source>(
     entry: &Entry,
     existing: Existing,
     report: &mut RestoreReport,
+    each_piece: &mut dyn FnMut(u64) -> bool,
 ) -> Result<()> {
     let (parents, name) = entry.path.split_at(entry.path.len() - 1);
-    let prepared = folders.ensure(base, parents).and_then(|folder| {
+    let prepared = folders.ensure(base, parents).and_then(|(folder, _)| {
         let destination = folder.join(&name[0]);
         match fs::symlink_metadata(&destination) {
             Ok(m) if attributes::link(&m) || !m.is_file() => Err(io::Error::other(
                 "something that is not a file is in the way",
             )),
-            Ok(_) => Ok((destination, true)),
-            Err(e) if e.kind() == io::ErrorKind::NotFound => Ok((destination, false)),
+            Ok(_) => Ok((folder, destination, true)),
+            Err(e) if e.kind() == io::ErrorKind::NotFound => Ok((folder, destination, false)),
             Err(e) => Err(e),
         }
     });
-    let (destination, exists) = match prepared {
+    let (folder, destination, exists) = match prepared {
         Ok(found) => found,
         Err(e) => {
-            reader.read_file(&mut io::sink())?;
+            reader.read_file_with(&mut io::sink(), each_piece)?;
             skip_restore(report, entry, &e.to_string());
             return Ok(());
         }
     };
     if exists && existing == Existing::Keep {
-        reader.read_file(&mut io::sink())?;
+        reader.read_file_with(&mut io::sink(), each_piece)?;
         report.kept += 1;
         return Ok(());
     }
 
-    let mut partial = destination.clone().into_os_string();
-    partial.push(PARTIAL_SUFFIX);
-    let partial = PathBuf::from(partial);
-    let written = write_partial(reader, &partial, entry);
+    let partial = folder.join(PARTIAL_NAME);
+    let written = write_partial(reader, &partial, entry, each_piece);
     let outcome = match written {
         Ok(Some(bytes)) => {
             put_in_place(&partial, &destination, exists, entry).map(|()| Some(bytes))
@@ -456,6 +542,12 @@ fn restore_file<S: Source>(
         }
         Err(e) => {
             let _ = fs::remove_file(&partial);
+            if matches!(
+                e.kind(),
+                io::ErrorKind::StorageFull | io::ErrorKind::QuotaExceeded
+            ) {
+                return Err(Error::Io(e));
+            }
             skip_restore(report, entry, &e.to_string());
         }
     }
@@ -474,17 +566,22 @@ fn write_partial<S: Source>(
     reader: &mut BackupReader<S>,
     partial: &Path,
     entry: &Entry,
+    each_piece: &mut dyn FnMut(u64) -> bool,
 ) -> std::result::Result<Option<u64>, Failure> {
     // A leftover from an earlier, interrupted restore.
     let _ = fs::remove_file(partial);
     let mut file = match File::options().write(true).create_new(true).open(partial) {
         Ok(f) => f,
         Err(e) => {
-            reader.read_file(&mut io::sink()).map_err(Failure::Backup)?;
+            reader
+                .read_file_with(&mut io::sink(), each_piece)
+                .map_err(Failure::Backup)?;
             return Err(Failure::File(e));
         }
     };
-    let read = reader.read_file(&mut file).map_err(Failure::Backup)?;
+    let read = reader
+        .read_file_with(&mut file, each_piece)
+        .map_err(Failure::Backup)?;
     if let Some(e) = read.write_error {
         return Err(Failure::File(e));
     }
@@ -501,8 +598,9 @@ fn write_partial<S: Source>(
         times = times.set_created(created);
     }
     // Not flushed to the drive file by file: that takes minutes for a profile's
-    // worth of small files, and an interrupted restore is simply run again.
-    file.set_times(times).map_err(Failure::File)?;
+    // worth of small files. A date that cannot be set is not worth losing a
+    // file whose contents have just been checked.
+    let _ = file.set_times(times);
     Ok(Some(read.bytes))
 }
 
@@ -517,6 +615,9 @@ fn put_in_place(partial: &Path, destination: &Path, exists: bool, entry: &Entry)
         }
     }
     fs::rename(partial, destination)?;
+    // The file is in place and its contents are checked. A mark that cannot be
+    // set leaves it visible, which is no reason to call it skipped.
+    let _ = mark(destination, entry);
     if entry.read_only {
         let mut permissions = fs::metadata(destination)?.permissions();
         permissions.set_readonly(true);
@@ -534,10 +635,13 @@ struct Folders {
 impl Folders {
     /// Makes sure `base` plus `names` is a real folder, creating what is missing.
     /// Refuses to go through a link, so nothing is written outside `base`.
-    fn ensure(&mut self, base: &Path, names: &[String]) -> io::Result<PathBuf> {
+    /// Returns the folder, and whether its last name was created just now.
+    fn ensure(&mut self, base: &Path, names: &[String]) -> io::Result<(PathBuf, bool)> {
         let mut folder = base.to_owned();
+        let mut created = false;
         for name in names {
             folder.push(name);
+            created = false;
             if self.checked.contains(&folder) {
                 continue;
             }
@@ -548,12 +652,15 @@ impl Folders {
                     ));
                 }
                 Ok(_) => {}
-                Err(e) if e.kind() == io::ErrorKind::NotFound => fs::create_dir(&folder)?,
+                Err(e) if e.kind() == io::ErrorKind::NotFound => {
+                    fs::create_dir(&folder)?;
+                    created = true;
+                }
                 Err(e) => return Err(e),
             }
             self.checked.insert(folder.clone());
         }
-        Ok(folder)
+        Ok((folder, created))
     }
 }
 
@@ -642,7 +749,7 @@ mod tests {
                 .unwrap()
                 .file_name()
                 .to_string_lossy()
-                .ends_with(PARTIAL_SUFFIX)
+                .ends_with(PARTIAL_NAME)
         });
         assert_eq!(leftovers.count(), 0);
     }
@@ -881,6 +988,129 @@ mod tests {
                 ("settings".to_owned(), b"{}".to_vec())
             ]
         );
+    }
+
+    #[test]
+    fn a_folder_that_cannot_be_read_at_all_is_an_error_not_an_empty_backup() {
+        let gone = tempfile::tempdir().unwrap().path().join("no such folder");
+        let mut w = BackupWriter::create(
+            StreamSink(Vec::new()),
+            &Protection::None,
+            begin(&["alice"], &[]),
+        )
+        .unwrap();
+        let failed = add_tree(&mut w, 0, &gone, &everything, &mut |_| true);
+        assert!(matches!(failed, Err(Error::Io(_))), "{failed:?}");
+    }
+
+    #[test]
+    fn a_large_file_shows_progress_and_can_be_stopped_part_way_both_ways() {
+        let (source, destination) = (tempfile::tempdir().unwrap(), tempfile::tempdir().unwrap());
+        fs::write(source.path().join("film.bin"), noise(1_500_000)).unwrap();
+
+        // Backing up: several reports inside the one file, rising to its size.
+        let mut seen = Vec::new();
+        let mut bytes = Vec::new();
+        let mut w = BackupWriter::create(
+            StreamSink(&mut bytes),
+            &Protection::None,
+            begin(&["alice"], &[]),
+        )
+        .unwrap();
+        add_tree(&mut w, 0, source.path(), &everything, &mut |p| {
+            seen.push(p.bytes);
+            true
+        })
+        .unwrap();
+        w.finish().unwrap();
+        assert!(seen.len() > 4, "{seen:?}");
+        assert!(seen.windows(2).all(|pair| pair[0] <= pair[1]));
+        assert_eq!(seen.last(), Some(&1_500_000));
+
+        let mut w = BackupWriter::create(
+            StreamSink(Vec::new()),
+            &Protection::None,
+            begin(&["alice"], &[]),
+        )
+        .unwrap();
+        let stopped = add_tree(&mut w, 0, source.path(), &everything, &mut |p| {
+            p.bytes < 600_000
+        });
+        assert!(matches!(stopped, Err(Error::Cancelled)));
+
+        // Restoring: stopped inside the file, and nothing is left under any name.
+        let mut r = BackupReader::open(StreamSource(&bytes[..]), None).unwrap();
+        let target = |_| Some(destination.path().to_owned());
+        let stopped = restore(&mut r, &target, Existing::Keep, &mut |_, _| {}, &mut |p| {
+            p.bytes < 600_000
+        });
+        assert!(matches!(stopped, Err(Error::Cancelled)));
+        assert!(!destination.path().join("film.bin").exists());
+    }
+
+    #[test]
+    fn a_root_that_is_left_out_still_shows_progress_and_can_be_stopped() {
+        let source = tempfile::tempdir().unwrap();
+        fs::write(source.path().join("film.bin"), noise(1_500_000)).unwrap();
+        let (bytes, _) = back_up(source.path(), &everything);
+
+        let mut seen = Vec::new();
+        let mut r = BackupReader::open(StreamSource(&bytes[..]), None).unwrap();
+        let report = restore(
+            &mut r,
+            &|_| None,
+            Existing::Keep,
+            &mut |_, _| {},
+            &mut |p| {
+                seen.push((p.files, p.bytes));
+                true
+            },
+        )
+        .unwrap();
+        assert_eq!((report.files, report.bytes), (0, 0));
+        // Nothing was put back, and the bar still ran to the end of the backup.
+        assert_eq!(seen.last(), Some(&(0, 1_500_000)));
+        assert!(seen.len() > 4);
+
+        let mut r = BackupReader::open(StreamSource(&bytes[..]), None).unwrap();
+        let stopped = restore(
+            &mut r,
+            &|_| None,
+            Existing::Keep,
+            &mut |_, _| {},
+            &mut |p| p.bytes < 600_000,
+        );
+        assert!(matches!(stopped, Err(Error::Cancelled)));
+    }
+
+    #[test]
+    fn a_file_with_the_longest_name_windows_allows_round_trips() {
+        let (source, destination) = (tempfile::tempdir().unwrap(), tempfile::tempdir().unwrap());
+        let name = format!("{}.txt", "n".repeat(251));
+        assert_eq!(name.len(), 255);
+        fs::write(source.path().join(&name), b"long name").unwrap();
+        let (bytes, totals) = back_up(source.path(), &everything);
+        assert_eq!((totals.files, totals.skipped), (1, 0));
+        let report = restore_to(&bytes, destination.path(), Existing::Keep);
+        assert_eq!((report.files, report.skipped), (1, 0));
+        assert_eq!(
+            fs::read(destination.path().join(&name)).unwrap(),
+            b"long name"
+        );
+    }
+
+    #[test]
+    fn a_leftover_from_an_interrupted_restore_is_replaced_and_never_backed_up() {
+        let (source, destination) = (tempfile::tempdir().unwrap(), tempfile::tempdir().unwrap());
+        fs::write(source.path().join("note.txt"), b"a note").unwrap();
+        fs::write(source.path().join(PARTIAL_NAME), b"half a file").unwrap();
+        let (bytes, totals) = back_up(source.path(), &everything);
+        assert_eq!((totals.files, totals.skipped), (1, 0));
+
+        fs::write(destination.path().join(PARTIAL_NAME), b"from last time").unwrap();
+        let report = restore_to(&bytes, destination.path(), Existing::Keep);
+        assert_eq!((report.files, report.skipped), (1, 0));
+        assert!(!destination.path().join(PARTIAL_NAME).exists());
     }
 
     #[cfg(unix)]

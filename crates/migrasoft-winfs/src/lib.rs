@@ -2,6 +2,8 @@
 //! addresses, system settings, restarting as administrator, and snapshots.
 #![deny(unsafe_op_in_unsafe_fn)]
 
+#[cfg(windows)]
+pub mod attributes;
 pub mod drives;
 pub mod elevate;
 pub mod snapshot;

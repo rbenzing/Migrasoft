@@ -51,12 +51,13 @@ All confirmed by the owner on 2026-12-14.
 - Installed programs cannot be copied reliably between PCs. Migrasoft saves an application's data and lists what to reinstall; it does not move the program itself.
 - How the backup is stored is an implementation detail. The words "repository", "generation" and "chunk" do not appear in the interface.
 - The window is 1280×800 by default and 1120×720 at minimum, and the page does not scroll. *(Owner, 2026-12-13.)*
+- Direct transfer uses the network, so a cable works when Windows shows it as a network connection: a USB transfer cable with its driver, a Thunderbolt or USB4 cable between two PCs, or Ethernet. An ordinary USB-C cable between two PCs does not make one. *(Found in testing, 2026-12-14; the owner has not yet ruled on it.)*
 - Native Windows behavior has not yet been validated on real hardware. The product is pre-release and says so.
 - Undecided: brand assets beyond the "Migrasoft" wordmark, and clearance of the name.
 
 ## Brand Commitments
 
-The name "Migrasoft". No logo, palette or typeface has been declared binding. The README tagline will be rewritten to match this scope.
+The name "Migrasoft". No logo, palette or typeface has been declared binding.
 
 ## Evidence on Hand
 

@@ -41,6 +41,11 @@ const MAX_DOCUMENTS: usize = 64;
 const MAX_DEPTH: usize = 512;
 /// How many skipped items are listed by name. All of them are counted.
 pub const MAX_SKIPPED_LISTED: usize = 2000;
+/// How much text the list of skipped items may hold, so that the record at the
+/// end of a backup always fits however long the paths are.
+const MAX_SKIPPED_TEXT: usize = 512 * 1024;
+/// The longest reason kept for one skipped item.
+const MAX_REASON: usize = 300;
 
 /// What a top-level folder in the backup is.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
@@ -103,6 +108,9 @@ pub struct Entry {
     pub created: Option<i64>,
     pub read_only: bool,
     pub hidden: bool,
+    /// Marked as a system file, as `desktop.ini` is.
+    #[serde(default)]
+    pub system: bool,
 }
 
 /// Something the backup could not carry, and why.
@@ -150,7 +158,7 @@ fn valid_begin(begin: &Begin) -> bool {
         && begin
             .roots
             .iter()
-            .all(|r| r.label.len() <= 256 && r.origin.len() <= 2048)
+            .all(|r| r.label.len() <= 1024 && r.origin.len() <= 2048)
         && unique_names(begin.documents.iter())
 }
 
@@ -178,6 +186,8 @@ pub struct BackupWriter<S: Sink> {
     out: BlockWriter<S>,
     begin: Begin,
     totals: Totals,
+    /// Bytes of text in `totals.skipped_listed`.
+    skipped_text: usize,
     documents: BTreeSet<String>,
 }
 
@@ -192,6 +202,7 @@ impl<S: Sink> BackupWriter<S> {
             out,
             begin,
             totals: Totals::default(),
+            skipped_text: 0,
             documents: BTreeSet::new(),
         })
     }
@@ -212,6 +223,17 @@ impl<S: Sink> BackupWriter<S> {
     /// Stores a file from `data`. A failure to read `data` skips this file only;
     /// a failure to write the backup is an error.
     pub fn file(&mut self, entry: &Entry, data: &mut dyn Read) -> Result<Stored> {
+        self.file_with(entry, data, &mut |_| true)
+    }
+
+    /// As [`Self::file`], telling `each_piece` how much of the file has been
+    /// stored so far. It returns false to cancel the backup.
+    pub fn file_with(
+        &mut self,
+        entry: &Entry,
+        data: &mut dyn Read,
+        each_piece: &mut dyn FnMut(u64) -> bool,
+    ) -> Result<Stored> {
         self.entry(entry, EntryKind::File, FILE)?;
         let mut digest = blake3::Hasher::new();
         let mut size = 0u64;
@@ -223,6 +245,9 @@ impl<S: Sink> BackupWriter<S> {
                     digest.update(&chunk[..n]);
                     size += n as u64;
                     record(&mut self.out, DATA, &chunk[..n])?;
+                    if !each_piece(size) {
+                        return Err(Error::Cancelled);
+                    }
                 }
                 Err(e) if e.kind() == io::ErrorKind::Interrupted => {}
                 Err(e) => {
@@ -258,9 +283,16 @@ impl<S: Sink> BackupWriter<S> {
     }
 
     /// Records something that could not be carried.
-    pub fn skip(&mut self, skipped: Skipped) {
+    pub fn skip(&mut self, mut skipped: Skipped) {
         self.totals.skipped += 1;
-        if self.totals.skipped_listed.len() < MAX_SKIPPED_LISTED {
+        if let Some((cut, _)) = skipped.reason.char_indices().nth(MAX_REASON) {
+            skipped.reason.truncate(cut);
+        }
+        let text = skipped.path.len() + skipped.reason.len();
+        if self.totals.skipped_listed.len() < MAX_SKIPPED_LISTED
+            && self.skipped_text + text <= MAX_SKIPPED_TEXT
+        {
+            self.skipped_text += text;
             self.totals.skipped_listed.push(skipped);
         }
     }
@@ -421,6 +453,16 @@ impl<S: Source> BackupReader<S> {
     /// A failure to write to `out` is reported in the result, and the rest of the
     /// file is still read so that the backup can be read on.
     pub fn read_file(&mut self, out: &mut dyn Write) -> Result<FileRead> {
+        self.read_file_with(out, &mut |_| true)
+    }
+
+    /// As [`Self::read_file`], telling `each_piece` how much of the file has
+    /// been read so far. It returns false to cancel.
+    pub fn read_file_with(
+        &mut self,
+        out: &mut dyn Write,
+        each_piece: &mut dyn FnMut(u64) -> bool,
+    ) -> Result<FileRead> {
         if !self.in_file {
             return Err(Error::Invalid("there is no file to read"));
         }
@@ -437,6 +479,9 @@ impl<S: Source> BackupReader<S> {
                         && let Err(e) = out.write_all(&payload)
                     {
                         write_error = Some(e);
+                    }
+                    if !each_piece(bytes) {
+                        return Err(Error::Cancelled);
                     }
                 }
                 FILE_ABORT => {
@@ -513,6 +558,7 @@ pub(super) mod tests {
             created: None,
             read_only: false,
             hidden: false,
+            system: false,
         }
     }
 
@@ -874,5 +920,85 @@ pub(super) mod tests {
                 "{name}"
             );
         }
+    }
+
+    #[test]
+    fn the_list_of_skipped_items_always_fits_however_long_the_paths() {
+        let mut bytes = Vec::new();
+        let mut w = BackupWriter::create(
+            StreamSink(&mut bytes),
+            &Protection::None,
+            begin(&["alice"], &[]),
+        )
+        .unwrap();
+        // Each of these alone is fine; 3,000 of them were more than the last record may hold.
+        let deep = "深い場所\\".repeat(120);
+        for n in 0..3_000 {
+            w.skip(Skipped {
+                root: 0,
+                path: format!("{deep}{n}"),
+                reason: "x".repeat(5_000),
+            });
+        }
+        let totals = w.finish().unwrap();
+        assert_eq!(totals.skipped, 3_000);
+        assert!(!totals.skipped_listed.is_empty() && totals.skipped_listed.len() < 2_000);
+        assert!(
+            totals
+                .skipped_listed
+                .iter()
+                .all(|s| s.reason.len() == MAX_REASON)
+        );
+        let mut r = BackupReader::open(StreamSource(&bytes[..]), None).unwrap();
+        assert!(matches!(r.next_item().unwrap(), Item::End(read) if read == totals));
+    }
+
+    #[test]
+    fn a_large_file_reports_each_piece_and_can_be_cancelled_part_way() {
+        let data = vec![7u8; DATA_CHUNK * 3 + 10];
+        let e = entry(0, &["big.bin"], EntryKind::File);
+        let mut bytes = Vec::new();
+        let mut w = BackupWriter::create(
+            StreamSink(&mut bytes),
+            &Protection::None,
+            begin(&["alice"], &[]),
+        )
+        .unwrap();
+        let mut seen = Vec::new();
+        w.file_with(&e, &mut &data[..], &mut |so_far| {
+            seen.push(so_far);
+            true
+        })
+        .unwrap();
+        assert_eq!(seen.len(), 4);
+        assert_eq!(seen.last(), Some(&(data.len() as u64)));
+        w.finish().unwrap();
+
+        let mut cancelled = BackupWriter::create(
+            StreamSink(Vec::new()),
+            &Protection::None,
+            begin(&["alice"], &[]),
+        )
+        .unwrap();
+        assert!(matches!(
+            cancelled.file_with(&e, &mut &data[..], &mut |so_far| so_far < DATA_CHUNK as u64),
+            Err(Error::Cancelled)
+        ));
+
+        let mut r = BackupReader::open(StreamSource(&bytes[..]), None).unwrap();
+        assert!(matches!(r.next_item().unwrap(), Item::File(_)));
+        let mut pieces = 0;
+        let stopped = r.read_file_with(&mut io::sink(), &mut |_| {
+            pieces += 1;
+            pieces < 2
+        });
+        assert!(matches!(stopped, Err(Error::Cancelled)));
+    }
+
+    #[test]
+    fn an_entry_written_before_the_system_mark_existed_still_reads() {
+        let old = r#"{"root":0,"path":["a.txt"],"kind":"file","modified":null,"created":null,"read_only":false,"hidden":true}"#;
+        let entry: Entry = serde_json::from_str(old).unwrap();
+        assert!(entry.hidden && !entry.system);
     }
 }

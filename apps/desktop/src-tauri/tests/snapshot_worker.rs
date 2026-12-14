@@ -28,7 +28,7 @@ fn a_file_held_open_by_another_program_is_read_from_a_snapshot() {
         .unwrap();
     assert!(File::open(&file).is_err(), "the file is in use");
 
-    let taken = Snapshot::take(app, &[folder.path().to_owned()]);
+    let taken = Snapshot::take(app, &[folder.path().to_owned()], &|| true);
     if !elevated {
         let refused = taken.err().expect("a snapshot needs administrator rights");
         let message = refused.to_string();
@@ -66,7 +66,7 @@ fn the_worker_refuses_a_request_it_cannot_serve() {
         .join("deeper");
     let relative = Path::new("Documents").to_owned();
     for folder in [missing, relative] {
-        let refused = Snapshot::take(app, std::slice::from_ref(&folder));
+        let refused = Snapshot::take(app, std::slice::from_ref(&folder), &|| true);
         assert!(refused.is_err(), "{}", folder.display());
     }
 }

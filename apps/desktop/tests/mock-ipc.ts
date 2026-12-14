@@ -3,6 +3,8 @@ import type { Page } from '@playwright/test';
 /** How the mocked PC differs from the default for one test. */
 export interface Scenario {
   elevated?: boolean;
+  /** The signed-in user is not an administrator, so restarting would run the app as someone else. */
+  standardUser?: boolean;
   /** What the Windows consent prompt answers. */
   elevationGranted?: boolean;
   noDrives?: boolean;
@@ -15,6 +17,16 @@ export interface Scenario {
   noPcs?: boolean;
   /** This PC cannot listen for another one. */
   cannotReceive?: boolean;
+  /** The backup to restore holds two people's profiles, Ann's and Ben's. */
+  twoProfiles?: boolean;
+  /** The list of installed applications cannot be read. */
+  noApplications?: boolean;
+  /** The Windows settings cannot be read. */
+  noSettings?: boolean;
+  /** A job was already running when the window opened, as after a reload. */
+  alreadyRunning?: boolean;
+  /** Applying the settings on restore wrote nothing, for this reason. */
+  settingsNotApplied?: string;
 }
 
 /**
@@ -39,7 +51,7 @@ export async function openWithMockIpc(page: Page, scenario: Scenario = {}) {
       ],
     };
     // A sample job counts for 0.6 seconds, runs for 1.2 more, then ends.
-    let started = 0;
+    let started = scenario.alreadyRunning ? Date.now() + 3_600_000 : 0;
     let restoring = false;
     let cancelled = false;
     // Sending: the code the new PC shows, and what the old PC's user typed.
@@ -49,11 +61,16 @@ export async function openWithMockIpc(page: Page, scenario: Scenario = {}) {
     // Receiving: when this PC began waiting, and when the user chose what to put back.
     let waitingSince = 0;
     let chose = 0;
+    // The names of what the last backup carried, in the order it was asked for.
+    let roots: string[] = [];
+    const named = (request: { profiles: string[]; folders: string[] }) =>
+      [...request.profiles, ...request.folders].map(path => path.split('\\').filter(Boolean).at(-1) ?? path);
     const info = {
       computer: 'OLD-PC',
       created: 1_797_206_400,
       roots: [
         { kind: 'profile', label: 'Ann', origin: 'C:\\Users\\Ann' },
+        ...(scenario.twoProfiles ? [{ kind: 'profile', label: 'Ben', origin: 'C:\\Users\\Ben' }] : []),
         { kind: 'folder', label: 'Projects', origin: 'D:\\Projects' },
       ],
       applications,
@@ -66,6 +83,7 @@ export async function openWithMockIpc(page: Page, scenario: Scenario = {}) {
           return {
             computer: 'OLD-PC',
             elevated: scenario.elevated ?? false,
+            can_elevate: !scenario.elevated && !scenario.standardUser,
             profiles: [
               { sid: 'S-1-5-21-1-2-3-1001', name: 'Ann', path: 'C:\\Users\\Ann', current: true },
               { sid: 'S-1-5-21-1-2-3-1002', name: 'Ben', path: 'C:\\Users\\Ben', current: false },
@@ -74,8 +92,10 @@ export async function openWithMockIpc(page: Page, scenario: Scenario = {}) {
         case 'wizard_restart_as_administrator':
           return scenario.elevationGranted ?? false;
         case 'wizard_applications':
+          if (scenario.noApplications) throw 'The list of installed applications could not be read.';
           return { applications, other: [['AppData', 'Roaming', 'NuGet'], ['AppData', 'Local', 'Blender Foundation']] };
         case 'wizard_settings':
+          if (scenario.noSettings) throw 'Windows did not answer.';
           return [
             { label: 'Light app theme', applied: true },
             { label: 'Mouse pointer speed', applied: true },
@@ -104,6 +124,7 @@ export async function openWithMockIpc(page: Page, scenario: Scenario = {}) {
           }
           started = Date.now(); restoring = false; cancelled = false; waitingSince = 0;
           sentTo = args?.address.split(':')[0]; typedCode = args?.code.replace(/[\s-]/g, '');
+          roots = named(args?.request);
           return null;
         case 'wizard_start_receive':
           if (scenario.cannotReceive) throw 'This PC could not start listening for the old PC: the address is in use.';
@@ -114,9 +135,10 @@ export async function openWithMockIpc(page: Page, scenario: Scenario = {}) {
           return null;
         case 'wizard_start_backup':
           if (args?.request.destination === 'C:\\' && scenario.outcome === 'failed') {
-            throw 'The destination is inside a folder that is being backed up.';
+            throw 'The backup cannot be written inside C:\\, which is being backed up. Choose another drive.';
           }
           started = Date.now(); restoring = false; cancelled = false; waitingSince = 0; sentTo = '';
+          roots = named(args?.request);
           return null;
         case 'wizard_start_restore':
           started = Date.now(); restoring = true; cancelled = false; waitingSince = 0;
@@ -125,11 +147,15 @@ export async function openWithMockIpc(page: Page, scenario: Scenario = {}) {
           cancelled = true;
           return null;
         case 'wizard_status': {
-          const receiving = waitingSince ? { code: shownCode, addresses: ['192.168.1.20', '169.254.7.7'] } : null;
+          const receiving = waitingSince
+            ? { code: shownCode, addresses: ['192.168.1.20', '169.254.7.7'], connected: false }
+            : null;
           const base = {
             restoring, files: 0, bytes: 0, current: '', measuring: false, total_bytes: 0,
             receiving, incoming: null, choosing: false, message: '', backup: null, restore: null,
           };
+          // Nothing has been started: the app asks once when its window opens.
+          if (!started && !waitingSince) return { ...base, state: 'idle' };
           if (cancelled || scenario.outcome === 'cancelled') return { ...base, state: 'cancelled' };
           if (sentTo && typedCode !== shownCode) {
             return { ...base, state: 'failed', message: 'The code is not the one shown on the new PC.' };
@@ -140,6 +166,8 @@ export async function openWithMockIpc(page: Page, scenario: Scenario = {}) {
             return { ...base, state: 'running', incoming: arrived ? info : null, choosing: arrived, total_bytes: arrived ? 61_500_000_000 : 0 };
           }
           if (waitingSince) base.incoming = info as any;
+          // Started before the window opened, and nowhere near done.
+          if (started > Date.now()) return { ...base, state: 'running' };
           // A backup counts first; then both show how far they are through the total.
           const elapsed = Date.now() - started;
           const counting = restoring ? 0 : 600;
@@ -157,15 +185,18 @@ export async function openWithMockIpc(page: Page, scenario: Scenario = {}) {
               restore: {
                 report: { files: 48100, directories: 3120, bytes: 61_400_000_000, kept: 111, skipped: 1,
                   skipped_listed: [{ root: 0, path: 'Desktop\\notes.txt', reason: 'Access is denied.' }], backup: totals },
-                settings: {
-                  status: 'applied',
-                  changed: [{ id: 'theme.apps_light', label: 'Light app theme', before: 1, after: 0 }],
-                  same: 20,
-                  by_hand: [{ label: 'Start layout', value: 2 }],
-                  detail: '',
-                },
+                settings: scenario.settingsNotApplied
+                  ? { status: 'no_changes', changed: [], same: 0, by_hand: [], detail: scenario.settingsNotApplied }
+                  : {
+                    status: 'applied',
+                    changed: [{ id: 'theme.apps_light', label: 'Light app theme', before: 1, after: 0 }],
+                    same: 20,
+                    by_hand: [{ label: 'Start layout', value: 2 }],
+                    detail: '',
+                  },
                 settings_error: null,
                 reinstall: [applications[1], applications[2]],
+                applications_listed: true,
               },
             };
           }
@@ -174,8 +205,8 @@ export async function openWithMockIpc(page: Page, scenario: Scenario = {}) {
             ? { snapshot: true, snapshot_note: '' }
             : { snapshot: false, snapshot_note: 'Migrasoft was not started as administrator.' };
           const carried = scenario.elevated ? { ...totals, skipped: 1, skipped_listed: [totals.skipped_listed[1]] } : totals;
-          if (sentTo) return { ...base, state: 'done', backup: { folder: '', sent_to: sentTo, protected: true, ...snapshot, totals: carried } };
-          return { ...base, state: 'done', backup: { folder: 'E:\\Migrasoft Backup OLD-PC 2026-12-14', sent_to: null, protected: true, ...snapshot, totals: carried } };
+          if (sentTo) return { ...base, state: 'done', backup: { folder: '', sent_to: sentTo, protected: true, ...snapshot, roots, totals: carried } };
+          return { ...base, state: 'done', backup: { folder: 'E:\\Migrasoft Backup OLD-PC 2026-12-14', sent_to: null, protected: true, ...snapshot, roots, totals: carried } };
         }
         default:
           throw `Unexpected command ${cmd}`;

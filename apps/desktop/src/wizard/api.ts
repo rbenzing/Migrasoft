@@ -12,6 +12,8 @@ export interface Profile {
 export interface Overview {
   computer: string;
   elevated: boolean;
+  /** True if the app can restart as administrator and still be this user's. */
+  can_elevate: boolean;
   profiles: Profile[];
 }
 
@@ -67,6 +69,8 @@ export interface BackupDone {
   /** Why no snapshot was used, when none was. */
   snapshot_note: string;
   protected: boolean;
+  /** The names of the top-level folders, in the order the skipped items number them. */
+  roots: string[];
   totals: Totals;
 }
 
@@ -86,6 +90,8 @@ export interface CarriedSettings {
 }
 
 export interface RestoreDone {
+  /** True if the backup has a list of applications at all. */
+  applications_listed: boolean;
   report: {
     files: number;
     directories: number;
@@ -111,7 +117,7 @@ export interface Status {
   /** Bytes the job expects to handle, or 0 if that is not known. */
   total_bytes: number;
   /** Set while this PC waits to receive, and until the transfer ends. */
-  receiving: { code: string; addresses: string[] } | null;
+  receiving: { code: string; addresses: string[]; connected: boolean } | null;
   /** What the arriving backup holds, once the old PC has connected. */
   incoming: BackupInfo | null;
   /** True while the arriving backup waits for the user to choose what to put back. */

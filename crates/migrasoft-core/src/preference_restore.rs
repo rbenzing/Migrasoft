@@ -2,7 +2,9 @@
 //!
 //! Only the settings in [`settings::RULES`] that [`settings::writable`] allows
 //! are written. No registry key is created or deleted, and nothing is written
-//! for another user. Reading a value back proves the registry holds it, not
+//! for another user. These are the user's own preferences, the same values the
+//! Settings app writes; where an organisation sets one of them by policy, the
+//! policy still decides what Windows does. Reading a value back proves the registry holds it, not
 //! that Windows already acts on it: some settings take effect after signing out.
 //! A program that writes the same value at the same moment can still interfere.
 use crate::settings::{self, RULES, Rule, Snapshot};
@@ -37,7 +39,7 @@ fn rule(id: &str) -> io::Result<&'static Rule> {
     RULES
         .iter()
         .find(|r| r.id == id && settings::writable(r))
-        .ok_or_else(|| bad("preference is not in the write allowlist"))
+        .ok_or_else(|| bad("a setting Migrasoft does not apply"))
 }
 
 #[cfg(any(windows, test))]
@@ -66,12 +68,14 @@ fn apply<S: Store>(store: &mut S, changes: &[Change]) -> (Status, String) {
             uncertain = None;
             applied.push(c);
             if store.read(rule(&c.id)?)? != c.after {
-                return Err(bad("registry readback mismatch"));
+                return Err(bad("a setting did not keep the value written"));
             }
         }
         for c in changes {
             if store.read(rule(&c.id)?)? != c.after {
-                return Err(bad("destination changed during apply"));
+                return Err(bad(
+                    "another program changed a setting while it was being applied",
+                ));
             }
         }
         Ok(())
@@ -122,84 +126,75 @@ fn canonical_value(r: &Rule, v: &winreg::RegValue) -> io::Result<u32> {
     let encoding = match v.vtype {
         REG_DWORD => settings::Encoding::Dword,
         REG_SZ => settings::Encoding::DecimalString,
-        _ => return Err(bad("unsupported registry type")),
+        _ => {
+            return Err(bad(
+                "a setting is stored in a form Migrasoft does not write",
+            ));
+        }
     };
-    let value =
-        settings::decode(r, encoding, &v.bytes).ok_or_else(|| bad("invalid destination value"))?;
+    let value = settings::decode(r, encoding, &v.bytes)
+        .ok_or_else(|| bad("a setting on this PC holds a value Migrasoft does not know"))?;
     if settings::encode(r, value).as_deref() != Some(&*v.bytes) {
         return Err(bad(
-            "noncanonical registry value; exact rollback cannot be guaranteed",
+            "a setting is stored in a form Migrasoft does not write",
         ));
     }
     Ok(value)
 }
-/// Conservative guard: any values or child keys in these policy branches block
-/// writes. This is NOT a complete Group Policy/MDM effective-policy evaluator.
-#[cfg(windows)]
-fn check_policy_guard() -> io::Result<()> {
-    use winreg::{RegKey, enums::*};
-    for hive in [HKEY_CURRENT_USER, HKEY_LOCAL_MACHINE] {
-        let root = RegKey::predef(hive);
-        for path in [
-            r"Software\Microsoft\Windows\CurrentVersion\Policies\Explorer",
-            r"Software\Policies\Microsoft\Windows\Explorer",
-            r"Software\Policies\Microsoft\Windows\Personalization",
-            r"Software\Microsoft\Windows\CurrentVersion\Policies\System",
-            r"Software\Policies\Microsoft\Windows\Control Panel",
-            r"Software\Policies\Microsoft\Windows\Accessibility",
-        ] {
-            match root.open_subkey_with_flags(path, KEY_READ) {
-                Ok(k) => {
-                    if k.enum_values().next().is_some() || k.enum_keys().next().is_some() {
-                        return Err(bad("policy branch populated; preference writes blocked"));
-                    }
-                }
-                Err(e) if e.kind() == io::ErrorKind::NotFound => {}
-                Err(e) => return Err(e),
-            }
-        }
-    }
-    Ok(())
-}
+/// The settings are written the way Windows 11 version 22H2 and later store
+/// them; an older Windows may read them differently.
 #[cfg(windows)]
 fn check_destination() -> io::Result<()> {
     if settings::windows_build()? < 22621 {
         return Err(bad(
-            "Windows 11 build 22621 or later is required for preference writes",
+            "These settings can only be applied on Windows 11 version 22H2 or later.",
         ));
     }
-    check_policy_guard()
+    Ok(())
 }
 
+/// The signed-in user's settings in the registry, below `root`. `root` is the
+/// user's own part of the registry in the app; a test gives it a key of its own.
 #[cfg(windows)]
-struct Registry;
+struct Registry {
+    root: winreg::RegKey,
+}
+#[cfg(windows)]
+impl Registry {
+    fn signed_in_user() -> Self {
+        Self {
+            root: winreg::RegKey::predef(winreg::enums::HKEY_CURRENT_USER),
+        }
+    }
+}
 #[cfg(windows)]
 impl Store for Registry {
     fn read(&mut self, r: &Rule) -> io::Result<u32> {
-        use winreg::{RegKey, enums::*};
+        use winreg::enums::*;
         if r.encoding == settings::Encoding::System {
             return crate::settings_native::read(r);
         }
-        let v = RegKey::predef(HKEY_CURRENT_USER)
+        let v = self
+            .root
             .open_subkey_with_flags(r.key, KEY_READ)?
             .get_raw_value(r.value)?;
         canonical_value(r, &v)
     }
     fn replace(&mut self, r: &Rule, expected: u32, value: u32) -> io::Result<()> {
-        use winreg::{RegKey, enums::*};
+        use winreg::enums::*;
         if !settings::writable(r) {
             return Err(bad("invalid replacement"));
         }
-        check_destination()?;
         if r.encoding == settings::Encoding::System {
             return crate::settings_native::replace(r, expected, value);
         }
         let bytes = settings::encode(r, value).ok_or_else(|| bad("invalid replacement"))?;
-        let k = RegKey::predef(HKEY_CURRENT_USER)
+        let k = self
+            .root
             .open_subkey_with_flags(r.key, KEY_READ | KEY_SET_VALUE)?;
         let v = k.get_raw_value(r.value)?;
         if canonical_value(r, &v)? != expected {
-            return Err(bad("destination changed before write"));
+            return Err(bad("a setting changed before it could be applied"));
         }
         k.set_raw_value(
             r.value,
@@ -295,7 +290,7 @@ fn carry<S: Store>(store: &mut S, source: &Snapshot, current: &Snapshot) -> io::
 pub fn carry_settings(source: &Snapshot) -> io::Result<Carried> {
     check_destination()?;
     let current = settings::capture()?;
-    carry(&mut Registry, source, &current)
+    carry(&mut Registry::signed_in_user(), source, &current)
 }
 
 #[cfg(not(windows))]
@@ -528,6 +523,128 @@ mod tests {
         let mut invalid = pc.clone();
         invalid.values.insert("theme.apps_light".into(), 7);
         assert!(to_document(&invalid).is_err());
+    }
+
+    /// A key of this test's own in the user's part of the registry, removed afterwards.
+    #[cfg(windows)]
+    struct ScratchKey {
+        name: String,
+        key: winreg::RegKey,
+    }
+    #[cfg(windows)]
+    impl ScratchKey {
+        fn new(test: &str) -> Self {
+            use winreg::{RegKey, enums::HKEY_CURRENT_USER};
+            let name = format!(r"Software\Migrasoft test {test} {}", std::process::id());
+            let (key, _) = RegKey::predef(HKEY_CURRENT_USER)
+                .create_subkey(&name)
+                .unwrap();
+            Self { name, key }
+        }
+        /// Stores `value` for the setting `id` the way Windows stores it.
+        fn set(&self, id: &str, value: u32) {
+            use winreg::{RegValue, enums::*};
+            let rule = rule(id).unwrap();
+            let (key, _) = self.key.create_subkey(rule.key).unwrap();
+            let vtype = match rule.encoding {
+                settings::Encoding::Dword => REG_DWORD,
+                settings::Encoding::DecimalString => REG_SZ,
+                settings::Encoding::System => panic!("{id} is not kept in the registry"),
+            };
+            let bytes = settings::encode(rule, value).unwrap();
+            key.set_raw_value(
+                rule.value,
+                &RegValue {
+                    bytes: bytes.into(),
+                    vtype,
+                },
+            )
+            .unwrap();
+        }
+        fn raw(&self, id: &str) -> winreg::RegValue<'static> {
+            let rule = rule(id).unwrap();
+            self.key
+                .open_subkey(rule.key)
+                .unwrap()
+                .get_raw_value(rule.value)
+                .unwrap()
+        }
+    }
+    #[cfg(windows)]
+    impl Drop for ScratchKey {
+        fn drop(&mut self) {
+            use winreg::{RegKey, enums::HKEY_CURRENT_USER};
+            let _ = RegKey::predef(HKEY_CURRENT_USER).delete_subkey_all(&self.name);
+        }
+    }
+
+    /// The real registry code, on a key of the test's own: nothing of this PC's is changed.
+    #[cfg(windows)]
+    #[test]
+    fn settings_are_written_to_the_registry_in_the_form_windows_keeps_them() {
+        use winreg::enums::*;
+        let scratch = ScratchKey::new("apply");
+        // A number, and a number Windows keeps as text.
+        let this_pc = [("theme.apps_light", 1), ("mouse.sensitivity", 10)];
+        let old_pc = [("theme.apps_light", 0), ("mouse.sensitivity", 14)];
+        for (id, value) in this_pc {
+            scratch.set(id, value);
+        }
+        let mut registry = Registry {
+            root: scratch
+                .key
+                .open_subkey_with_flags("", KEY_ALL_ACCESS)
+                .unwrap(),
+        };
+        let carried = carry(&mut registry, &snapshot(&old_pc), &snapshot(&this_pc)).unwrap();
+        assert_eq!(
+            (
+                carried.status,
+                carried.changed.len(),
+                carried.detail.as_str()
+            ),
+            (Status::Applied, 2, "")
+        );
+
+        let theme = scratch.raw("theme.apps_light");
+        assert_eq!(
+            (theme.vtype, &theme.bytes[..]),
+            (REG_DWORD, &[0u8, 0, 0, 0][..])
+        );
+        let speed = scratch.raw("mouse.sensitivity");
+        let text: Vec<u8> = "14\0".encode_utf16().flat_map(u16::to_le_bytes).collect();
+        assert_eq!((speed.vtype, &speed.bytes[..]), (REG_SZ, &text[..]));
+    }
+
+    #[cfg(windows)]
+    #[test]
+    fn a_setting_this_pc_does_not_have_stops_the_rest_from_being_written() {
+        let scratch = ScratchKey::new("missing");
+        scratch.set("theme.apps_light", 1);
+        // The snapshot says this PC has a pointer speed, but its registry does not.
+        let this_pc = [("theme.apps_light", 1), ("mouse.sensitivity", 10)];
+        let old_pc = [("theme.apps_light", 0), ("mouse.sensitivity", 14)];
+        let mut registry = Registry {
+            root: scratch
+                .key
+                .open_subkey_with_flags("", winreg::enums::KEY_ALL_ACCESS)
+                .unwrap(),
+        };
+        let carried = carry(&mut registry, &snapshot(&old_pc), &snapshot(&this_pc)).unwrap();
+        assert_eq!(carried.status, Status::NoChanges);
+        assert!(!carried.detail.is_empty());
+        assert_eq!(scratch.raw("theme.apps_light").bytes[..], [1, 0, 0, 0]);
+    }
+
+    /// The check that stopped every real restore: it must pass on a PC this app supports.
+    #[cfg(windows)]
+    #[test]
+    fn this_pc_is_one_the_settings_can_be_applied_on() {
+        if settings::windows_build().unwrap() >= 22621 {
+            check_destination().unwrap();
+        } else {
+            assert!(check_destination().is_err());
+        }
     }
 
     /// Reads this PC's real settings; writes only to the in-memory store.

@@ -19,10 +19,15 @@
 //! old PC -> new PC   proof of the key
 //! new PC -> old PC   1 and proof of the key, or 0 for a wrong code
 //! old PC -> new PC   the backup, as a stream sealed with the key
-//! new PC -> old PC   1 once the whole backup has been read
+//! new PC -> old PC   a receipt made from the key, once the whole backup has been read
 //! ```
 //!
-//! Only PCs on the same private network, or joined by a cable, can connect.
+//! The receipt cannot be made by someone relaying the connection, so the old
+//! PC says "everything was sent" only when the new PC really read it all.
+//!
+//! Only addresses that private networks and direct cable links use are
+//! accepted. That keeps the public internet out; it is the code, not the
+//! address, that decides who may receive.
 
 use crate::{
     backup::{self, BackupReader, StreamSink, StreamSource},
@@ -43,7 +48,7 @@ use zeroize::Zeroizing;
 /// The port the new PC listens on, for the connection and for being found.
 pub const PORT: u16 = 47474;
 const MAGIC: &[u8; 4] = b"MSXF";
-const VERSION: u8 = 1;
+const VERSION: u8 = 2;
 const SPAKE_MESSAGE_LEN: usize = 33;
 const PROOF_LEN: usize = 32;
 const CODE_DIGITS: usize = 8;
@@ -52,12 +57,17 @@ const SENDER: &[u8] = b"migrasoft old PC";
 const RECEIVER: &[u8] = b"migrasoft new PC";
 
 const CONNECT_TIMEOUT: Duration = Duration::from_secs(5);
+/// How long the old PC gives the new one to answer while the two agree on a key.
 const HANDSHAKE_TIMEOUT: Duration = Duration::from_secs(20);
-/// How long the new PC waits for more of the backup before giving up on the old PC.
+/// How long the new PC gives one connection to show that it knows the code.
+/// Nothing else is answered meanwhile, so it is short: both ends are programs.
+const ANSWER_TIMEOUT: Duration = Duration::from_secs(10);
+/// How long the new PC waits for more of the backup, once it has started to
+/// arrive, before giving up on the old PC.
 const TRANSFER_TIMEOUT: Duration = Duration::from_secs(120);
-/// How long the old PC waits to hear that the new PC read everything.
-const FINISH_TIMEOUT: Duration = Duration::from_secs(600);
 const POLL: Duration = Duration::from_millis(50);
+/// Most questions answered, or PCs listed, in one look at the network.
+const MAX_ANSWERS: usize = 32;
 
 const PROBE: &[u8] = b"MSXF?";
 const REPLY: &[u8] = b"MSXF!";
@@ -137,6 +147,8 @@ struct Keys {
     stream: Zeroizing<[u8; 32]>,
     sender_proof: [u8; PROOF_LEN],
     receiver_proof: [u8; PROOF_LEN],
+    /// What the new PC sends when it has read the whole backup.
+    receipt: [u8; PROOF_LEN],
 }
 
 /// Derives the keys, bound to both SPAKE2 messages so that a proof from one
@@ -153,11 +165,52 @@ fn keys(shared: &[u8], from_sender: &[u8], from_receiver: &[u8]) -> io::Result<K
         stream: Zeroizing::new([0; 32]),
         sender_proof: [0; PROOF_LEN],
         receiver_proof: [0; PROOF_LEN],
+        receipt: [0; PROOF_LEN],
     };
     expand(b"migrasoft/transfer/v1/stream", &mut keys.stream[..])?;
     expand(b"migrasoft/transfer/v1/old PC", &mut keys.sender_proof)?;
     expand(b"migrasoft/transfer/v1/new PC", &mut keys.receiver_proof)?;
+    expand(b"migrasoft/transfer/v1/received", &mut keys.receipt)?;
     Ok(keys)
+}
+
+/// Fills `buffer` from `stream`, or fails once `deadline` has passed however
+/// slowly the bytes arrive.
+fn read_by(stream: &mut TcpStream, buffer: &mut [u8], deadline: Instant) -> io::Result<()> {
+    let mut filled = 0;
+    while filled < buffer.len() {
+        let left = deadline
+            .checked_duration_since(Instant::now())
+            .filter(|left| !left.is_zero())
+            .ok_or_else(|| {
+                io::Error::new(io::ErrorKind::TimedOut, "the other PC did not answer")
+            })?;
+        stream.set_read_timeout(Some(left))?;
+        match stream.read(&mut buffer[filled..]) {
+            Ok(0) => return Err(io::ErrorKind::UnexpectedEof.into()),
+            Ok(read) => filled += read,
+            Err(e) if e.kind() == io::ErrorKind::Interrupted => {}
+            Err(e) => return Err(e),
+        }
+    }
+    Ok(())
+}
+
+/// Ends a transfer from another thread: whatever is waiting on the connection
+/// fails at once. This is how a transfer is cancelled while one PC waits for
+/// the other.
+#[derive(Debug)]
+pub struct Stopper(TcpStream);
+
+impl Stopper {
+    pub fn stop(&self) {
+        // Anything started on the connection from now on fails. Already closed
+        // is as good as stopped.
+        let _ = self.0.shutdown(Shutdown::Both);
+        // On Windows that does not wake a thread already waiting on it.
+        #[cfg(windows)]
+        migrasoft_winfs::network::cancel_pending(&self.0);
+    }
 }
 
 /// A PC that is waiting to receive, as found on the network.
@@ -208,7 +261,11 @@ impl Listener {
     /// Tells any PC that is looking who and where this one is.
     fn answer_probes(&self) {
         let mut probe = [0u8; 16];
-        while let Ok((length, from)) = self.udp.recv_from(&mut probe) {
+        // A few at a time, so that a flood of questions cannot keep the old PC waiting.
+        for _ in 0..MAX_ANSWERS {
+            let Ok((length, from)) = self.udp.recv_from(&mut probe) else {
+                return;
+            };
             if &probe[..length] != PROBE
                 || !matches!(from.ip(), std::net::IpAddr::V4(ip) if nearby(ip))
             {
@@ -239,6 +296,17 @@ impl Listener {
                     std::thread::sleep(POLL);
                     continue;
                 }
+                // A connection that was dropped before it was answered: not ours to end on.
+                Err(e)
+                    if matches!(
+                        e.kind(),
+                        io::ErrorKind::ConnectionReset
+                            | io::ErrorKind::ConnectionAborted
+                            | io::ErrorKind::Interrupted
+                    ) =>
+                {
+                    continue;
+                }
                 Err(e) => return Err(e.into()),
             };
             match receive_handshake(stream, code) {
@@ -258,10 +326,10 @@ impl Listener {
 
 fn receive_handshake(mut stream: TcpStream, code: &str) -> Result<Incoming> {
     stream.set_nonblocking(false)?;
-    stream.set_read_timeout(Some(HANDSHAKE_TIMEOUT))?;
-    stream.set_write_timeout(Some(HANDSHAKE_TIMEOUT))?;
+    let deadline = Instant::now() + ANSWER_TIMEOUT;
+    stream.set_write_timeout(Some(ANSWER_TIMEOUT))?;
     let mut hello = [0u8; MAGIC.len() + 1 + SPAKE_MESSAGE_LEN];
-    stream.read_exact(&mut hello)?;
+    read_by(&mut stream, &mut hello, deadline)?;
     if &hello[..MAGIC.len()] != MAGIC || hello[MAGIC.len()] != VERSION {
         return Err(Error::NotTrusted);
     }
@@ -273,7 +341,7 @@ fn receive_handshake(mut stream: TcpStream, code: &str) -> Result<Incoming> {
     );
     stream.write_all(&from_receiver)?;
     let mut proof = [0u8; PROOF_LEN];
-    stream.read_exact(&mut proof)?;
+    read_by(&mut stream, &mut proof, deadline)?;
     // A malformed message cannot have come from someone who knows the code.
     let shared = exchange.finish(from_sender).map_err(|_| Error::WrongCode);
     let keys = shared.and_then(|shared| Ok(keys(&shared, from_sender, &from_receiver)?));
@@ -281,10 +349,13 @@ fn receive_handshake(mut stream: TcpStream, code: &str) -> Result<Incoming> {
         Ok(keys) if bool::from(keys.sender_proof.ct_eq(&proof)) => {
             stream.write_all(&[1])?;
             stream.write_all(&keys.receiver_proof)?;
-            stream.set_read_timeout(Some(TRANSFER_TIMEOUT))?;
+            // The old PC counts what it will send before it sends anything, which
+            // can take minutes: wait for as long as the user does.
+            stream.set_read_timeout(None)?;
             Ok(Incoming {
                 stream,
                 key: keys.stream,
+                receipt: keys.receipt,
             })
         }
         _ => {
@@ -298,18 +369,28 @@ fn receive_handshake(mut stream: TcpStream, code: &str) -> Result<Incoming> {
 pub struct Incoming {
     stream: TcpStream,
     key: Zeroizing<[u8; 32]>,
+    receipt: [u8; PROOF_LEN],
 }
 
 impl Incoming {
-    /// Opens the backup that is arriving.
+    /// Something that ends this transfer from another thread.
+    pub fn stopper(&self) -> io::Result<Stopper> {
+        Ok(Stopper(self.stream.try_clone()?))
+    }
+
+    /// Opens the backup that is arriving. Waits, for as long as it takes, for
+    /// the old PC to start sending; [`Stopper::stop`] ends the wait.
     pub fn reader(&self) -> backup::Result<BackupReader<StreamSource<BufReader<TcpStream>>>> {
         let stream = BufReader::new(self.stream.try_clone()?);
-        BackupReader::open_transfer(StreamSource(stream), &self.key)
+        let reader = BackupReader::open_transfer(StreamSource(stream), &self.key)?;
+        // From here the backup is on its way, and a long silence means the old PC is gone.
+        self.stream.set_read_timeout(Some(TRANSFER_TIMEOUT))?;
+        Ok(reader)
     }
 
     /// Tells the old PC that the whole backup was read.
     pub fn acknowledge(mut self) -> io::Result<()> {
-        self.stream.write_all(&[1])?;
+        self.stream.write_all(&self.receipt)?;
         self.stream.flush()
     }
 }
@@ -322,7 +403,7 @@ pub fn connect(address: SocketAddrV4, code: &str) -> Result<Outgoing> {
         )));
     }
     let mut stream = TcpStream::connect_timeout(&SocketAddr::V4(address), CONNECT_TIMEOUT)?;
-    stream.set_read_timeout(Some(HANDSHAKE_TIMEOUT))?;
+    let deadline = Instant::now() + HANDSHAKE_TIMEOUT;
     stream.set_write_timeout(Some(HANDSHAKE_TIMEOUT))?;
     let (exchange, from_sender) = Spake2::<Ed25519Group>::start_a(
         &Password::new(code.as_bytes()),
@@ -334,27 +415,29 @@ pub fn connect(address: SocketAddrV4, code: &str) -> Result<Outgoing> {
     hello.extend_from_slice(&from_sender);
     stream.write_all(&hello)?;
     let mut from_receiver = [0u8; SPAKE_MESSAGE_LEN];
-    stream.read_exact(&mut from_receiver)?;
+    read_by(&mut stream, &mut from_receiver, deadline)?;
     let shared = exchange
         .finish(&from_receiver)
         .map_err(|_| Error::NotTrusted)?;
     let keys = keys(&shared, &from_sender, &from_receiver)?;
     stream.write_all(&keys.sender_proof)?;
     let mut answer = [0u8; 1];
-    stream.read_exact(&mut answer)?;
+    read_by(&mut stream, &mut answer, deadline)?;
     if answer[0] != 1 {
         return Err(Error::WrongCode);
     }
     let mut proof = [0u8; PROOF_LEN];
-    stream.read_exact(&mut proof)?;
+    read_by(&mut stream, &mut proof, deadline)?;
     if !bool::from(keys.receiver_proof.ct_eq(&proof)) {
         return Err(Error::NotTrusted);
     }
     // The new PC may take as long as its user needs to choose what to put back.
     stream.set_write_timeout(None)?;
+    stream.set_read_timeout(None)?;
     Ok(Outgoing {
         stream,
         key: keys.stream,
+        receipt: keys.receipt,
     })
 }
 
@@ -362,9 +445,15 @@ pub fn connect(address: SocketAddrV4, code: &str) -> Result<Outgoing> {
 pub struct Outgoing {
     stream: TcpStream,
     key: Zeroizing<[u8; 32]>,
+    receipt: [u8; PROOF_LEN],
 }
 
 impl Outgoing {
+    /// Something that ends this transfer from another thread.
+    pub fn stopper(&self) -> io::Result<Stopper> {
+        Ok(Stopper(self.stream.try_clone()?))
+    }
+
     /// The key to seal the backup with.
     pub fn key(&self) -> &[u8; 32] {
         &self.key
@@ -375,13 +464,14 @@ impl Outgoing {
         Ok(StreamSink(BufWriter::new(self.stream.try_clone()?)))
     }
 
-    /// Waits for the new PC to say that it read the whole backup.
+    /// Waits for the new PC to say that it read the whole backup. Its user may
+    /// still be choosing what to put back, so this waits for as long as that
+    /// takes; [`Stopper::stop`] ends the wait.
     pub fn finish(mut self) -> Result<()> {
         self.stream.shutdown(Shutdown::Write)?;
-        self.stream.set_read_timeout(Some(FINISH_TIMEOUT))?;
-        let mut answer = [0u8; 1];
-        match self.stream.read_exact(&mut answer) {
-            Ok(()) if answer[0] == 1 => Ok(()),
+        let mut receipt = [0u8; PROOF_LEN];
+        match self.stream.read_exact(&mut receipt) {
+            Ok(()) if bool::from(self.receipt.ct_eq(&receipt)) => Ok(()),
             _ => Err(Error::Io(io::Error::other(
                 "the new PC did not confirm that it received everything",
             ))),
@@ -407,7 +497,11 @@ pub fn probe(targets: &[(Ipv4Addr, SocketAddrV4)], wait: Duration) -> Vec<Found>
     while Instant::now() < until {
         for socket in &sockets {
             let mut reply = [0u8; REPLY.len() + 2 + MAX_NAME * 4];
-            while let Ok((length, SocketAddr::V4(from))) = socket.recv_from(&mut reply) {
+            // A few at a time, so that a flood of answers cannot outlast `wait`.
+            for _ in 0..MAX_ANSWERS {
+                let Ok((length, SocketAddr::V4(from))) = socket.recv_from(&mut reply) else {
+                    break;
+                };
                 let Some(rest) = reply[..length].strip_prefix(REPLY) else {
                     continue;
                 };
@@ -415,7 +509,10 @@ pub fn probe(targets: &[(Ipv4Addr, SocketAddrV4)], wait: Duration) -> Vec<Found>
                     continue;
                 };
                 let address = SocketAddrV4::new(*from.ip(), u16::from_be_bytes([port[0], port[1]]));
-                if nearby(*from.ip()) && !found.iter().any(|f| f.address == address) {
+                if nearby(*from.ip())
+                    && found.len() < MAX_ANSWERS
+                    && !found.iter().any(|f| f.address == address)
+                {
                     found.push(Found {
                         name: String::from_utf8_lossy(name)
                             .chars()
@@ -444,7 +541,11 @@ pub fn find(wait: Duration) -> Vec<Found> {
                 .map(|ip| (ip, everyone)),
         );
     }
-    probe(&targets, wait)
+    let mut found = probe(&targets, wait);
+    // A PC on two of this PC's networks answers on both: list it once.
+    let mut names = std::collections::HashSet::new();
+    found.retain(|pc| names.insert((pc.name.clone(), pc.address.port())));
+    found
 }
 
 #[cfg(test)]
@@ -628,6 +729,107 @@ mod tests {
             Err(Error::NotTrusted)
         ));
         impostor.join().unwrap();
+    }
+
+    /// A relay between the two PCs can pass the handshake along without knowing
+    /// the code, but it cannot make the receipt.
+    #[test]
+    fn only_a_receipt_made_from_the_key_counts_as_received() {
+        for forged in [vec![1u8], vec![1u8; PROOF_LEN], Vec::new()] {
+            let (listener, address) = listener();
+            let receiver = thread::spawn(move || {
+                let mut incoming = listener.accept("12345678", &forever).unwrap();
+                incoming.stream.write_all(&forged).unwrap();
+            });
+            let outgoing = connect(address, "12345678").unwrap();
+            receiver.join().unwrap();
+            assert!(matches!(outgoing.finish(), Err(Error::Io(_))));
+        }
+    }
+
+    /// The old PC counts what it will send before it sends anything, and the new
+    /// PC's user may take as long as they like to choose. Either wait is ended
+    /// from another thread when the user cancels.
+    #[test]
+    fn a_pc_waiting_for_the_backup_to_start_is_stopped_at_once() {
+        let (listener, address) = listener();
+        let receiver = thread::spawn(move || {
+            let incoming = listener.accept("12345678", &forever).unwrap();
+            let stopper = incoming.stopper().unwrap();
+            // Nothing arrives: the old PC is "still counting".
+            let waiting = thread::spawn(move || incoming.reader().map(|_| ()));
+            thread::sleep(Duration::from_millis(300));
+            assert!(!waiting.is_finished(), "it must wait, not time out");
+            stopper.stop();
+            assert!(waiting.join().unwrap().is_err());
+        });
+        let outgoing = connect(address, "12345678").unwrap();
+        receiver.join().unwrap();
+        drop(outgoing);
+    }
+
+    #[test]
+    fn a_pc_waiting_for_the_receipt_is_stopped_at_once() {
+        let (listener, address) = listener();
+        let receiver = thread::spawn(move || listener.accept("12345678", &forever).unwrap());
+        let outgoing = connect(address, "12345678").unwrap();
+        // The new PC holds the connection and says nothing: its user is "still choosing".
+        let held = receiver.join().unwrap();
+        let stopper = outgoing.stopper().unwrap();
+        let waiting = thread::spawn(move || outgoing.finish());
+        thread::sleep(Duration::from_millis(300));
+        assert!(!waiting.is_finished(), "it must wait, not time out");
+        stopper.stop();
+        assert!(waiting.join().unwrap().is_err());
+        drop(held);
+    }
+
+    /// While the new PC's user chooses, nothing is read there, so the old PC
+    /// fills the connection and waits in a write.
+    #[test]
+    fn a_pc_waiting_to_send_more_is_stopped_at_once() {
+        let (listener, address) = listener();
+        let receiver = thread::spawn(move || listener.accept("12345678", &forever).unwrap());
+        let outgoing = connect(address, "12345678").unwrap();
+        let held = receiver.join().unwrap();
+        let stopper = outgoing.stopper().unwrap();
+        let mut connection = outgoing.stream.try_clone().unwrap();
+        // Block after block, as a backup is written: far more than a connection
+        // holds when the other end reads nothing.
+        let sending = thread::spawn(move || {
+            let block = vec![0u8; 1024 * 1024];
+            (0..512).try_for_each(|_| connection.write_all(&block))
+        });
+        thread::sleep(Duration::from_millis(500));
+        assert!(!sending.is_finished(), "it must wait, not time out");
+        stopper.stop();
+        assert!(sending.join().unwrap().is_err());
+        drop(held);
+    }
+
+    /// One connection that sends a byte now and then must not keep the new PC
+    /// from answering the old one for longer than its allowance.
+    #[test]
+    fn a_connection_that_dawdles_is_dropped_and_the_old_pc_is_answered() {
+        let (listener, address) = listener();
+        let receiver = thread::spawn(move || listener.accept("12345678", &forever).map(|_| ()));
+        let mut dawdler = TcpStream::connect(address).unwrap();
+        let dripping = thread::spawn(move || {
+            // A byte every second would restart a timeout that counted from the last byte.
+            for byte in MAGIC.iter().cycle().take(40) {
+                if dawdler.write_all(&[*byte]).is_err() {
+                    break;
+                }
+                thread::sleep(Duration::from_secs(1));
+            }
+        });
+        let started = Instant::now();
+        // Queued behind the dawdler; answered once the dawdler's allowance is spent.
+        let outgoing = connect(address, "12345678").unwrap();
+        assert!(started.elapsed() < HANDSHAKE_TIMEOUT);
+        receiver.join().unwrap().unwrap();
+        drop(outgoing);
+        dripping.join().unwrap();
     }
 
     #[test]

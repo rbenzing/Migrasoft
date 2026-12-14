@@ -41,18 +41,19 @@ fn scalar(t: &Token, class: i32) -> io::Result<u32> {
     }
     Ok(v)
 }
-#[link(name = "userenv")]
-unsafe extern "system" {
-    fn GetUserProfileDirectoryW(token: *mut c_void, path: *mut u16, size: *mut u32) -> i32;
-}
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct CurrentIdentity {
     pub sid: String,
-    pub profile_path: String,
+    /// True if the app has administrator rights now.
     pub elevated: bool,
+    /// True if the signed-in user is an administrator whose rights are held
+    /// back until asked for: the Windows prompt then needs only a Yes, and the
+    /// app stays this user's. For anyone else the prompt asks for another
+    /// account's password, and the app would run as that other account.
+    pub can_elevate: bool,
 }
-/// Bind the profile root to the actual current process token rather than the
-/// username, environment variables, or user-supplied registry SID.
+/// The account the app runs as, read from the process itself rather than from
+/// the user name or the environment.
 pub fn current_identity() -> io::Result<CurrentIdentity> {
     let mut handle = ptr::null_mut();
     if unsafe { OpenProcessToken(GetCurrentProcess(), 8, &mut handle) } == 0 {
@@ -86,23 +87,13 @@ pub fn current_identity() -> io::Result<CurrentIdentity> {
     let bytes = unsafe { std::slice::from_raw_parts(storage.as_ptr().cast::<u8>(), used as usize) };
     let sid = bytes.get(offset..).ok_or_else(invalid)?;
     let sid_text = parse_user_sid(sid)?;
-    let mut path = [0u16; 32768];
-    let mut count = path.len() as u32;
-    if unsafe { GetUserProfileDirectoryW(token.0, path.as_mut_ptr(), &mut count) } == 0 {
-        return Err(io::Error::last_os_error());
-    }
-    if count == 0 || count as usize > path.len() {
-        return Err(invalid());
-    }
-    let nul = path[..count as usize]
-        .iter()
-        .position(|&x| x == 0)
-        .ok_or_else(invalid)?;
-    let profile_path = String::from_utf16(&path[..nul]).map_err(|_| invalid())?;
+    /// `TokenElevationType`, and its value for an administrator without the rights in use.
+    const ELEVATION_TYPE: i32 = 18;
+    const LIMITED: u32 = 3;
     Ok(CurrentIdentity {
         sid: sid_text,
-        profile_path,
         elevated: scalar(&token, 20)? != 0,
+        can_elevate: scalar(&token, ELEVATION_TYPE)? == LIMITED,
     })
 }
 fn parse_user_sid(b: &[u8]) -> io::Result<String> {
@@ -140,6 +131,7 @@ mod identity_tests {
         let b = current_identity().unwrap();
         assert_eq!(a, b);
         assert!(a.sid.starts_with("S-1-"));
-        assert!(!a.profile_path.is_empty());
+        // Rights that are in use are not rights still to be asked for.
+        assert!(!(a.elevated && a.can_elevate));
     }
 }

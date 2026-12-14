@@ -11,9 +11,24 @@ fn main() {
         let code = migrasoft_winfs::snapshot::serve(std::io::stdin().lock(), std::io::stdout());
         std::process::exit(code);
     }
-    // The app takes no other arguments, so anything else is a mistake: say so by
-    // the exit code and open no window.
-    if !arguments.is_empty() {
+    // A copy started with administrator rights by another copy, which is closing.
+    // The two must not have their windows open together: the part of Windows that
+    // draws them refuses to share its data between two levels of rights.
+    #[cfg(windows)]
+    let after = arguments.len() == 2 && arguments[0] == migrasoft_winfs::elevate::AFTER_ARGUMENT;
+    #[cfg(not(windows))]
+    let after = false;
+    if after {
+        #[cfg(windows)]
+        if let Some(process) = arguments[1].to_str().and_then(|text| text.parse().ok()) {
+            let wait = std::time::Duration::from_secs(15);
+            migrasoft_winfs::elevate::wait_for_exit(process, wait);
+            // Its helper processes close a moment after it does.
+            std::thread::sleep(std::time::Duration::from_secs(1));
+        }
+    } else if !arguments.is_empty() {
+        // The app takes no other arguments, so anything else is a mistake: say so
+        // by the exit code and open no window.
         std::process::exit(2);
     }
     tauri::Builder::default()

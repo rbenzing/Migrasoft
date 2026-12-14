@@ -73,7 +73,6 @@ export function useLoaded<T>(load: () => Promise<T>, deps: React.DependencyList)
       current = false;
     };
     // The caller lists what the load depends on.
-    // eslint-disable-next-line react-hooks/exhaustive-deps
   }, deps);
   return { value, error };
 }

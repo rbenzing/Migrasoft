@@ -23,15 +23,15 @@ Migrasoft moves a person's setup from one Windows 11 PC to another. On the old P
 
 ## ✨ Features
 
-- **👤 Profiles and folders**: one or several user profiles, plus any other folders you add. Other people's profiles need administrator rights, which the app asks for only then.
+- **👤 Profiles and folders**: one or several user profiles, plus any other folders you add. Other people's profiles need administrator rights, which the app asks for only then. Hidden and system files stay hidden.
 - **🧩 Applications**: programs cannot be moved between PCs, so Migrasoft carries each chosen application's data from `AppData`, without its caches, and lists what to install again on the new PC.
 - **⚙️ Windows settings**: the signed-in user's theme, mouse, keyboard and File Explorer settings are applied on the new PC; the ones it cannot apply are listed with their old values.
 - **💾 One backup folder**: written to a USB stick or drive as 2 GB parts, so FAT32 drives work. The app counts what it will carry first and refuses a backup that will not fit. One that fails or is stopped leaves nothing behind.
-- **🔁 Straight to the new PC**: over a USB transfer cable or the same network. The new PC shows an eight-digit code; typing it on the old PC sends the backup encrypted to that PC only, and the new PC restores it as it arrives, with no second copy.
-- **🔐 Optional password**: on by default. With one, the backup is encrypted (AES-256-GCM, key from Argon2id). Without one, anyone who has the drive can read it, and the app says so.
+- **🔁 Straight to the new PC**: over the same network, or a cable that Windows shows as a network connection (a USB transfer cable, Thunderbolt, Ethernet). The new PC shows an eight-digit code; typing it on the old PC sends the backup encrypted to that PC only, and the new PC restores it as it arrives, with no second copy.
+- **🔐 Optional password**: on by default, at least eight characters. With one, the backup is encrypted (AES-256-GCM, key from Argon2id). Without one, anyone who has the drive can read it, and the app says so.
 - **🧾 A plain result**: what was carried, what was skipped and why. Links and online-only cloud files are skipped and listed, never silently lost.
 - **📸 Files in use**: started as administrator, Migrasoft reads from a Windows snapshot, so files that other programs hold open are included. Otherwise they are skipped and listed.
-- **↩️ Careful restore**: each file is checked against its digest before it takes its real name. Files already on the new PC are kept unless you choose to replace them.
+- **↩️ Careful restore**: each file is checked against its digest before it takes its real name. Files already on the new PC are kept unless you choose to replace them. Each profile goes to the profile of the same name; two are never put into one.
 
 ## 📸 Screenshots
 
@@ -115,7 +115,7 @@ $env:CARGO_TARGET_DIR = Join-Path $PWD 'src-tauri\target'
 npm run tauri -- build --no-bundle
 ```
 
-This produces an **unsigned** executable at `apps/desktop/src-tauri/target/release/migrasoft.exe`. Leave out `--no-bundle` to also build the NSIS installer in `src-tauri/target/release/bundle/nsis/`. No signing key is included; do not bypass Windows security warnings, and use a trusted build in a lab.
+This produces an **unsigned** executable at `apps/desktop/src-tauri/target/release/migrasoft.exe`. Leave out `--no-bundle` to also build the NSIS installer in `src-tauri/target/release/bundle/nsis/`. The installer installs for all users and so asks for administrator rights. No signing key is included; do not bypass Windows security warnings, and use a trusted build in a lab.
 
 ## 📦 Releases
 
@@ -174,12 +174,12 @@ The snapshot test takes a real Windows snapshot only when it runs as administrat
 
 ## ⚠️ Limitations
 
-- **Not validated on real hardware.** The engine and the wizard are covered by automated tests, but no end-to-end run on physical PCs and USB drives has been recorded yet. Do not rely on a Migrasoft backup as the only copy of important data.
-- **Files in use need administrator rights.** Without them, a file another program holds open is skipped and listed. With them it is read from a Windows snapshot; this is tested with a real snapshot on the CI runner but not yet on other machines. The snapshot covers fixed NTFS drives only.
-- **Programs are not moved.** Only their data is, and only when its folder can be told from the application's name; the rest are listed to install again. Microsoft Store applications are not covered.
+- **Not validated on real hardware.** The app has been driven end to end on one PC with test files: a backup to a drive, a restore, and a transfer between two copies of the app. No run on two physical PCs, a real USB stick or a real profile has been recorded yet. A backup is not read back after it is written. Do not rely on a Migrasoft backup as the only copy of important data.
+- **Files in use need administrator rights.** Without them, a file another program holds open is skipped and listed. With them it is read from a Windows snapshot; this is tested with a real snapshot on the CI runner but not yet on other machines. The snapshot covers fixed NTFS drives only, and one chosen folder on any other kind of drive means no snapshot for any of them. Restarting as administrator from inside the app has not been tried on a real PC.
+- **Programs are not moved.** Only their data is, and only when its folder can be told from the application's name; the rest are listed to install again. Settings an application keeps in the registry are not carried, and Microsoft Store applications are not covered. If you install an application on the new PC before restoring, choose to replace existing files or its fresh files are kept instead of the backup's.
 - **Browser passwords stay behind.** Saved passwords and sign-ins in Chrome, Edge and similar browsers are locked to the Windows account on the old PC. Bookmarks, history and settings carry over.
-- **Settings are the signed-in user's.** Other accounts' settings are not carried, and only some settings can be applied automatically.
-- **Direct transfer is untested between real PCs.** It is tested over a local connection only, not yet across two machines or a real cable. The new PC shows a Windows Firewall prompt the first time it waits, which must be allowed for private networks. A transfer that stops part-way leaves the files already restored in place.
+- **Settings are the signed-in user's.** Other accounts' settings are not carried, and only some settings can be applied automatically: the theme, mouse, keyboard, File Explorer and accessibility-key options. Wallpaper, taskbar, language, default apps, Wi-Fi and printers are not among them.
+- **Direct transfer is untested between real PCs.** It is tested between two copies of the app on one PC, not yet across two machines or a real cable. The new PC shows a Windows Firewall prompt the first time it waits, which must be allowed for private networks. A transfer that stops part-way leaves the files already restored in place.
 
 ## 📖 Documentation
 

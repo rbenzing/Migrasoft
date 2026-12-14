@@ -2,11 +2,14 @@
 import React, { useEffect, useMemo, useState } from 'react';
 import {
   api, count, folderPath, message, size,
-  type Application, type ApplicationList, type Drive, type FoundPc, type Overview, type SettingRow,
+  type Application, type ApplicationList, type BackupDone, type Drive, type FoundPc, type Overview,
+  type SettingRow,
 } from './api';
 import { Fact, Note, Problem, Running, SkippedList, Step, Steps, useJob, useLoaded } from './common';
 
 const STEPS = ['Profiles', 'Applications', 'Settings', 'Destination', 'Back up'];
+/** The shortest password a backup may be protected with; the app refuses a shorter one. */
+const MIN_PASSWORD = 8;
 
 /** Everything the user has chosen so far. */
 interface Choices {
@@ -69,7 +72,8 @@ export function Backup(props: { overview: Overview; onExit: () => void }) {
       folders: choices.folders,
       applications: chosenApplications(),
       other_data: (apps.value?.other ?? []).filter(f => choices.otherData.includes(folderPath(f))),
-      settings: choices.settings,
+      // Settings that could not be read cannot be carried.
+      settings: choices.settings && settings.value !== null,
       destination: toPc ? '' : choices.drive,
       password: !toPc && choices.protect ? choices.password : null,
     };
@@ -109,9 +113,15 @@ export function Backup(props: { overview: Overview; onExit: () => void }) {
       <Step
         title="Which applications should be preserved?"
         lead="Programs themselves cannot be moved. Migrasoft carries each application's data and lists what to install again on the new PC."
-        actions={<>{back}{next(true)}</>}
+        actions={<>{back}{next(apps.value !== null || apps.error !== '')}</>}
       >
         <Problem>{apps.error}</Problem>
+        {apps.error && (
+          <p className="hint">
+            Without the list, no application data is carried and nothing is listed to install again.
+            Go back a step and forward again to retry.
+          </p>
+        )}
         {!apps.value && !apps.error && <p className="hint">Looking for installed applications…</p>}
         {apps.value && (
           <ApplicationsStep
@@ -127,6 +137,16 @@ export function Backup(props: { overview: Overview; onExit: () => void }) {
   } else if (step === 2) {
     const rows = settings.value ?? [];
     const applied = rows.filter(r => r.applied).length;
+    // Known once the settings have been read, or have failed to be.
+    const known = settings.value !== null || settings.error !== '';
+    const readable = rows.length > 0;
+    const summary = settings.error
+      ? 'The settings could not be read, so they are not carried.'
+      : settings.value === null
+        ? 'Reading the settings…'
+        : rows.length === 0
+          ? 'No settings could be read on this PC.'
+          : `${count(rows.length, 'setting', 'settings')}: ${applied} set for you on the new PC, ${rows.length - applied} listed for you to set by hand.`;
     page = (
       <Step
         title="Carry your Windows settings?"
@@ -137,16 +157,13 @@ export function Backup(props: { overview: Overview; onExit: () => void }) {
         <label className="check big">
           <input
             type="checkbox"
-            checked={choices.settings}
+            disabled={known && !readable}
+            checked={choices.settings && (!known || readable)}
             onChange={e => set({ settings: e.target.checked })}
           />
           <span>
             <strong>Carry Windows settings</strong>
-            <small>
-              {rows.length === 0
-                ? 'Reading the settings…'
-                : `${count(rows.length, 'setting', 'settings')}: ${applied} set for you on the new PC, ${rows.length - applied} listed for you to set by hand.`}
-            </small>
+            <small>{summary}</small>
           </span>
         </label>
         {rows.length > 0 && (
@@ -170,7 +187,9 @@ export function Backup(props: { overview: Overview; onExit: () => void }) {
       ? ''
       : choices.password.length === 0
         ? 'Enter a password.'
-        : choices.password !== choices.confirm
+        : [...choices.password].length < MIN_PASSWORD
+          ? `Use at least ${MIN_PASSWORD} characters.`
+          : choices.password !== choices.confirm
           ? 'The two passwords are not the same.'
           : '';
     const ready = choices.where === 'pc'
@@ -208,7 +227,17 @@ export function Backup(props: { overview: Overview; onExit: () => void }) {
       </Step>
     );
   } else {
-    page = <BackupRun started={started} profiles={overview} choices={choices} onExit={props.onExit} />;
+    page = (
+      <BackupRun
+        started={started}
+        toPc={choices.where === 'pc'}
+        onExit={props.onExit}
+        onBack={() => {
+          setStarted(false);
+          setStep(3);
+        }}
+      />
+    );
   }
 
   return (
@@ -273,11 +302,17 @@ function ProfilesStep(props: {
             );
           })}
         </ul>
-        {others && !overview.elevated && (
+        {others && !overview.elevated && overview.can_elevate && (
           <div className="inline-action">
             <p className="hint">Other people's profiles need administrator rights.</p>
             <button onClick={elevate}>Restart as administrator</button>
           </div>
+        )}
+        {others && !overview.elevated && !overview.can_elevate && (
+          <p className="hint">
+            Other people's profiles need administrator rights. Sign in to Windows as an
+            administrator and start Migrasoft there.
+          </p>
         )}
         <Problem>{problem}</Problem>
       </fieldset>
@@ -489,10 +524,12 @@ function DestinationStep(props: {
 }
 
 /** What happened to files that other programs had open. */
-function filesInUse(done: { snapshot: boolean; snapshot_note: string }): string {
-  return done.snapshot
-    ? 'Read from a Windows snapshot, so files open in other programs are included.'
-    : `Skipped and listed below. ${done.snapshot_note}`;
+function filesInUse(done: BackupDone): string {
+  if (done.snapshot) return 'Read from a Windows snapshot, so files open in other programs are included.';
+  const why = done.snapshot_note ? ` (${done.snapshot_note.replace(/\.$/, '')})` : '';
+  return done.totals.skipped > 0
+    ? `Not read from a Windows snapshot${why}. A file that was open in another program is in the skipped list below.`
+    : `Not read from a Windows snapshot${why}. No file had to be skipped.`;
 }
 
 /** The digits of a code as typed, without the spaces or dashes people add. */
@@ -504,9 +541,9 @@ function AnotherPc(props: { choices: Choices; set: (change: Partial<Choices>) =>
   const { choices, set } = props;
   const [search, setSearch] = useState(0);
   const found = useLoaded<FoundPc[]>(() => api.findPcs(), [search]);
-  // The only PC found is chosen until the user picks or types another.
+  // The first PC found is chosen until the user picks or types another.
   useEffect(() => {
-    if (!choices.pcAddress && found.value?.length === 1) set({ pcAddress: found.value[0].address });
+    if (!choices.pcAddress && found.value?.length) set({ pcAddress: found.value[0].address });
     // Only when a search ends.
   }, [found.value]);
   const digits = codeDigits(choices.code);
@@ -580,21 +617,19 @@ function AnotherPc(props: { choices: Choices; set: (change: Partial<Choices>) =>
 
 function BackupRun(props: {
   started: boolean;
-  profiles: Overview;
-  choices: Choices;
+  toPc: boolean;
   onExit: () => void;
+  /** Back to the destination step with every choice kept, to try again. */
+  onBack: () => void;
 }) {
   const status = useJob(props.started);
   const [cancelling, setCancelling] = useState(false);
   useEffect(() => {
     if (status && status.state !== 'running') setCancelling(false);
   }, [status]);
-  const roots = [
-    ...props.profiles.profiles.filter(p => props.choices.profiles.includes(p.path)).map(p => p.name),
-    ...props.choices.folders,
-  ];
+  const roots = status?.backup?.roots ?? [];
 
-  const toPc = props.choices.where === 'pc';
+  const toPc = props.toPc;
   if (!status || status.state === 'running') {
     return (
       <Step
@@ -660,15 +695,21 @@ function BackupRun(props: {
       </Step>
     );
   }
+  const stopped = status.state === 'cancelled';
   return (
     <Step
       title={toPc
-        ? status.state === 'cancelled' ? 'Sending was stopped' : 'Sending did not finish'
-        : status.state === 'cancelled' ? 'The backup was stopped' : 'The backup did not finish'}
+        ? stopped ? 'Sending was stopped' : 'Sending did not finish'
+        : stopped ? 'The backup was stopped' : 'The backup did not finish'}
       lead={toPc
-        ? 'The new PC may hold some of the files already. Start again on both PCs to send the rest.'
-        : 'Nothing was left on the drive.'}
-      actions={done}
+        ? 'Go back to try again with what you chose. If the new PC has stopped waiting, start it receiving again and use its new code. Files it had already restored stay there.'
+        : stopped
+          ? 'What had been written was removed from the drive. Go back to try again with what you chose.'
+          : 'Go back to try again with what you chose.'}
+      actions={<>
+        <button onClick={props.onBack}>Back</button>
+        {done}
+      </>}
     >
       <Problem>{status.message}</Problem>
     </Step>

@@ -54,6 +54,8 @@ jobs:
       - run: rustup update stable
       - run: npm ci --no-audit --no-fund
       - run: npm run build
+      # The desktop crate is outside the workspace, so the workspace's clippy run does not see it.
+      - run: cargo clippy --locked --manifest-path src-tauri/Cargo.toml --all-targets -- -D warnings
       # Runs a real backup and restore through the commands the wizard calls, and the snapshot
       # worker as the real app program. The runner has administrator rights, so the snapshot is real.
       - name: Test the desktop commands

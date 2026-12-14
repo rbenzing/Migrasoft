@@ -57,6 +57,8 @@ pub struct BackupDone {
     /// Why no snapshot was used, when none was.
     snapshot_note: String,
     protected: bool,
+    /// The names of the top-level folders, in the order the skipped items number them.
+    roots: Vec<String>,
     totals: Totals,
 }
 
@@ -67,6 +69,9 @@ pub struct Receiving {
     code: String,
     /// This PC's addresses, for typing on the old PC if it does not find this one.
     addresses: Vec<String>,
+    /// True once the old PC has connected with the right code. It then counts
+    /// what it will send, which can take minutes, before anything arrives.
+    connected: bool,
 }
 
 /// What a finished restore did.
@@ -79,6 +84,8 @@ pub struct RestoreDone {
     settings_error: Option<String>,
     /// Applications from the backup that are not installed on this PC.
     reinstall: Vec<Application>,
+    /// True if the backup has a list of applications at all.
+    applications_listed: bool,
 }
 
 /// The one job, as the interface sees it.
@@ -107,6 +114,9 @@ pub struct Status {
 
 static STATUS: LazyLock<Mutex<Status>> = LazyLock::new(Mutex::default);
 static CANCEL: AtomicBool = AtomicBool::new(false);
+/// Ends the running job's connection to the other PC, if it has one. Without
+/// it a job that is waiting for the other PC would not notice being cancelled.
+static CONNECTION: LazyLock<Mutex<Option<transfer::Stopper>>> = LazyLock::new(Mutex::default);
 
 fn status() -> MutexGuard<'static, Status> {
     // A panic while the lock was held leaves the status readable, which is all it is for.
@@ -186,7 +196,20 @@ fn start(
 ) -> CommandResult<()> {
     claim(first)?;
     std::thread::spawn(move || {
-        let result = work();
+        // A fault in the job must end the job, not leave it "running" for ever.
+        let result =
+            std::panic::catch_unwind(std::panic::AssertUnwindSafe(work)).unwrap_or_else(|_| {
+                Err(Stopped::Failed(
+                    "Migrasoft ran into a fault and stopped. Nothing more was changed.".into(),
+                ))
+            });
+        *locked(&CONNECTION) = None;
+        // Cancelling a job that waits for the other PC ends its connection, which
+        // the job sees as a failed connection.
+        let result = match result {
+            Err(Stopped::Failed(_)) if cancelled() => Err(Stopped::Cancelled),
+            other => other,
+        };
         let mut status = status();
         match result {
             Ok(Finished::Backup(done)) => {
@@ -218,12 +241,38 @@ pub fn wizard_status() -> Status {
 #[tauri::command]
 pub fn wizard_cancel() {
     CANCEL.store(true, Ordering::Relaxed);
+    if let Some(connection) = locked(&CONNECTION).as_ref() {
+        connection.stop();
+    }
+}
+
+/// Makes the job's connection the one that cancelling ends. Fails if the job
+/// was cancelled before the connection existed.
+fn cancel_ends(connection: std::io::Result<transfer::Stopper>) -> Result<(), Stopped> {
+    *locked(&CONNECTION) = Some(connection?);
+    if cancelled() {
+        return Err(Stopped::Cancelled);
+    }
+    Ok(())
 }
 
 fn elevated() -> bool {
     #[cfg(windows)]
     {
         migrasoft_winfs::current_identity().is_ok_and(|identity| identity.elevated)
+    }
+    #[cfg(not(windows))]
+    {
+        false
+    }
+}
+
+/// True if restarting as administrator keeps the app this user's: see
+/// `CurrentIdentity::can_elevate`.
+fn can_elevate() -> bool {
+    #[cfg(windows)]
+    {
+        migrasoft_winfs::current_identity().is_ok_and(|identity| identity.can_elevate)
     }
     #[cfg(not(windows))]
     {
@@ -241,6 +290,8 @@ pub struct Overview {
     computer: String,
     /// True if the app has administrator rights, which other users' profiles need.
     elevated: bool,
+    /// True if the app can restart with those rights and still be this user's.
+    can_elevate: bool,
     profiles: Vec<Profile>,
 }
 
@@ -249,6 +300,7 @@ pub async fn wizard_overview() -> CommandResult<Overview> {
     tauri::async_runtime::spawn_blocking(|| Overview {
         computer: computer(),
         elevated: elevated(),
+        can_elevate: can_elevate(),
         profiles: profiles::list(),
     })
     .await
@@ -420,6 +472,9 @@ fn plan(request: &BackupRequest, created: u64) -> CommandResult<Plan> {
         .collect();
     for folder in &request.folders {
         let path = PathBuf::from(folder);
+        if !path.is_absolute() || !path.is_dir() {
+            return Err(format!("{folder} is not a folder on this PC."));
+        }
         let label = path
             .file_name()
             .and_then(|name| name.to_str())
@@ -447,6 +502,7 @@ fn plan(request: &BackupRequest, created: u64) -> CommandResult<Plan> {
             bytes: preference_restore::to_document(&snapshot).map_err(text)?,
         });
     }
+    apart(&sources)?;
     Ok(Plan {
         computer: computer(),
         created,
@@ -455,6 +511,39 @@ fn plan(request: &BackupRequest, created: u64) -> CommandResult<Plan> {
         expected: backup::Size::default(),
     })
 }
+
+/// A folder as Windows resolves it, for telling whether one is inside another.
+fn resolved(path: &Path) -> CommandResult<PathBuf> {
+    fs::canonicalize(path).map_err(|error| format!("{}: {error}", path.display()))
+}
+
+/// Refuses a folder chosen twice or inside another chosen folder, naming both:
+/// its files would be in the backup twice.
+fn apart(sources: &[Source]) -> CommandResult<()> {
+    let places = sources
+        .iter()
+        .map(|source| resolved(&source.path))
+        .collect::<CommandResult<Vec<_>>>()?;
+    for (index, inner) in places.iter().enumerate() {
+        for (other, outer) in places.iter().enumerate() {
+            if index != other && inner.starts_with(outer) && (inner != outer || index > other) {
+                return Err(if inner == outer {
+                    format!("{} was chosen twice.", sources[index].path.display())
+                } else {
+                    format!(
+                        "{} is inside {}, which is already being backed up. Remove one of them.",
+                        sources[index].path.display(),
+                        sources[other].path.display()
+                    )
+                });
+            }
+        }
+    }
+    Ok(())
+}
+
+/// The shortest password a backup may be protected with.
+const MIN_PASSWORD: usize = 8;
 
 /// Bytes free where a backup would be written, or `None` if that cannot be told.
 fn free_space(destination: &Path) -> Option<u64> {
@@ -481,8 +570,9 @@ fn snapshot_for(plan: &mut Plan) -> (Option<migrasoft_winfs::snapshot::Snapshot>
         return (None, "Migrasoft was not started as administrator.".into());
     }
     let folders: Vec<PathBuf> = plan.sources.iter().map(|s| s.path.clone()).collect();
-    let taken = std::env::current_exe()
-        .and_then(|app| migrasoft_winfs::snapshot::Snapshot::take(&app, &folders));
+    let taken = std::env::current_exe().and_then(|app| {
+        migrasoft_winfs::snapshot::Snapshot::take(&app, &folders, &|| !cancelled())
+    });
     match taken {
         Ok(snapshot) => {
             for (source, inside) in plan.sources.iter_mut().zip(snapshot.folders()) {
@@ -497,6 +587,33 @@ fn snapshot_for(plan: &mut Plan) -> (Option<migrasoft_winfs::snapshot::Snapshot>
 #[cfg(not(windows))]
 fn snapshot_for(_: &mut Plan) -> (Option<()>, String) {
     (None, "Snapshots are a Windows feature.".into())
+}
+
+/// Fails if the snapshot the backup was read from ended before the backup did:
+/// everything read after that was missing, and only listed as skipped.
+#[cfg(windows)]
+fn snapshot_held(
+    snapshot: &mut Option<migrasoft_winfs::snapshot::Snapshot>,
+) -> Result<(), Stopped> {
+    if let Some(snapshot) = snapshot
+        && !snapshot.alive()
+    {
+        return Err(Stopped::Failed(
+            "The Windows snapshot ended before the backup did, so files would be missing from it. \
+             Nothing was kept. Start the backup again."
+                .into(),
+        ));
+    }
+    Ok(())
+}
+
+#[cfg(not(windows))]
+fn snapshot_held(_: &mut Option<()>) -> Result<(), Stopped> {
+    Ok(())
+}
+
+fn root_names(plan: &Plan) -> Vec<String> {
+    plan.sources.iter().map(|s| s.label.clone()).collect()
 }
 
 /// Counts what the plan will carry, for the progress total and the room check.
@@ -560,11 +677,15 @@ pub fn wizard_start_send(
         transfer::tidy_code(&code).ok_or("The code is the eight digits shown on the new PC.")?;
     start(Status::default(), move || {
         // Connect first: a wrong code is found out in a moment, not after counting.
+        // The new PC waits, for as long as the counting takes, for the backup to start.
         let outgoing = transfer::connect(address, &code)?;
-        let (snapshot, snapshot_note) = snapshot_for(&mut plan);
+        cancel_ends(outgoing.stopper())?;
+        let (mut snapshot, snapshot_note) = snapshot_for(&mut plan);
         measure(&mut plan)?;
         let protection = Protection::Key(outgoing.key());
         let totals = plan.run(outgoing.sink()?, &protection, &mut report)?;
+        // Checked before the new PC is told that this was everything.
+        snapshot_held(&mut snapshot)?;
         outgoing.finish()?;
         Ok(Finished::Backup(BackupDone {
             folder: String::new(),
@@ -572,6 +693,7 @@ pub fn wizard_start_send(
             snapshot: snapshot.is_some(),
             snapshot_note,
             protected: true,
+            roots: root_names(&plan),
             totals,
         }))
     })
@@ -585,17 +707,34 @@ pub fn wizard_start_backup(request: BackupRequest) -> CommandResult<()> {
     if !destination.is_dir() {
         return Err("The destination is not a drive or folder that can be written to.".into());
     }
+    let inside = resolved(&destination)?;
+    for source in &plan.sources {
+        if inside.starts_with(resolved(&source.path)?) {
+            return Err(format!(
+                "The backup cannot be written inside {}, which is being backed up. Choose another drive.",
+                source.path.display()
+            ));
+        }
+    }
     let name = free_name(&destination, created)?;
     let password = request
         .password
         .filter(|password| !password.is_empty())
         .map(Zeroizing::new);
+    if password
+        .as_ref()
+        .is_some_and(|password| password.chars().count() < MIN_PASSWORD)
+    {
+        return Err(format!(
+            "Use a password of at least {MIN_PASSWORD} characters."
+        ));
+    }
     start(Status::default(), move || {
         let protection = match &password {
             Some(password) => Protection::Password(password.as_bytes()),
             None => Protection::None,
         };
-        let (snapshot, snapshot_note) = snapshot_for(&mut plan);
+        let (mut snapshot, snapshot_note) = snapshot_for(&mut plan);
         // Count first: it gives the progress its total, and a backup that will not
         // fit is refused before anything is written.
         measure(&mut plan)?;
@@ -603,12 +742,18 @@ pub fn wizard_start_backup(request: BackupRequest) -> CommandResult<()> {
             job::check_room(plan.expected, free)?;
         }
         let (folder, totals) = plan.run_to_folder(&destination, &name, &protection, &mut report)?;
+        if let Err(lost) = snapshot_held(&mut snapshot) {
+            // A backup with files missing must not look like a whole one.
+            let _ = job::remove_parts(&folder);
+            return Err(lost);
+        }
         Ok(Finished::Backup(BackupDone {
             folder: folder.display().to_string(),
             sent_to: None,
             snapshot: snapshot.is_some(),
             snapshot_note,
             protected: password.is_some(),
+            roots: root_names(&plan),
             totals,
         }))
     })
@@ -631,7 +776,11 @@ fn backups_in(folder: &Path) -> Vec<Found> {
         .filter_map(|entry| {
             let name = entry.file_name().into_string().ok()?;
             let path = entry.path();
-            if !name.starts_with(BACKUP_NAME_PREFIX) || !path.join(FIRST_PART).is_file() {
+            // A name ending in ".partial" is a backup that never finished.
+            if !name.starts_with(BACKUP_NAME_PREFIX)
+                || name.ends_with(".partial")
+                || !path.join(FIRST_PART).is_file()
+            {
                 return None;
             }
             Some(Found {
@@ -752,6 +901,21 @@ fn restore_targets(
     if roots.len() != targets.len() {
         return Err("The choices do not match what the backup holds.".into());
     }
+    // Two things put into one folder would be mixed together, and where both
+    // hold a file of the same name only one of the two would survive.
+    for (index, target) in targets.iter().enumerate() {
+        let Some(target) = target else { continue };
+        if let Some(other) = targets[..index].iter().position(|earlier| {
+            earlier
+                .as_ref()
+                .is_some_and(|e| e.eq_ignore_ascii_case(target))
+        }) {
+            return Err(format!(
+                "{} and {} would both be put into {target}. Choose a different place for one of them.",
+                roots[other].label, roots[index].label
+            ));
+        }
+    }
     roots
         .iter()
         .zip(targets)
@@ -826,6 +990,7 @@ fn restore_from<S: backup::Source>(
         settings,
         settings_error,
         reinstall,
+        applications_listed: document(applications::DOCUMENT).is_some(),
     })
 }
 
@@ -838,7 +1003,14 @@ fn existing(replace: bool) -> Existing {
 }
 
 #[tauri::command]
-pub fn wizard_start_restore(request: RestoreRequest) -> CommandResult<()> {
+pub async fn wizard_start_restore(request: RestoreRequest) -> CommandResult<()> {
+    // Opening a protected backup takes a moment of hard work for its key.
+    tauri::async_runtime::spawn_blocking(move || start_restore(request))
+        .await
+        .map_err(text)?
+}
+
+fn start_restore(request: RestoreRequest) -> CommandResult<()> {
     let password = secret(request.password);
     let folder = PathBuf::from(&request.folder);
     let roots = job::open_folder(&folder, password_bytes(&password))
@@ -901,6 +1073,10 @@ fn receive(listener: transfer::Listener, code: &str) -> Result<Finished, Stopped
     let incoming = listener.accept(code, &|| !cancelled())?;
     // One transfer per code: nobody else is answered from here on.
     drop(listener);
+    cancel_ends(incoming.stopper())?;
+    if let Some(receiving) = status().receiving.as_mut() {
+        receiving.connected = true;
+    }
     let mut reader = incoming.reader()?;
     let documents = job::leading_documents(&mut reader)?;
     let begin = reader.begin().clone();
@@ -928,7 +1104,9 @@ fn receive(listener: transfer::Listener, code: &str) -> Result<Finished, Stopped
         choice.existing,
         choice.settings,
     )?;
-    incoming.acknowledge()?;
+    // Everything is restored whether or not the old PC hears of it: if it has
+    // gone, that is its user's to see there, and no reason to call this a failure.
+    let _ = incoming.acknowledge();
     Ok(Finished::Restore(Box::new(done)))
 }
 
@@ -936,17 +1114,20 @@ fn receive(listener: transfer::Listener, code: &str) -> Result<Finished, Stopped
 /// carries the code to type there.
 fn start_receive(listener: transfer::Listener) -> CommandResult<()> {
     let code = transfer::new_code().map_err(text)?;
-    *locked(&ARRIVING) = None;
-    *locked(&CHOICE) = None;
     let first = Status {
         restoring: true,
         receiving: Some(Receiving {
             code: code.clone(),
             addresses: own_addresses(),
+            connected: false,
         }),
         ..Status::default()
     };
     start(first, move || {
+        // Cleared here, once this is the running job, so that a start that is
+        // refused cannot disturb a transfer that is already waiting.
+        *locked(&ARRIVING) = None;
+        *locked(&CHOICE) = None;
         let result = receive(listener, &code);
         *locked(&ARRIVING) = None;
         *locked(&CHOICE) = None;
@@ -989,8 +1170,17 @@ pub fn wizard_continue_receive(request: ReceiveRequest) -> CommandResult<()> {
 pub fn wizard_restart_as_administrator(app: tauri::AppHandle) -> CommandResult<bool> {
     #[cfg(windows)]
     {
-        use migrasoft_winfs::elevate::{Restart, restart_elevated};
-        match restart_elevated(&[]).map_err(text)? {
+        use migrasoft_winfs::elevate::{AFTER_ARGUMENT, Restart, restart_elevated};
+        if !can_elevate() {
+            return Err(
+                "Sign in to Windows as an administrator and start Migrasoft there. \
+                 Restarting from this account would run it as a different person."
+                    .into(),
+            );
+        }
+        // The new copy waits for this one to close before it opens its window.
+        let after = [AFTER_ARGUMENT.to_owned(), std::process::id().to_string()];
+        match restart_elevated(&after).map_err(text)? {
             Restart::Started => {
                 app.exit(0);
                 Ok(true)
@@ -1230,17 +1420,12 @@ mod tests {
         };
         // The wrong password, and choices that do not match the backup, start nothing.
         let target = new_pc.path().join("Restored Projects");
-        assert!(
-            wizard_start_restore(restore(vec![Some(target.display().to_string())], "wrong"))
-                .is_err()
-        );
-        assert!(wizard_start_restore(restore(vec![], "correct horse")).is_err());
-        assert!(
-            wizard_start_restore(restore(vec![Some("relative".into())], "correct horse")).is_err()
-        );
+        assert!(start_restore(restore(vec![Some(target.display().to_string())], "wrong")).is_err());
+        assert!(start_restore(restore(vec![], "correct horse")).is_err());
+        assert!(start_restore(restore(vec![Some("relative".into())], "correct horse")).is_err());
         assert!(!target.exists());
 
-        wizard_start_restore(restore(
+        start_restore(restore(
             vec![Some(target.display().to_string())],
             "correct horse",
         ))
@@ -1269,5 +1454,138 @@ mod tests {
         let unknown = chosen_profiles(&["C:\\Users\\Nobody Here".to_owned()]);
         assert!(unknown.unwrap_err().contains("not on this PC"));
         assert!(chosen_profiles(&[]).unwrap().is_empty());
+    }
+
+    fn folders(folders: &[&Path], destination: &Path, password: Option<&str>) -> BackupRequest {
+        BackupRequest {
+            profiles: Vec::new(),
+            folders: folders.iter().map(|f| f.display().to_string()).collect(),
+            applications: Vec::new(),
+            other_data: Vec::new(),
+            settings: false,
+            destination: destination.display().to_string(),
+            password: password.map(Into::into),
+        }
+    }
+
+    /// None of these starts a job, so they need no turn.
+    #[test]
+    fn a_folder_that_cannot_be_backed_up_is_refused_at_once_and_by_name() {
+        let (pc, drive) = (tempfile::tempdir().unwrap(), tempfile::tempdir().unwrap());
+        let projects = pc.path().join("Projects");
+        let inner = projects.join("Website");
+        fs::create_dir_all(&inner).unwrap();
+        let start = |chosen: &[&Path], destination: &Path| {
+            wizard_start_backup(folders(chosen, destination, None)).unwrap_err()
+        };
+
+        let mistyped = pc.path().join("Projets");
+        assert!(start(&[&mistyped], drive.path()).contains("Projets is not a folder"));
+        assert!(start(&[Path::new("Projects")], drive.path()).contains("not a folder"));
+
+        let nested = start(&[&projects, &inner], drive.path());
+        assert!(
+            nested.contains("Website is inside") && nested.contains("Projects"),
+            "{nested}"
+        );
+        let nested = start(&[&inner, &projects], drive.path());
+        assert!(nested.contains("Website is inside"), "{nested}");
+        assert!(start(&[&projects, &projects], drive.path()).contains("chosen twice"));
+
+        let into_itself = start(&[&projects], &inner);
+        assert!(
+            into_itself.contains("cannot be written inside"),
+            "{into_itself}"
+        );
+    }
+
+    #[test]
+    fn a_password_too_short_to_protect_anything_is_refused() {
+        let (pc, drive) = (tempfile::tempdir().unwrap(), tempfile::tempdir().unwrap());
+        let refused = wizard_start_backup(folders(&[pc.path()], drive.path(), Some("seven77")));
+        assert!(refused.unwrap_err().contains("at least 8 characters"));
+        assert!(fs::read_dir(drive.path()).unwrap().next().is_none());
+    }
+
+    #[test]
+    fn two_things_cannot_be_restored_into_the_same_folder() {
+        let new_pc = tempfile::tempdir().unwrap();
+        let root = |label: &str| backup::Root {
+            id: label.to_lowercase(),
+            kind: RootKind::Folder,
+            label: label.into(),
+            origin: format!("D:\\{label}"),
+        };
+        let roots = [root("Photos"), root("Music"), root("Videos")];
+        let here = new_pc.path().join("Media").display().to_string();
+        let same = restore_targets(
+            &roots,
+            &[Some(here.clone()), None, Some(here.to_uppercase())],
+        );
+        let refused = same.unwrap_err();
+        assert!(
+            refused.contains("Photos and Videos would both"),
+            "{refused}"
+        );
+        assert!(
+            !new_pc.path().join("Media").exists(),
+            "nothing is created first"
+        );
+
+        let apart = restore_targets(
+            &roots,
+            &[
+                Some(here),
+                None,
+                Some(new_pc.path().join("Videos").display().to_string()),
+            ],
+        );
+        assert_eq!(apart.unwrap().iter().flatten().count(), 2);
+    }
+
+    #[test]
+    fn a_backup_that_never_finished_is_not_offered_for_restore() {
+        let (pc, drive) = (tempfile::tempdir().unwrap(), tempfile::tempdir().unwrap());
+        fs::write(pc.path().join("letter.txt"), b"dear").unwrap();
+        let plan = Plan {
+            computer: "OLD-PC".into(),
+            created: 1_800_000_000,
+            sources: vec![Source {
+                kind: RootKind::Folder,
+                label: "Files".into(),
+                path: pc.path().to_owned(),
+                app_data: Vec::new(),
+                read_from: None,
+            }],
+            documents: Vec::new(),
+            expected: backup::Size::default(),
+        };
+        // Both hold a readable backup; one has the name of a run that was cut short.
+        for name in [
+            "Migrasoft Backup OLD-PC 2026-12-14",
+            "Migrasoft Backup OLD-PC 2026-12-13.partial",
+        ] {
+            plan.run_to_folder(drive.path(), name, &Protection::None, &mut |_| true)
+                .unwrap();
+        }
+        let found: Vec<String> = backups_in(drive.path())
+            .into_iter()
+            .map(|found| found.name)
+            .collect();
+        assert_eq!(found, ["Migrasoft Backup OLD-PC 2026-12-14"]);
+    }
+
+    #[test]
+    fn a_job_that_faults_ends_as_failed_and_the_next_one_can_start() {
+        let _turn = ONE_JOB
+            .lock()
+            .unwrap_or_else(|poisoned| poisoned.into_inner());
+        start(Status::default(), || panic!("a fault inside the job")).unwrap();
+        let status = finished();
+        assert_eq!(status.state, State::Failed);
+        assert!(status.message.contains("fault"), "{}", status.message);
+        // Not stuck: another job is accepted.
+        start(Status::default(), || Err(Stopped::Cancelled)).unwrap();
+        assert_eq!(finished().state, State::Cancelled);
     }
 }

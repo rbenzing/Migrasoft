@@ -6,6 +6,10 @@
 //! password or other secret is handed from one copy to the other; only the
 //! arguments given here, which the new copy must treat as untrusted input.
 
+/// The argument a copy started with administrator rights is given, followed by
+/// the process number of the copy that started it and is now closing.
+pub const AFTER_ARGUMENT: &str = "--after";
+
 /// Joins arguments into one command line that Windows splits back into the same
 /// arguments (the rules of `CommandLineToArgvW`).
 pub fn command_line(arguments: &[String]) -> String {
@@ -60,7 +64,30 @@ pub enum Restart {
 #[cfg(windows)]
 mod native {
     use super::{Restart, command_line};
-    use std::{ffi::c_void, io, os::windows::ffi::OsStrExt, ptr};
+    use std::{ffi::c_void, io, os::windows::ffi::OsStrExt, ptr, time::Duration};
+
+    #[link(name = "kernel32")]
+    unsafe extern "system" {
+        fn OpenProcess(access: u32, inherit: i32, process: u32) -> *mut c_void;
+        fn WaitForSingleObject(handle: *mut c_void, milliseconds: u32) -> u32;
+        fn CloseHandle(handle: *mut c_void) -> i32;
+    }
+    /// The right to wait for a process to end, and nothing else.
+    const SYNCHRONIZE: u32 = 0x0010_0000;
+
+    pub fn wait_for_exit(process: u32, limit: Duration) {
+        // SAFETY: the handle comes from OpenProcess, is checked, and is closed
+        // before returning.
+        unsafe {
+            let handle = OpenProcess(SYNCHRONIZE, 0, process);
+            // No such process any more: nothing to wait for.
+            if handle.is_null() {
+                return;
+            }
+            WaitForSingleObject(handle, u32::try_from(limit.as_millis()).unwrap_or(u32::MAX));
+            CloseHandle(handle);
+        }
+    }
 
     /// `SHELLEXECUTEINFOW`.
     #[repr(C)]
@@ -136,6 +163,13 @@ mod native {
 #[cfg(windows)]
 pub fn restart_elevated(arguments: &[String]) -> std::io::Result<Restart> {
     native::restart_elevated(arguments)
+}
+
+/// Waits until the process with this number has ended, or `limit` has passed.
+/// Returns at once if there is no such process.
+#[cfg(windows)]
+pub fn wait_for_exit(process: u32, limit: std::time::Duration) {
+    native::wait_for_exit(process, limit);
 }
 
 #[cfg(test)]
@@ -219,5 +253,46 @@ mod tests {
             parsed
         };
         assert_eq!(parsed[1..], arguments);
+    }
+}
+
+#[cfg(all(test, windows))]
+mod wait_tests {
+    use super::wait_for_exit;
+    use std::{
+        process::Command,
+        time::{Duration, Instant},
+    };
+
+    #[test]
+    fn waiting_ends_when_the_process_does_and_at_once_if_there_is_none() {
+        // About two seconds of doing nothing.
+        let mut child = Command::new("ping")
+            .args(["-n", "3", "127.0.0.1"])
+            .stdout(std::process::Stdio::null())
+            .spawn()
+            .unwrap();
+        let started = Instant::now();
+        wait_for_exit(child.id(), Duration::from_secs(30));
+        let waited = started.elapsed();
+        assert!(child.try_wait().unwrap().is_some(), "it had ended");
+        assert!(waited > Duration::from_millis(500) && waited < Duration::from_secs(20));
+
+        // The limit is kept when the process outlives it.
+        let mut slow = Command::new("ping")
+            .args(["-n", "6", "127.0.0.1"])
+            .stdout(std::process::Stdio::null())
+            .spawn()
+            .unwrap();
+        let started = Instant::now();
+        wait_for_exit(slow.id(), Duration::from_millis(300));
+        assert!(started.elapsed() < Duration::from_secs(2));
+        slow.kill().unwrap();
+        slow.wait().unwrap();
+
+        // A process number that is not in use: nothing to wait for.
+        let started = Instant::now();
+        wait_for_exit(child.id(), Duration::from_secs(30));
+        assert!(started.elapsed() < Duration::from_secs(5));
     }
 }

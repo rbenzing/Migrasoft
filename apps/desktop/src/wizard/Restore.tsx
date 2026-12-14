@@ -71,10 +71,18 @@ function Receive(props: { overview: Overview; onExit: () => void }) {
     );
   }, []);
   const status = useJob(listening);
+  // Leave only once the wait has really ended, so that the next thing the user
+  // starts is not refused because this one is still stopping.
+  const [leaving, setLeaving] = useState(false);
+  const ended = !listening || (status !== null && status.state !== 'running');
+  useEffect(() => {
+    if (leaving && ended) props.onExit();
+  }, [leaving, ended]);
   const stop = () => {
+    setLeaving(true);
     void api.cancel();
-    props.onExit();
   };
+  const cancel = <button disabled={leaving} onClick={stop}>{leaving ? 'Stopping…' : 'Cancel'}</button>;
 
   let page: React.ReactNode;
   let step = 0;
@@ -92,7 +100,7 @@ function Receive(props: { overview: Overview; onExit: () => void }) {
         overview={props.overview}
         info={status.incoming}
         onBack={stop}
-        backLabel="Cancel"
+        backLabel={leaving ? 'Stopping…' : 'Cancel'}
         start={async choice => {
           await api.continueReceive(choice);
           setChosen(true);
@@ -101,14 +109,16 @@ function Receive(props: { overview: Overview; onExit: () => void }) {
     );
   } else if (chosen || (status && status.state !== 'running')) {
     step = 2;
-    page = <RestoreRun roots={status?.incoming?.roots.map(r => r.label) ?? []} onExit={props.onExit} />;
+    page = <RestoreRun fromPc roots={status?.incoming?.roots.map(r => r.label) ?? []} onExit={props.onExit} />;
   } else {
     const waiting = status?.receiving;
     page = (
       <Step
-        title="Waiting for the old PC"
-        lead="On the old PC, choose Back up this PC, and at the destination step choose Another PC."
-        actions={<button onClick={stop}>Cancel</button>}
+        title={waiting?.connected ? 'The old PC is connected' : 'Waiting for the old PC'}
+        lead={waiting?.connected
+          ? 'It is counting what it will send, which can take a few minutes. Then you choose here what to put back.'
+          : 'On the old PC, choose Back up this PC, and at the destination step choose Another PC.'}
+        actions={cancel}
       >
         <div className="columns">
           <fieldset className="panel">
@@ -254,18 +264,24 @@ function Contents(props: {
   start: (choice: Choice) => Promise<void>;
 }) {
   const { overview, info } = props;
+  const allowed = overview.profiles.filter(p => p.current || overview.elevated);
   const mine = overview.profiles.find(p => p.current)?.path ?? '';
-  // A profile goes into the signed-in user's profile unless the user picks another;
-  // any other folder goes back where it was.
-  const [targets, setTargets] = useState<(string | null)[]>(
-    info.roots.map(root => (root.kind === 'profile' ? mine : root.origin)),
-  );
+  const profilesInBackup = info.roots.filter(root => root.kind === 'profile').length;
+  // Where a profile goes unless the user picks elsewhere: into the profile of
+  // the same name on this PC; or, when it is the backup's only profile, into the
+  // signed-in user's. Two profiles are never put into one, so a second profile
+  // with no namesake here starts left out. Any other folder goes back where it was.
+  const usual = (root: BackupInfo['roots'][number]): string | null => {
+    if (root.kind !== 'profile') return root.origin;
+    const namesake = allowed.find(p => p.name.toLowerCase() === root.label.toLowerCase());
+    return namesake?.path ?? (profilesInBackup === 1 && mine ? mine : null);
+  };
+  const [targets, setTargets] = useState<(string | null)[]>(info.roots.map(usual));
   const [replace, setReplace] = useState(false);
   const [settings, setSettings] = useState(info.settings !== null);
   const [problem, setProblem] = useState('');
   const setTarget = (index: number, target: string | null) =>
     setTargets(now => now.map((t, i) => (i === index ? target : t)));
-  const allowed = overview.profiles.filter(p => p.current || overview.elevated);
   const anything = targets.some(t => t !== null && t !== '') || settings;
 
   const start = async () => {
@@ -307,7 +323,7 @@ function Contents(props: {
                       type="checkbox"
                       checked={on}
                       onChange={e =>
-                        setTarget(index, e.target.checked ? (root.kind === 'profile' ? mine : root.origin) : null)
+                        setTarget(index, e.target.checked ? (usual(root) ?? mine) : null)
                       }
                     />
                     <span>
@@ -382,14 +398,14 @@ function Contents(props: {
   );
 }
 
-function RestoreRun(props: { roots: string[]; onExit: () => void }) {
+function RestoreRun(props: { roots: string[]; fromPc?: boolean; onExit: () => void }) {
   const status = useJob(true);
   const [cancelling, setCancelling] = useState(false);
   if (!status || status.state === 'running') {
     return (
       <Step
         title="Restoring"
-        lead="Keep the drive plugged in."
+        lead={props.fromPc ? 'Keep both PCs on.' : 'Keep the drive plugged in.'}
         actions={
           <button
             disabled={cancelling}
@@ -417,7 +433,9 @@ function RestoreRun(props: { roots: string[]; onExit: () => void }) {
   return (
     <Step
       title={status.state === 'cancelled' ? 'The restore was stopped' : 'The restore did not finish'}
-      lead="Files already restored stay where they are. You can run the restore again."
+      lead={props.fromPc
+        ? 'Files already restored stay where they are. To get the rest, start again on both PCs.'
+        : 'Files already restored stay where they are. You can run the restore again.'}
       actions={done}
     >
       <Problem>{status.message}</Problem>
@@ -430,7 +448,8 @@ function settingsSummary(settings: CarriedSettings): string {
     case 'applied':
       return `${count(settings.changed.length, 'setting', 'settings')} changed. Some take effect after you sign out.`;
     case 'no_changes':
-      return 'Already the same as on the old PC.';
+      // Nothing was written: because nothing differed, or because a check before writing failed.
+      return settings.detail ? `Not applied. ${settings.detail}` : 'Already the same as on the old PC.';
     case 'rolled_back':
       return `Not applied, and this PC's settings are as they were. ${settings.detail}`;
     case 'recovery_required':
@@ -439,7 +458,7 @@ function settingsSummary(settings: CarriedSettings): string {
 }
 
 function RestoreResult(props: { result: RestoreDone; roots: string[] }) {
-  const { report, settings, settings_error: settingsError, reinstall } = props.result;
+  const { report, settings, settings_error: settingsError, reinstall, applications_listed: listed } = props.result;
   const byHand = settings?.by_hand ?? [];
   return (
     <div className="columns wide-first">
@@ -478,7 +497,11 @@ function RestoreResult(props: { result: RestoreDone; roots: string[] }) {
       <fieldset className="panel fill">
         <legend>Applications to install again</legend>
         {reinstall.length === 0 ? (
-          <p className="hint">Every application in the backup's list is already installed here.</p>
+          <p className="hint">
+            {listed
+              ? "Every application in the backup's list is already installed here."
+              : 'This backup has no list of applications.'}
+          </p>
         ) : (
           <ul className="rows scroll">
             {reinstall.map(app => (
@@ -487,7 +510,7 @@ function RestoreResult(props: { result: RestoreDone; roots: string[] }) {
                   <strong>{app.name}</strong> {app.version}
                 </span>
                 <span className={app.data.length > 0 ? 'tag ok' : 'tag'}>
-                  {app.data.length > 0 ? 'Data restored' : 'No data'}
+                  {app.data.length > 0 ? 'Data in the backup' : 'No data'}
                 </span>
               </li>
             ))}

@@ -25,14 +25,22 @@ use std::{
     io::{self, BufRead, BufReader, Write},
     path::{Path, PathBuf},
     process::{Child, ChildStdin, Command, Stdio},
+    sync::mpsc::RecvTimeoutError,
+    time::{Duration, Instant},
 };
 
 /// The argument that makes the app act as the snapshot worker.
 pub const WORKER_ARGUMENT: &str = "--snapshot-worker";
 const OK: &str = "ok";
 const ERROR: &str = "error";
-/// The snapshot service takes at most this many drives at once here.
+/// The most folders one request may name.
 const MAX_FOLDERS: usize = 64;
+/// How long Windows gets to make the snapshot. It waits for every program that
+/// takes part in snapshots, which is seconds on most PCs and minutes on a busy one.
+const TAKE_TIMEOUT: Duration = Duration::from_secs(10 * 60);
+/// How long the worker gets to remove the snapshot once it is told to.
+const RELEASE_TIMEOUT: Duration = Duration::from_secs(60);
+const POLL: Duration = Duration::from_millis(200);
 
 fn bad(message: impl Into<String>) -> io::Error {
     io::Error::new(io::ErrorKind::InvalidData, message.into())
@@ -48,8 +56,14 @@ pub struct Snapshot {
 
 impl Snapshot {
     /// Asks the worker program `worker` to snapshot the drives that hold
-    /// `folders`. Returns when the snapshot exists.
-    pub fn take(worker: &Path, folders: &[PathBuf]) -> io::Result<Self> {
+    /// `folders`. Returns when the snapshot exists. `keep_waiting` is asked
+    /// several times a second and returns false to give up; the worker is then
+    /// ended, as it is if Windows takes too long.
+    pub fn take(
+        worker: &Path,
+        folders: &[PathBuf],
+        keep_waiting: &dyn Fn() -> bool,
+    ) -> io::Result<Self> {
         if folders.is_empty() || folders.len() > MAX_FOLDERS {
             return Err(bad("a snapshot needs between 1 and 64 folders"));
         }
@@ -87,7 +101,32 @@ impl Snapshot {
             }
             writeln!(input)?;
             input.flush()?;
-            read_answer(BufReader::new(output), folders.len())
+            // The answer is read on a thread of its own so that waiting for it
+            // can be given up.
+            let (answer, waiting) = std::sync::mpsc::channel();
+            let expected = folders.len();
+            std::thread::spawn(move || {
+                let _ = answer.send(read_answer(BufReader::new(output), expected));
+            });
+            let deadline = Instant::now() + TAKE_TIMEOUT;
+            loop {
+                match waiting.recv_timeout(POLL) {
+                    Ok(answered) => return answered,
+                    Err(RecvTimeoutError::Disconnected) => {
+                        return Err(bad("the snapshot worker stopped without an answer"));
+                    }
+                    Err(RecvTimeoutError::Timeout) if !keep_waiting() => {
+                        return Err(io::Error::new(io::ErrorKind::Interrupted, "cancelled"));
+                    }
+                    Err(RecvTimeoutError::Timeout) if Instant::now() >= deadline => {
+                        return Err(io::Error::new(
+                            io::ErrorKind::TimedOut,
+                            "Windows did not make the snapshot in ten minutes",
+                        ));
+                    }
+                    Err(RecvTimeoutError::Timeout) => {}
+                }
+            }
         })();
         match answered {
             Ok(inside) => Ok(Self {
@@ -96,11 +135,21 @@ impl Snapshot {
                 folders: inside,
             }),
             Err(error) => {
+                // Whatever it is doing, it is not wanted any more. A snapshot it
+                // had begun is removed by Windows when the worker ends.
+                let _ = child.kill();
                 drop(input);
                 let _ = child.wait();
                 Err(error)
             }
         }
+    }
+
+    /// True while the worker is running, which is for as long as the snapshot
+    /// exists. A worker that has ended, whoever ended it, took the snapshot
+    /// with it, and what was being read from the snapshot is no longer there.
+    pub fn alive(&mut self) -> bool {
+        matches!(self.worker.try_wait(), Ok(None))
     }
 
     /// The folders given to [`Snapshot::take`], in the same order, as they are
@@ -114,7 +163,16 @@ impl Drop for Snapshot {
     fn drop(&mut self) {
         // Closing the pipe is the signal; then wait for the snapshot to be removed.
         drop(self.release.take());
-        let _ = self.worker.wait();
+        let deadline = Instant::now() + RELEASE_TIMEOUT;
+        while matches!(self.worker.try_wait(), Ok(None)) {
+            if Instant::now() >= deadline {
+                // Stuck. Ending it lets Windows remove the snapshot itself.
+                let _ = self.worker.kill();
+                let _ = self.worker.wait();
+                return;
+            }
+            std::thread::sleep(POLL);
+        }
     }
 }
 
@@ -518,7 +576,7 @@ mod tests {
         // This test program, given the worker argument, just reports an unknown option.
         let not_the_worker = std::env::current_exe().unwrap();
         let folder = std::env::temp_dir();
-        assert!(Snapshot::take(&not_the_worker, &[folder]).is_err());
-        assert!(Snapshot::take(&not_the_worker, &[]).is_err());
+        assert!(Snapshot::take(&not_the_worker, &[folder], &|| true).is_err());
+        assert!(Snapshot::take(&not_the_worker, &[], &|| true).is_err());
     }
 }

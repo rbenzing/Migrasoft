@@ -48,6 +48,13 @@ pub fn list() -> Vec<Profile> {
     Vec::new()
 }
 
+/// True for the SID of a person's account: a local or domain account
+/// (`S-1-5-21-…`) or a Microsoft Entra ID work account (`S-1-12-1-…`). The
+/// system's own accounts are neither.
+fn person(sid: &str) -> bool {
+    sid.starts_with("S-1-5-21-") || sid.starts_with("S-1-12-1-")
+}
+
 /// The accounts Windows has a profile for, as (SID, profile folder). Only
 /// people's accounts: the system's own accounts are not listed.
 #[cfg(windows)]
@@ -62,7 +69,7 @@ fn registered() -> Vec<(String, String)> {
     list.enum_keys()
         .flatten()
         // A ".bak" entry is a profile Windows failed to load and set aside.
-        .filter(|sid| sid.starts_with("S-1-5-21-") && !sid.ends_with(".bak"))
+        .filter(|sid| person(sid) && !sid.ends_with(".bak"))
         .filter_map(|sid| {
             let folder = list
                 .open_subkey_with_flags(&sid, KEY_READ | KEY_WOW64_64KEY)
@@ -117,6 +124,18 @@ pub fn leave_out(path: &[String], app_data: &[Vec<String>]) -> bool {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[cfg(windows)]
+    #[test]
+    fn local_domain_and_work_accounts_are_people_and_system_accounts_are_not() {
+        assert!(person("S-1-5-21-1004336348-1177238915-682003330-1001"));
+        assert!(person(
+            "S-1-12-1-1234567890-1234567890-1234567890-1234567890"
+        ));
+        for system in ["S-1-5-18", "S-1-5-19", "S-1-5-20", "S-1-5-80-1"] {
+            assert!(!person(system), "{system}");
+        }
+    }
 
     fn path(names: &[&str]) -> Vec<String> {
         names.iter().map(|n| (*n).to_owned()).collect()

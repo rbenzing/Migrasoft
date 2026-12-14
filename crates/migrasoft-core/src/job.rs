@@ -231,22 +231,48 @@ impl Plan {
         remove_parts(&partial)?;
         fs::create_dir(&partial)?;
         let sink = FolderSink::new(&partial, PART_BYTES);
-        let written = self
-            .run(sink, protection, progress)
-            .and_then(|totals| Ok(fs::rename(&partial, &folder).map(|()| totals)?));
-        match written {
-            Ok(totals) => Ok((folder, totals)),
+        let totals = match self.run(sink, protection, progress) {
+            Ok(totals) => totals,
             Err(e) => {
                 let _ = remove_parts(&partial);
-                Err(e)
+                return Err(e);
             }
+        };
+        // The backup is whole from here on, so it is never deleted: a folder
+        // that cannot be renamed yet is kept and the user is told where it is.
+        match rename_when_free(&partial, &folder) {
+            Ok(()) => Ok((folder, totals)),
+            Err(e) => Err(Error::Io(io::Error::new(
+                e.kind(),
+                format!(
+                    "The backup is complete, but its folder could not be given its final name ({e}). \
+                     It is in \"{}\": rename that folder to \"{name}\" and it is ready to restore.",
+                    partial.display()
+                ),
+            ))),
         }
     }
 }
 
-/// Removes a folder that holds only backup parts. Anything else in it is left
-/// alone and reported, because it is not ours to delete.
-fn remove_parts(folder: &Path) -> io::Result<()> {
+/// Renames a folder, trying for a few seconds: a virus scanner or the search
+/// index reading a file that was just written makes Windows refuse at first.
+fn rename_when_free(from: &Path, to: &Path) -> io::Result<()> {
+    let mut tries = 0;
+    loop {
+        match fs::rename(from, to) {
+            Ok(()) => return Ok(()),
+            Err(e) if tries < 20 && e.kind() == io::ErrorKind::PermissionDenied => {
+                tries += 1;
+                std::thread::sleep(std::time::Duration::from_millis(250));
+            }
+            Err(e) => return Err(e),
+        }
+    }
+}
+
+/// Removes a backup folder: one that holds only backup parts. Anything else in
+/// it is left alone and reported, because it is not ours to delete.
+pub fn remove_parts(folder: &Path) -> io::Result<()> {
     let entries = match fs::read_dir(folder) {
         Ok(entries) => entries,
         Err(e) if e.kind() == io::ErrorKind::NotFound => return Ok(()),

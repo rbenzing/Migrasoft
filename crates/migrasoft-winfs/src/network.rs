@@ -4,6 +4,25 @@ use std::{io, net::Ipv4Addr, ptr};
 unsafe extern "system" {
     fn GetIpAddrTable(table: *mut u32, size: *mut u32, order: i32) -> u32;
 }
+#[link(name = "kernel32")]
+unsafe extern "system" {
+    fn CancelIoEx(handle: *mut std::ffi::c_void, overlapped: *mut std::ffi::c_void) -> i32;
+}
+
+/// Makes a read or write that another thread is waiting in on `socket` fail
+/// now. On Windows, shutting a connection down does not wake a thread that is
+/// already waiting on it; this does. Nothing happens if no one is waiting.
+pub fn cancel_pending(socket: &impl std::os::windows::io::AsRawSocket) {
+    // SAFETY: the socket is open for as long as the borrow lasts, a socket is a
+    // kernel handle, and a null second argument means every pending operation.
+    // Failure means nothing was pending, which is fine.
+    unsafe {
+        CancelIoEx(
+            socket.as_raw_socket() as *mut std::ffi::c_void,
+            ptr::null_mut(),
+        );
+    }
+}
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Address {
     pub address: Ipv4Addr,
