@@ -18,7 +18,8 @@ pub use token::{CurrentIdentity, current_identity};
 pub mod user_preferences;
 
 /// Deterministic generator for the parser robustness tests: no dependency, and the same inputs on every run.
-#[cfg(test)]
+/// The parsers it tests read what Windows returns, so it is only built there.
+#[cfg(all(test, windows))]
 mod fuzz {
     pub struct Rng(u64);
     impl Rng {

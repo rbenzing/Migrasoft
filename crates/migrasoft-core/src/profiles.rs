@@ -51,6 +51,7 @@ pub fn list() -> Vec<Profile> {
 /// True for the SID of a person's account: a local or domain account
 /// (`S-1-5-21-…`) or a Microsoft Entra ID work account (`S-1-12-1-…`). The
 /// system's own accounts are neither.
+#[cfg(windows)]
 fn person(sid: &str) -> bool {
     sid.starts_with("S-1-5-21-") || sid.starts_with("S-1-12-1-")
 }

@@ -7,7 +7,10 @@
 //! policy still decides what Windows does. Reading a value back proves the registry holds it, not
 //! that Windows already acts on it: some settings take effect after signing out.
 //! A program that writes the same value at the same moment can still interfere.
-use crate::settings::{self, RULES, Rule, Snapshot};
+use crate::settings::Snapshot;
+// Writing settings is Windows code; the tests run it on a stand-in everywhere.
+#[cfg(any(windows, test))]
+use crate::settings::{self, RULES, Rule};
 use serde::Serialize;
 use std::io;
 
