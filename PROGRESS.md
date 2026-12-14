@@ -21,7 +21,7 @@ The owner reviewed the app and reset its scope; [PRODUCT.md](PRODUCT.md) is the 
 | 2. New backup engine: one stream, split into parts, compressed, encrypted | Done: `crates/migrasoft-core/src/backup/`, 31 tests |
 | 3. Profiles and extra folders: list accounts, what to leave out, files in use, administrator prompt | Partly done: `profiles.rs`, `job.rs`, `migrasoft-winfs/src/elevate.rs`. Files in use are skipped and listed; reading them from a snapshot is not wired in |
 | 4. Applications: data to carry and a reinstall list | Done in the engine: `applications.rs`. Restoring onto a different account name and the wizard's lists come with steps 6 |
-| 5. Windows settings carried in the same backup | Not started |
+| 5. Windows settings carried in the same backup | Done in the engine: `carry_settings` in `preference_restore.rs` |
 | 6. The wizard, replacing the current 18 screens | Not started |
 | 7. Direct transfer: discovery, pairing code, the same stream over the network | Not started |
 | 8. Delete the old engine, its screens, tests and documents | Not started |
@@ -49,6 +49,14 @@ The owner reviewed the app and reset its scope; [PRODUCT.md](PRODUCT.md) is the 
 - The application list is stored in the backup as the `applications` document; on the new PC it is compared with what is installed there to show what to reinstall.
 
 Limits to state in the interface: saved passwords and cookies in Chrome, Edge and other Chromium browsers are encrypted to the Windows account on the old PC and will not open on the new one, although bookmarks, history and settings carry over; browser sync or the browser's own password export covers those. An application whose folder is named after neither it nor its publisher is not matched (Brave, in `BraveSoftware\Brave-Browser`) and appears as reinstall-only unless the user picks its folder from the unclaimed list. Applications installed only for another user are not listed, because only the signed-in user's part of the registry is read. Microsoft Store applications keep their data under `Local\Packages`, which is not carried.
+
+**Windows settings (step 5).** The settings the app already knew how to read are stored in the backup as the `settings` document, and `carry_settings` applies them on the new PC in one go.
+
+- It reuses the existing, tested write path: only settings on the write list are changed, every one is checked before the first write, a failure part-way puts back what was changed, and nothing is written when a policy controls these settings or Windows is older than build 22621. What is new is that it works from the backup's document, with no repository, generation or approval text.
+- The result says which settings changed, how many were already the same, and which could not be applied (read from the old PC but not on the write list, or absent on this PC) with their old values, so the user can set those by hand.
+- A settings document is checked when written and when read: a value outside a setting's range, as a damaged or forged backup might hold, is refused.
+
+Limits to state in the interface: the settings are those of the signed-in user on the old PC, applied to the signed-in user on the new one; other accounts' settings are not carried, because their registry is not loaded. Of the settings read, the ones this app may write are the theme, mouse, keyboard and File Explorer options and the settings Windows exposes through its own programming interface; the rest are listed for the user to set by hand. Some take effect only after signing out.
 
 Checked by test: round trips with and without a password; wrong and missing passwords told apart from damage; any changed byte, swapped blocks, a missing part, a part from another backup and a stream cut short are all detected; 60,000 files in one backup; forged backups that name paths outside their roots or lie about counts and digests are refused; keep or replace existing files; cancelling.
 

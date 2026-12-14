@@ -633,6 +633,112 @@ pub fn execute_recovery(_: &Repository, _: &str, _: &str, _: bool) -> io::Result
     Err(windows_required())
 }
 
+/// Name of the backup document that holds the Windows settings.
+pub const DOCUMENT: &str = "settings";
+
+/// A setting from the backup that this app does not apply, with the value it
+/// had on the old PC so the user can set it by hand.
+#[derive(Debug, Clone, Serialize, PartialEq, Eq)]
+pub struct ByHand {
+    pub label: String,
+    pub value: u32,
+}
+
+/// What carrying a backup's settings onto this PC did.
+#[derive(Debug, Clone, Serialize, PartialEq, Eq)]
+pub struct Carried {
+    pub status: Status,
+    /// The settings that differed. With [`Status::Applied`] they now have their
+    /// values from the backup; with any other status they are as they were.
+    pub changed: Vec<Change>,
+    /// How many settings already had the value from the backup.
+    pub same: usize,
+    pub by_hand: Vec<ByHand>,
+    /// Why the settings were not applied, when they were not.
+    pub detail: String,
+}
+
+/// The settings as a backup document.
+pub fn to_document(snapshot: &Snapshot) -> io::Result<Vec<u8>> {
+    snapshot.validate()?;
+    serde_json::to_vec(snapshot).map_err(io::Error::other)
+}
+
+/// Reads and checks the settings from a backup document.
+pub fn from_document(bytes: &[u8]) -> io::Result<Snapshot> {
+    let snapshot: Snapshot = serde_json::from_slice(bytes)
+        .map_err(|_| bad("the settings in the backup cannot be read"))?;
+    snapshot.validate()?;
+    Ok(snapshot)
+}
+
+/// Applies every setting from `source` that this app may write and that differs
+/// from `current`, all or nothing: a failure part-way puts back what was changed.
+#[cfg(any(windows, test))]
+fn carry<S: Store>(store: &mut S, source: &Snapshot, current: &Snapshot) -> io::Result<Carried> {
+    source.validate()?;
+    current.validate()?;
+    let (mut changed, mut same, mut by_hand) = (Vec::new(), 0, Vec::new());
+    for rule in RULES {
+        let Some(&after) = source.values.get(rule.id) else {
+            continue;
+        };
+        match current.values.get(rule.id) {
+            Some(&before) if before == after => same += 1,
+            Some(&before) if settings::writable(rule) => changed.push(Change {
+                id: rule.id.into(),
+                label: rule.label.into(),
+                before,
+                after,
+            }),
+            // Not on the write list, or this PC has no such setting to change.
+            _ => by_hand.push(ByHand {
+                label: rule.label.into(),
+                value: after,
+            }),
+        }
+    }
+    let (status, detail) = if changed.is_empty() {
+        (Status::NoChanges, String::new())
+    } else {
+        let preview = Preview {
+            generation: String::new(),
+            changes: changed.clone(),
+            approval: String::new(),
+        };
+        let outcome = apply(store, &preview, String::new());
+        let detail = if outcome.status == Status::Applied {
+            String::new()
+        } else {
+            outcome.detail
+        };
+        (outcome.status, detail)
+    };
+    Ok(Carried {
+        status,
+        changed,
+        same,
+        by_hand,
+        detail,
+    })
+}
+
+/// Applies a backup's settings to the signed-in user of this PC.
+#[cfg(windows)]
+pub fn carry_settings(source: &Snapshot) -> io::Result<Carried> {
+    check_destination()?;
+    let current = settings::capture()?;
+    carry(&mut Registry, source, &current)
+}
+
+#[cfg(not(windows))]
+pub fn carry_settings(_: &Snapshot) -> io::Result<Carried> {
+    Err(io::Error::new(
+        io::ErrorKind::Unsupported,
+        "Windows settings can only be applied on Windows",
+    ))
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -919,5 +1025,142 @@ mod tests {
             Status::RolledBack
         );
         assert_eq!(store.data["theme.system_light"], 2);
+    }
+
+    /// A snapshot in the current schema with these values and nothing else.
+    fn current_schema(values: &[(&str, u32)]) -> Snapshot {
+        let mut s = Snapshot {
+            schema: settings::CURRENT_SCHEMA,
+            values: BTreeMap::new(),
+            omitted: RULES
+                .iter()
+                .map(|r| (r.id.into(), Observation::Missing))
+                .collect(),
+        };
+        for (id, value) in values {
+            s.omitted.remove(*id);
+            s.values.insert((*id).into(), *value);
+        }
+        s
+    }
+
+    fn store(values: &Snapshot) -> Fake {
+        Fake {
+            data: values.values.clone(),
+            ..Fake::new()
+        }
+    }
+
+    #[test]
+    fn settings_that_differ_are_applied_and_the_rest_are_accounted_for() {
+        let old_pc = current_schema(&[
+            ("theme.apps_light", 0),
+            ("theme.system_light", 0),
+            ("explorer.hidden", 1),
+            // Read from the old PC, but not on the list this app may write.
+            ("explorer.separate_process", 1),
+            // This PC has no such setting.
+            ("explorer.info_tip", 1),
+        ]);
+        let new_pc = current_schema(&[
+            ("theme.apps_light", 1),
+            ("theme.system_light", 0),
+            ("explorer.hidden", 2),
+            ("explorer.separate_process", 0),
+        ]);
+        let mut registry = store(&new_pc);
+        let carried = carry(&mut registry, &old_pc, &new_pc).unwrap();
+
+        assert_eq!(carried.status, Status::Applied);
+        assert!(carried.detail.is_empty());
+        let changed: Vec<_> = carried
+            .changed
+            .iter()
+            .map(|c| (c.id.as_str(), c.before, c.after))
+            .collect();
+        assert_eq!(
+            changed,
+            [("theme.apps_light", 1, 0), ("explorer.hidden", 2, 1)]
+        );
+        assert_eq!(carried.same, 1);
+        let by_hand: Vec<_> = carried.by_hand.iter().map(|b| b.value).collect();
+        assert_eq!(by_hand.len(), 2, "{:?}", carried.by_hand);
+        assert_eq!(by_hand, [1, 1]);
+
+        assert_eq!(registry.data["theme.apps_light"], 0);
+        assert_eq!(registry.data["explorer.hidden"], 1);
+        assert_eq!(
+            registry.data["explorer.separate_process"], 0,
+            "not on the write list"
+        );
+        assert_eq!(registry.writes, 2);
+    }
+
+    #[test]
+    fn settings_already_the_same_change_nothing() {
+        let pc = current_schema(&[("theme.apps_light", 1), ("explorer.hidden", 1)]);
+        let mut registry = store(&pc);
+        let carried = carry(&mut registry, &pc, &pc).unwrap();
+        assert_eq!((carried.status, carried.same), (Status::NoChanges, 2));
+        assert!(carried.changed.is_empty() && carried.by_hand.is_empty());
+        assert_eq!(registry.writes, 0);
+    }
+
+    #[test]
+    fn a_failure_part_way_puts_back_the_settings_already_changed() {
+        let old_pc = current_schema(&[("theme.apps_light", 0), ("theme.system_light", 0)]);
+        let new_pc = current_schema(&[("theme.apps_light", 1), ("theme.system_light", 1)]);
+        let mut registry = store(&new_pc);
+        registry.fail_at = Some(2);
+        let carried = carry(&mut registry, &old_pc, &new_pc).unwrap();
+        assert_eq!(carried.status, Status::RolledBack);
+        assert!(!carried.detail.is_empty());
+        assert_eq!(registry.data, new_pc.values, "this PC is as it was");
+    }
+
+    #[test]
+    fn settings_from_an_older_backup_format_are_still_applied() {
+        // `snapshot` builds the first schema, which has fewer settings.
+        let old_pc = snapshot(0);
+        let new_pc = current_schema(&[("theme.apps_light", 1), ("theme.system_light", 1)]);
+        let mut registry = store(&new_pc);
+        let carried = carry(&mut registry, &old_pc, &new_pc).unwrap();
+        assert_eq!(
+            (carried.status, carried.changed.len()),
+            (Status::Applied, 2)
+        );
+    }
+
+    #[test]
+    fn the_settings_document_round_trips_and_a_bad_one_is_refused() {
+        let pc = current_schema(&[("theme.apps_light", 1), ("mouse.sensitivity", 10)]);
+        let document = to_document(&pc).unwrap();
+        assert_eq!(from_document(&document).unwrap(), pc);
+
+        assert!(from_document(b"not json").is_err());
+        // A value outside the setting's range, as a forged backup might hold.
+        let text = String::from_utf8(document).unwrap();
+        let forged = text.replace("\"theme.apps_light\":1", "\"theme.apps_light\":7");
+        assert_ne!(forged, text);
+        assert!(from_document(forged.as_bytes()).is_err());
+        // An invalid snapshot is not written either.
+        let mut invalid = pc.clone();
+        invalid.values.insert("theme.apps_light".into(), 7);
+        assert!(to_document(&invalid).is_err());
+    }
+
+    /// Reads this PC's real settings; writes only to the in-memory store.
+    #[cfg(windows)]
+    #[test]
+    fn this_pcs_settings_make_a_valid_document_and_match_themselves() {
+        let pc = settings::capture().unwrap();
+        assert!(!pc.values.is_empty(), "no settings could be read");
+        let read = from_document(&to_document(&pc).unwrap()).unwrap();
+        assert_eq!(read, pc);
+        let mut registry = store(&pc);
+        let carried = carry(&mut registry, &read, &pc).unwrap();
+        assert_eq!(carried.status, Status::NoChanges);
+        assert_eq!(carried.same, pc.values.len());
+        assert_eq!(registry.writes, 0);
     }
 }
