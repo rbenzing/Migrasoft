@@ -1,5 +1,6 @@
 //! The user profiles on this PC, and what a profile backup leaves out.
 
+use crate::applications;
 use serde::Serialize;
 
 /// One Windows account that has a profile folder on this PC.
@@ -49,19 +50,45 @@ pub fn list() -> Vec<Profile> {
     Vec::new()
 }
 
+fn same(a: &[String], b: &[String]) -> bool {
+    a.len() == b.len()
+        && a.iter()
+            .zip(b)
+            .all(|(x, y)| x.to_lowercase() == y.to_lowercase())
+}
+
+/// True if `path`, which is below `AppData`, is one of the chosen application
+/// data folders, leads to one, or is inside one and not in a cache.
+fn chosen_application_data(path: &[String], app_data: &[Vec<String>]) -> bool {
+    app_data.iter().any(|chosen| {
+        if path.len() <= chosen.len() {
+            // The chosen folder itself, or a folder on the way to it.
+            same(path, &chosen[..path.len()])
+        } else {
+            let (folder, inside) = path.split_at(chosen.len());
+            same(folder, chosen) && !inside.iter().any(|name| applications::is_cache(name))
+        }
+    })
+}
+
 /// True for a path below a profile folder that a profile backup does not carry.
 ///
-/// - `AppData` holds application data. It is carried by the applications step,
-///   for the applications the user chooses, and not as part of the profile.
+/// - `AppData` holds application data. Only the folders in `app_data` are
+///   carried, which are the ones the user chose in the applications step, and
+///   within them not the caches that applications rebuild by themselves.
 /// - `NTUSER.DAT` and the files beside it are the account's registry. Windows
 ///   keeps them locked, and one account's registry cannot be put onto another.
 ///   Settings are carried by the settings step instead.
-pub fn leave_out(path: &[String]) -> bool {
-    let [name] = path else {
-        return false;
-    };
-    let name = name.to_lowercase();
-    name == "appdata" || name.starts_with("ntuser.")
+///
+/// `app_data` holds paths below the profile, each starting with `AppData`.
+pub fn leave_out(path: &[String], app_data: &[Vec<String>]) -> bool {
+    match path {
+        [name] if name.to_lowercase().starts_with("ntuser.") => true,
+        [first, ..] if first.eq_ignore_ascii_case(applications::APP_DATA) => {
+            !chosen_application_data(path, app_data)
+        }
+        _ => false,
+    }
 }
 
 #[cfg(test)]
@@ -77,12 +104,13 @@ mod tests {
         for left_out in [
             &["AppData"][..],
             &["appdata"],
+            &["AppData", "Roaming", "Mozilla"],
             &["NTUSER.DAT"],
             &["ntuser.dat.LOG1"],
             &["ntuser.ini"],
             &["NTUSER.DAT{53b39e88-18c4-11ea-a811-000d3aa4692b}.TM.blf"],
         ] {
-            assert!(leave_out(&path(left_out)), "{left_out:?}");
+            assert!(leave_out(&path(left_out), &[]), "{left_out:?}");
         }
     }
 
@@ -92,11 +120,82 @@ mod tests {
             &["Documents"][..],
             &["Desktop", "AppData"],
             &["Documents", "NTUSER.DAT"],
+            &["Documents", "Cache"],
             &["AppData Backup"],
             &["ntuser"],
             &["my ntuser.dat notes.txt"],
         ] {
-            assert!(!leave_out(&path(carried)), "{carried:?}");
+            assert!(!leave_out(&path(carried), &[]), "{carried:?}");
+        }
+    }
+
+    #[test]
+    fn only_the_chosen_application_data_is_carried_and_not_its_caches() {
+        let chosen = [
+            path(&["AppData", "Roaming", "Mozilla", "Firefox"]),
+            path(&["AppData", "Local", "Google", "Chrome"]),
+        ];
+        for carried in [
+            // The way down to a chosen folder.
+            &["AppData"][..],
+            &["appdata", "roaming"],
+            &["AppData", "Roaming", "Mozilla"],
+            // The folder and what is in it.
+            &["AppData", "Roaming", "Mozilla", "Firefox"],
+            &[
+                "AppData",
+                "Roaming",
+                "mozilla",
+                "firefox",
+                "Profiles",
+                "abc",
+                "places.sqlite",
+            ],
+            &[
+                "AppData",
+                "Local",
+                "Google",
+                "Chrome",
+                "User Data",
+                "Default",
+                "Bookmarks",
+            ],
+        ] {
+            assert!(!leave_out(&path(carried), &chosen), "{carried:?}");
+        }
+        for left_out in [
+            // Other areas, publishers and products.
+            &["AppData", "LocalLow"][..],
+            &["AppData", "Roaming", "Slack"],
+            &["AppData", "Roaming", "Mozilla", "Thunderbird"],
+            &["AppData", "Local", "Google", "DriveFS"],
+            &["AppData", "Roaming", "Mozilla", "Firefox Backup"],
+            // Caches inside a chosen folder, and everything in them.
+            &[
+                "AppData",
+                "Local",
+                "Google",
+                "Chrome",
+                "User Data",
+                "Default",
+                "Cache",
+            ],
+            &[
+                "AppData",
+                "Local",
+                "Google",
+                "Chrome",
+                "User Data",
+                "Default",
+                "Code Cache",
+                "js",
+                "x",
+            ],
+            &[
+                "AppData", "Roaming", "Mozilla", "Firefox", "Profiles", "abc", "cache2",
+            ],
+        ] {
+            assert!(leave_out(&path(left_out), &chosen), "{left_out:?}");
         }
     }
 

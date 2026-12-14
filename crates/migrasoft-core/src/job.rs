@@ -6,6 +6,7 @@
 
 use crate::{
     adapter::valid_component,
+    applications,
     backup::{
         BackupReader, BackupWriter, Begin, Error, FolderSink, FolderSource, PART_BYTES, Progress,
         Protection, Result, Root, RootKind, Sink, Totals, add_tree, is_part_name,
@@ -26,6 +27,9 @@ pub struct Source {
     /// What the user sees, such as the account name.
     pub label: String,
     pub path: PathBuf,
+    /// For a profile: the application data folders to carry, as paths below the
+    /// profile that start with `AppData`. Empty for any other folder.
+    pub app_data: Vec<Vec<String>>,
 }
 
 /// A small named item carried beside the files, such as the application list.
@@ -46,8 +50,12 @@ pub struct Plan {
     pub documents: Vec<Document>,
 }
 
-fn nothing_left_out(_: &[String]) -> bool {
-    false
+/// True if `folder` is a usable application data folder: below one of the
+/// areas of `AppData`, by valid names.
+fn valid_app_data(folder: &[String]) -> bool {
+    folder.len() >= 3
+        && folder[0].eq_ignore_ascii_case(applications::APP_DATA)
+        && folder.iter().all(|name| valid_component(name))
 }
 
 impl Plan {
@@ -66,6 +74,13 @@ impl Plan {
             let metadata = fs::symlink_metadata(&source.path)?;
             if !metadata.is_dir() {
                 return Err(Error::Invalid("a folder to back up is not a folder"));
+            }
+            let app_data_fits = match source.kind {
+                RootKind::Profile => source.app_data.iter().all(|f| valid_app_data(f)),
+                RootKind::Folder => source.app_data.is_empty(),
+            };
+            if !app_data_fits {
+                return Err(Error::Invalid("an application data folder is not valid"));
             }
             resolved.push(fs::canonicalize(&source.path)?);
         }
@@ -116,11 +131,17 @@ impl Plan {
         self.checked_sources()?;
         let mut writer = BackupWriter::create(sink, protection, self.begin())?;
         for (index, source) in self.sources.iter().enumerate() {
-            let leave_out: &dyn Fn(&[String]) -> bool = match source.kind {
-                RootKind::Profile => &profiles::leave_out,
-                RootKind::Folder => &nothing_left_out,
+            let leave_out = |path: &[String]| match source.kind {
+                RootKind::Profile => profiles::leave_out(path, &source.app_data),
+                RootKind::Folder => false,
             };
-            add_tree(&mut writer, index as u32, &source.path, leave_out, progress)?;
+            add_tree(
+                &mut writer,
+                index as u32,
+                &source.path,
+                &leave_out,
+                progress,
+            )?;
         }
         for document in &self.documents {
             writer.document(&document.name, &document.bytes)?;
@@ -237,6 +258,83 @@ mod tests {
             kind,
             label: label.into(),
             path: path.to_owned(),
+            app_data: Vec::new(),
+        }
+    }
+
+    fn names(path: &[&str]) -> Vec<String> {
+        path.iter().map(|n| (*n).to_owned()).collect()
+    }
+
+    #[test]
+    fn chosen_application_data_travels_inside_its_profile_without_caches() {
+        let (pc, drive, new_pc) = (
+            tempfile::tempdir().unwrap(),
+            tempfile::tempdir().unwrap(),
+            tempfile::tempdir().unwrap(),
+        );
+        let alice = profile(pc.path());
+        let app = alice.join("AppData/Roaming/App");
+        fs::create_dir_all(app.join("Profiles/Cache")).unwrap();
+        fs::write(app.join("Profiles/history.db"), b"history").unwrap();
+        fs::write(app.join("Profiles/Cache/blob"), b"rebuilt on its own").unwrap();
+        fs::create_dir_all(alice.join("AppData/Roaming/Other")).unwrap();
+        fs::write(alice.join("AppData/Roaming/Other/data"), b"not chosen").unwrap();
+        fs::create_dir_all(alice.join("AppData/Local/Temp")).unwrap();
+        fs::write(alice.join("AppData/Local/Temp/junk"), b"junk").unwrap();
+
+        let mut with_app = source(RootKind::Profile, "Alice", &alice);
+        with_app.app_data = vec![names(&["AppData", "Roaming", "App"])];
+        let (folder, totals) = plan(vec![with_app], &[])
+            .run_to_folder(drive.path(), "Backup", &Protection::None, &mut |_| true)
+            .unwrap();
+        // letter.txt, state.db and history.db.
+        assert_eq!((totals.files, totals.skipped), (3, 0));
+
+        let target = |_| Some(new_pc.path().to_owned());
+        let mut reader = open_folder(&folder, None).unwrap();
+        restore(
+            &mut reader,
+            &target,
+            Existing::Keep,
+            &mut |_, _| {},
+            &mut |_| true,
+        )
+        .unwrap();
+        let restored = new_pc.path().join("AppData");
+        assert_eq!(
+            fs::read(restored.join("Roaming/App/state.db")).unwrap(),
+            b"state"
+        );
+        assert_eq!(
+            fs::read(restored.join("Roaming/App/Profiles/history.db")).unwrap(),
+            b"history"
+        );
+        assert!(!restored.join("Roaming/App/Profiles/Cache").exists());
+        assert!(!restored.join("Roaming/Other").exists());
+        assert!(!restored.join("Local").exists());
+    }
+
+    #[test]
+    fn application_data_must_be_below_appdata_and_only_a_profile_has_it() {
+        let (pc, drive) = (tempfile::tempdir().unwrap(), tempfile::tempdir().unwrap());
+        let alice = profile(pc.path());
+        for (kind, folder) in [
+            (RootKind::Profile, &["Documents", "Private", "Diary"][..]),
+            (RootKind::Profile, &["AppData", "Roaming"]),
+            (RootKind::Profile, &["AppData", "..", "..", "Windows"]),
+            (RootKind::Folder, &["AppData", "Roaming", "App"]),
+        ] {
+            let mut chosen = source(kind, "Alice", &alice);
+            chosen.app_data = vec![names(folder)];
+            let refused = plan(vec![chosen], &[]).run_to_folder(
+                drive.path(),
+                "Backup",
+                &Protection::None,
+                &mut |_| true,
+            );
+            assert!(matches!(refused, Err(Error::Invalid(_))), "{folder:?}");
+            assert_eq!(fs::read_dir(drive.path()).unwrap().count(), 0);
         }
     }
 

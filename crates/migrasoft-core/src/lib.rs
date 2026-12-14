@@ -1,6 +1,7 @@
 #![forbid(unsafe_code)]
 //! Experimental, non-production contracts. No privileged system mutations; restricted current-user preference writes only.
 pub mod adapter;
+pub mod applications;
 pub mod backup;
 pub mod crypto;
 pub mod discovery;
