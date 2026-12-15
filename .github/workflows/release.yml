@@ -1,8 +1,7 @@
 name: Release
 
 # Push a tag named after the workspace version (for example v1.0.0-rc.1) to run the
-# full validation suite, which builds the Windows installer and uses it, and publish a
-# GitHub release. Run the workflow by hand from the Actions tab for a dry run: it does
+# full validation suite, which builds the Windows installer, and publish a GitHub release. Run the workflow by hand from the Actions tab for a dry run: it does
 # everything except publish, and uploads the installer, SBOMs and checksums as the
 # release-preview artifact.
 on:
@@ -68,14 +67,14 @@ jobs:
     uses: ./.github/workflows/validation.yml
 
   publish:
-    # Publishes the installer that validation built, installed and used: not a second build.
+    # Publishes the installer that validation built: not a second build.
     needs: [prepare, validate]
     runs-on: ubuntu-latest
     timeout-minutes: 10
     permissions:
       contents: write
     steps:
-      # By name: the run also holds the backup and the evidence of the jobs that used the installer.
+      # By name: the run also holds the test reports and the other jobs' files.
       - uses: actions/download-artifact@v8
         with:
           name: installer

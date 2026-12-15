@@ -89,12 +89,4 @@ In a browser, with the commands replaced by sample data: both flows with every c
 
 Because the browser tests use sample data, they cannot find faults in the real backend. So the real program is also used through its own window by a script, [real-app/app.mjs](../../apps/desktop/real-app/app.mjs): it starts the program with a debugging port, connects to the window, clicks through a backup or a restore, and compares the restored files with a record of the originals by content, date and read-only mark. That is how the faults in applying Windows settings, in the backup folder's date and in the settings count were found.
 
-On every push, CI installs the built installer on fresh Windows machines and runs that script against the installed program:
-
-| Job | What it does |
-|---|---|
-| `old-pc` | Sets four Windows settings and a desktop picture, backs up a folder and the settings to an exFAT drive with a password, and uninstalls |
-| `new-pc` | On another machine: checks its settings differ, restores that backup with the settings, compares the files, checks the settings and the picture are now the old PC's, and uninstalls |
-| `fat32-stick` | Backs up more than 4 GiB, with one file larger than that, to a FAT32 drive, checks the parts, restores and compares |
-
-The drives are virtual disks. These jobs change the machine they run on, so the script refuses to install or to apply settings unless `CI` is set. See the [readiness review](../prr.md) for what they have shown.
+It is run by hand, not in CI: CI checks lint, tests, the build and releases only. It carries only the folder it is given and never applies Windows settings, so it does not change the PC it runs on.

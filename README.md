@@ -133,7 +133,7 @@ git push origin v1.0.0-rc.1
 The workflow then:
 
 - rejects a tag that differs from the workspace version;
-- runs the full validation workflow, which builds the NSIS installer `Migrasoft_<version>_x64-setup.exe`, installs it on fresh Windows runners and uses the installed program through its own window;
+- runs the full validation workflow, which builds the NSIS installer `Migrasoft_<version>_x64-setup.exe`;
 - publishes that same installer with `SHA256SUMS.txt` and two CycloneDX SBOMs (`*.cdx.json`: the Rust crates and the frontend packages that ship in the installer), using the changelog section as the release notes.
 
 A version with a suffix, such as the release candidate `1.0.0-rc.1`, is marked as a pre-release on GitHub, as is any version before `1.0.0`. What the numbers mean is in [ADR-0014](docs/adr/0014-release-candidates-and-a-plain-notice.md). The installer is unsigned.
@@ -185,7 +185,7 @@ node real-app/app.mjs restore --app src-tauri\target\release\migrasoft.exe --int
 node real-app/app.mjs same C:\Temp\carry.json C:\Temp\back
 ```
 
-It carries only the folder it is given and does not apply Windows settings. CI runs all of the above on every push, and also installs the built installer on fresh Windows machines and uses it there: a backup made on one machine is restored on another with its Windows settings, and a backup larger than 4 GiB goes to a FAT32 drive and back. See [`validation.yml`](.github/workflows/validation.yml).
+It carries only the folder it is given and does not apply Windows settings. Run it after changing a command, the engine or the wizard's flow. CI runs the Rust tests, lint, the browser tests, the dependency checks and the build on every push; see [`validation.yml`](.github/workflows/validation.yml).
 
 ## ⚠️ Limitations
 

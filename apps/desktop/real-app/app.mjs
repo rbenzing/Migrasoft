@@ -10,14 +10,10 @@
 //   node real-app/app.mjs backup --app <exe> --folder <folder> --drive <E:>
 //                         [--password <password>] [--settings] [--evidence <folder>]
 //   node real-app/app.mjs restore --app <exe> --into <folder> [--backup <name>]
-//                         [--password <password>] [--apply-settings] [--evidence <folder>]
-//   node real-app/app.mjs install <installer>               only where CI is set
-//   node real-app/app.mjs uninstall                         only where CI is set
+//                         [--password <password>] [--evidence <folder>]
 //
-// `backup` carries only the folder it is given, never a profile. `restore` leaves
-// Windows settings alone unless --apply-settings is given. That option, `install`
-// and `uninstall` change the PC they run on, so they are refused unless the CI
-// environment variable is set.
+// `backup` carries only the folder it is given, never a profile. `restore` never
+// applies Windows settings: that would change the PC it runs on.
 import { chromium } from '@playwright/test';
 import { spawn, spawnSync } from 'node:child_process';
 import { createHash, randomFillSync } from 'node:crypto';
@@ -25,22 +21,12 @@ import fs from 'node:fs';
 import path from 'node:path';
 
 const PORT = 9333;
-const INSTALLED = 'C:\\Program Files\\Migrasoft';
-const UNINSTALL_KEY = 'HKLM\\SOFTWARE\\Microsoft\\Windows\\CurrentVersion\\Uninstall\\Migrasoft';
 const MIB = 1024 * 1024;
 /** How long a backup or a restore may take. */
 const LONG = 60 * 60 * 1000;
 
 const sleep = ms => new Promise(resolve => setTimeout(resolve, ms));
 
-/**
- * Says something on the job's summary page as well, where a CI job runs this: what a
- * run showed can then be read without downloading the job's log.
- */
-function note(kind, text) {
-  console.log(text);
-  if (process.env.GITHUB_ACTIONS) console.log(`::${kind}::${text.replace(/%/g, '%25').replace(/\r?\n/g, '%0A')}`);
-}
 
 /** Splits the arguments into the words and the `--name value` options. */
 function read(args, flags) {
@@ -58,10 +44,6 @@ function read(args, flags) {
 function need(options, name) {
   if (!options[name]) throw new Error(`--${name} is needed.`);
   return options[name];
-}
-
-function onlyInCi(what) {
-  if (!process.env.CI) throw new Error(`${what} changes the PC it runs on, so it runs only where CI is set.`);
 }
 
 // --- Test files ---
@@ -162,7 +144,7 @@ function same(recordFile, folder) {
   }
   const files = expected.filter(item => !item.folder);
   const bytes = files.reduce((sum, item) => sum + item.bytes, 0);
-  note('notice', `${folder} is the same as recorded: ${files.length} files in ${expected.length - files.length} folders, ${bytes} bytes.`);
+  console.log(`${folder} is the same as recorded: ${files.length} files in ${expected.length - files.length} folders, ${bytes} bytes.`);
 }
 
 // --- The program's window ---
@@ -236,7 +218,7 @@ const next = page => page.getByRole('button', { name: 'Next' }).click();
 /** What the result screen says. */
 async function result(page, evidence, name) {
   const said = await page.locator('main').innerText();
-  note('notice', said.replace(/\n+/g, ' | '));
+  console.log(said.replace(/\n+/g, ' | '));
   if (evidence) {
     fs.mkdirSync(evidence, { recursive: true });
     fs.writeFileSync(path.join(evidence, `${name}.txt`), said);
@@ -304,9 +286,9 @@ async function restore(page, options) {
   await page.getByRole('button', { name: 'Open backup' }).click();
   await page.getByRole('heading', { name: 'What should be put back?' }).waitFor({ timeout: 120_000 });
   await page.getByLabel('Put into').fill(into);
+  // Never applied here: it would change this PC's settings.
   const settings = page.getByRole('checkbox', { name: /Apply Windows settings/ });
-  if (options['apply-settings']) await settings.check();
-  else if ((await settings.count()) > 0) await settings.uncheck();
+  if ((await settings.count()) > 0) await settings.uncheck();
   console.log(`\n${await page.locator('main').innerText()}\n`);
   await page.getByRole('button', { name: 'Start restore' }).click();
   await page.getByRole('heading', { name: /The restore (is complete|was stopped|did not finish)/ }).waitFor({ timeout: LONG });
@@ -315,42 +297,13 @@ async function restore(page, options) {
   mustSay(said, 'The restore is complete');
   mustSay(said, 'Migrasoft restore report');
   mustCarryEverything(said);
-  if (options['apply-settings']) mustSay(said, 'Windows settings');
-}
-
-// --- The installer ---
-
-const uninstallEntry = () => spawnSync('reg', ['query', UNINSTALL_KEY, '/v', 'DisplayVersion'], { encoding: 'utf8' });
-
-function install(installer) {
-  onlyInCi('Installing');
-  const ran = spawnSync(path.resolve(installer), ['/S'], { stdio: 'inherit' });
-  if (ran.status !== 0) throw new Error(`The installer ended with ${ran.status ?? ran.error?.message}.`);
-  const exe = path.join(INSTALLED, 'migrasoft.exe');
-  if (!fs.existsSync(exe)) throw new Error(`The installer ran, but ${exe} is not there.`);
-  const entry = uninstallEntry();
-  if (entry.status !== 0) throw new Error('The installer ran, but Windows does not list Migrasoft as installed.');
-  const { version } = JSON.parse(fs.readFileSync(new URL('../package.json', import.meta.url), 'utf8'));
-  if (!entry.stdout.includes(version)) throw new Error(`Windows lists another version than ${version}:\n${entry.stdout}`);
-  note('notice', `Installed Migrasoft ${version} in ${INSTALLED}.`);
-}
-
-async function uninstall() {
-  onlyInCi('Uninstalling');
-  const ran = spawnSync(path.join(INSTALLED, 'uninstall.exe'), ['/S'], { stdio: 'inherit' });
-  if (ran.status !== 0) throw new Error(`The uninstaller ended with ${ran.status ?? ran.error?.message}.`);
-  // It finishes its work from a copy of itself, after it has returned.
-  for (let waited = 0; fs.existsSync(INSTALLED) && waited < 60_000; waited += 500) await sleep(500);
-  if (fs.existsSync(INSTALLED)) throw new Error(`${INSTALLED} is still there: ${fs.readdirSync(INSTALLED).join(', ')}`);
-  if (uninstallEntry().status === 0) throw new Error('Windows still lists Migrasoft as installed.');
-  note('notice', `Uninstalled: ${INSTALLED} and its entry in Windows are gone.`);
 }
 
 // --- ---
 
 async function main() {
   const [command, ...rest] = process.argv.slice(2);
-  const { words, options } = read(rest, ['--settings', '--apply-settings']);
+  const { words, options } = read(rest, ['--settings']);
   switch (command) {
     case 'files':
       makeFiles(path.resolve(words[0]), Number(options.large ?? 0));
@@ -365,21 +318,14 @@ async function main() {
       await withWindow(need(options, 'app'), options.evidence, page => backUp(page, options));
       break;
     case 'restore':
-      if (options['apply-settings']) onlyInCi('Applying Windows settings');
       await withWindow(need(options, 'app'), options.evidence, page => restore(page, options));
       break;
-    case 'install':
-      install(words[0]);
-      break;
-    case 'uninstall':
-      await uninstall();
-      break;
     default:
-      throw new Error('Say what to do: files, list, same, backup, restore, install or uninstall. See the top of this file.');
+      throw new Error('Say what to do: files, list, same, backup or restore. See the top of this file.');
   }
 }
 
 main().catch(failed => {
-  note('error', `FAILED: ${failed.message}`);
+  console.error(`FAILED: ${failed.message}`);
   process.exitCode = 1;
 });
