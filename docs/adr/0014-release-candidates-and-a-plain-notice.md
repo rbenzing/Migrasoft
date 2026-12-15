@@ -22,7 +22,7 @@ The README said "Pre-release. Use test data only." That asked people not to use 
 - `1.0.0` is released when the readiness review's list is met, or when the owner decides which of its items the release can go without. Nothing but the version has to change for it.
 - A version with a suffix is still marked as a pre-release on GitHub, as ADR-0013 decided.
 - The product no longer says "use test data only". It says that the person using it is responsible, that it comes without warranty, and that nothing is claimed for it beyond the PCs it was tested on, which the readiness review names. The interface shows the version and no "pre-release" label.
-- A release publishes the installer that CI installed and used, not a second build of the same commit.
+- A release publishes the installer that CI built and validated, not a second build of the same commit.
 
 ## Consequences
 
