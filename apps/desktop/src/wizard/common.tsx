@@ -134,7 +134,7 @@ export function useJob(running: boolean) {
           setStatus({
             state: 'failed', restoring: false, files: 0, bytes: 0, current: '', measuring: false, checking: false,
             total_bytes: 0, receiving: null, incoming: null, choosing: false,
-            message: message(failed), backup: null, restore: null,
+            message: message(failed), backup: null, restore: null, log: '',
           });
         }
       }
@@ -146,6 +146,39 @@ export function useJob(running: boolean) {
     };
   }, [running]);
   return status;
+}
+
+/**
+ * Saves the finished job's report where the user will find it, and says where
+ * or why not. The result on the screen is gone when the window closes.
+ */
+export function useSavedReport(text: string) {
+  const [saved, setSaved] = useState('');
+  const [notSaved, setNotSaved] = useState('');
+  // Once, even when React runs effects twice in development.
+  const asked = useRef(false);
+  useEffect(() => {
+    if (asked.current) return;
+    asked.current = true;
+    api.saveReport(text).then(
+      file => setSaved(`Saved as ${file}`),
+      failed => setNotSaved(`This report could not be saved on your desktop. ${message(failed)}`),
+    );
+  }, []);
+  return { saved, notSaved };
+}
+
+/** Why a job did not finish and, when it failed, where the log of it is. */
+export function Unfinished(props: { status: Status }) {
+  const { status } = props;
+  return (
+    <>
+      <Problem>{status.message}</Problem>
+      {status.state === 'failed' && status.log && (
+        <p className="hint path">A log of what Migrasoft did was saved as {status.log}</p>
+      )}
+    </>
+  );
 }
 
 /** Progress while a job runs. */

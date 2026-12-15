@@ -319,6 +319,25 @@ pub fn describe(folder: &Path, password: Option<&[u8]>) -> Result<(Begin, Vec<Do
     Ok((reader.begin().clone(), documents))
 }
 
+/// The calendar date, as year, month and day, of a time in seconds since
+/// 1970-01-01. By Howard Hinnant's `civil_from_days`.
+pub fn calendar_date(seconds: u64) -> (i64, i64, i64) {
+    let days = (seconds / 86_400) as i64 + 719_468;
+    let era = days.div_euclid(146_097);
+    let day_of_era = days.rem_euclid(146_097);
+    let year_of_era =
+        (day_of_era - day_of_era / 1_460 + day_of_era / 36_524 - day_of_era / 146_096) / 365;
+    let day_of_year = day_of_era - (365 * year_of_era + year_of_era / 4 - year_of_era / 100);
+    let month_index = (5 * day_of_year + 2) / 153;
+    let day = day_of_year - (153 * month_index + 2) / 5 + 1;
+    let month = if month_index < 10 {
+        month_index + 3
+    } else {
+        month_index - 9
+    };
+    (year_of_era + era * 400 + i64::from(month <= 2), month, day)
+}
+
 /// A folder name for a backup of `computer` made at `created`, such as
 /// `Migrasoft Backup OFFICE-PC 2026-12-14`. `created` is in seconds since
 /// 1970-01-01 by the clock whose date the name is to carry: the PC's own, so
@@ -336,21 +355,7 @@ pub fn backup_name(computer: &str, created: u64) -> String {
         .take(32)
         .collect();
     let computer = if computer.is_empty() { "PC" } else { &computer };
-    // Days to a calendar date, by Howard Hinnant's `civil_from_days`.
-    let days = (created / 86_400) as i64 + 719_468;
-    let era = days.div_euclid(146_097);
-    let day_of_era = days.rem_euclid(146_097);
-    let year_of_era =
-        (day_of_era - day_of_era / 1_460 + day_of_era / 36_524 - day_of_era / 146_096) / 365;
-    let day_of_year = day_of_era - (365 * year_of_era + year_of_era / 4 - year_of_era / 100);
-    let month_index = (5 * day_of_year + 2) / 153;
-    let day = day_of_year - (153 * month_index + 2) / 5 + 1;
-    let month = if month_index < 10 {
-        month_index + 3
-    } else {
-        month_index - 9
-    };
-    let year = year_of_era + era * 400 + i64::from(month <= 2);
+    let (year, month, day) = calendar_date(created);
     format!("Migrasoft Backup {computer} {year:04}-{month:02}-{day:02}")
 }
 

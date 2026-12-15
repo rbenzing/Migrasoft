@@ -39,8 +39,10 @@ export interface Scenario {
   registryLeftOut?: boolean;
   /** Drive C: has less room than the backup holds. */
   littleRoom?: boolean;
-  /** The restore's report cannot be written to the desktop. */
+  /** The backup's or restore's report cannot be written to the desktop. */
   reportNotSaved?: boolean;
+  /** The app could not start its log. */
+  noLog?: boolean;
   /** The applications' registry settings belong to a profile that was not put into the signed-in user's. */
   settingsNotMine?: boolean;
   /** The desktop picture from the backup could not be set. */
@@ -175,7 +177,7 @@ export async function openWithMockIpc(page: Page, scenario: Scenario = {}) {
           return scenario.picked === undefined ? 'D:\\Photos' : scenario.picked;
         case 'wizard_save_report':
           if (scenario.reportNotSaved) throw 'Access is denied.';
-          return 'C:\\Users\\Ann\\Desktop\\Migrasoft restore report.txt';
+          return `C:\\Users\\Ann\\Desktop\\Migrasoft ${restoring ? 'restore' : 'backup'} report.txt`;
         case 'wizard_cancel':
           // While a backup is being checked, stopping skips the check and keeps the backup.
           if (checkingNow()) skippedCheck = true;
@@ -189,6 +191,7 @@ export async function openWithMockIpc(page: Page, scenario: Scenario = {}) {
           const base = {
             restoring, files: 0, bytes: 0, current: '', measuring: false, checking: false, total_bytes: 0,
             receiving, incoming: null, choosing: false, message: '', backup: null, restore: null,
+            log: scenario.noLog ? '' : 'C:\\Users\\Ann\\AppData\\Local\\org.migrasoft.app\\logs\\Migrasoft.log',
           };
           // Nothing has been started: the app asks once when its window opens.
           if (!started && !waitingSince) return { ...base, state: 'idle' };

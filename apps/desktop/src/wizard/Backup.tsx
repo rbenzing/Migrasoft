@@ -1,11 +1,13 @@
 // Back up this PC: profiles and folders, applications, settings, destination, go.
 import React, { useEffect, useMemo, useState } from 'react';
 import {
-  api, count, folderPath, message, size,
+  api, count, folderPath, longDate, message, size, skippedLines,
   type Application, type ApplicationList, type BackupDone, type Drive, type FoundPc, type Overview,
   type SettingRow,
 } from './api';
-import { Browse, Fact, Note, Problem, Running, SkippedList, Step, Steps, useJob, useLoaded } from './common';
+import {
+  Browse, Fact, Note, Problem, Running, SkippedList, Step, Steps, Unfinished, useJob, useLoaded, useSavedReport,
+} from './common';
 
 const STEPS = ['Profiles', 'Applications', 'Settings', 'Destination', 'Back up'];
 /** The shortest password a backup may be protected with; the app refuses a shorter one. */
@@ -541,13 +543,53 @@ function filesInUse(done: BackupDone): string {
 }
 
 /** The digits of a code as typed, without the spaces or dashes people add. */
-/** Says which applications' registry settings are not in the backup, when some are not. */
-function SettingsLeftOut(props: { keys: string[] }) {
-  if (props.keys.length === 0) return null;
+/** What a finished backup made, in the words the screen and the saved report share. */
+function backupFacts(done: BackupDone): [label: string, value: string][] {
+  const { totals } = done;
+  const facts: [string, string][] = [
+    done.sent_to ? ['Sent to', done.sent_to] : ['Saved to', done.folder],
+    ['Carried', `${count(totals.files, 'file', 'files')} in ${count(totals.directories, 'folder', 'folders')}, ${size(totals.bytes)}`],
+  ];
+  // A backup sent to another PC is encrypted on the way and checked as it arrives there.
+  if (!done.sent_to) {
+    facts.push(
+      ['Protection', done.protected ? 'Encrypted with your password' : 'Not encrypted'],
+      ['Checked', done.checked
+        ? 'Read back from the drive and found whole.'
+        : 'Not checked: you skipped the check. A fault in the drive would only show on the new PC.'],
+    );
+  }
+  facts.push(['Files in use', filesInUse(done)]);
+  if (done.settings_left_out.length > 0) {
+    facts.push(['Application settings',
+      `Not in the backup: the registry settings in ${done.settings_left_out.join(', ')} could not be read when it was made.`]);
+  }
+  return facts;
+}
+
+/** The result as plain text, for the file that outlives the window. */
+function reportText(done: BackupDone): string {
+  const lines = ['Migrasoft backup report', longDate(Date.now()), ''];
+  for (const [label, value] of backupFacts(done)) lines.push(`${label}: ${value}`);
+  lines.push(...skippedLines(
+    `${count(done.totals.skipped, 'item was', 'items were')} skipped`,
+    done.totals.skipped, done.totals.skipped_listed, done.roots,
+  ));
+  return lines.join('\n') + '\n';
+}
+
+function BackupResult(props: { done: BackupDone }) {
+  const { done } = props;
+  const { saved, notSaved } = useSavedReport(reportText(done));
   return (
-    <Fact label="Application settings">
-      Not in the backup: the registry settings in {props.keys.join(', ')} could not be read when it was made.
-    </Fact>
+    <>
+      <dl className="facts">
+        {backupFacts(done).map(([label, value]) => <Fact key={label} label={label}>{value}</Fact>)}
+        {saved && <Fact label="This report">{saved}</Fact>}
+      </dl>
+      <Problem>{notSaved}</Problem>
+      <SkippedList total={done.totals.skipped} listed={done.totals.skipped_listed} roots={done.roots} />
+    </>
   );
 }
 
@@ -646,8 +688,6 @@ function BackupRun(props: {
   useEffect(() => {
     if (status && status.state !== 'running') setCancelling(false);
   }, [status]);
-  const roots = status?.backup?.roots ?? [];
-
   const toPc = props.toPc;
   // Stopping while the backup is checked skips the check; the button says so,
   // and is ready again when the check begins.
@@ -699,50 +739,24 @@ function BackupRun(props: {
   }
   const done = <button className="primary" onClick={props.onExit}>Done</button>;
   if (status.state === 'done' && status.backup?.sent_to) {
-    const { totals } = status.backup;
     return (
       <Step
         title="Everything was sent"
         lead="The new PC has confirmed that it received the whole backup. Read the result there."
         actions={done}
       >
-        <dl className="facts">
-          <Fact label="Sent to">{status.backup.sent_to}</Fact>
-          <Fact label="Carried">
-            {count(totals.files, 'file', 'files')} in {count(totals.directories, 'folder', 'folders')}, {size(totals.bytes)}
-          </Fact>
-          <Fact label="Files in use">{filesInUse(status.backup)}</Fact>
-          <SettingsLeftOut keys={status.backup.settings_left_out} />
-        </dl>
-        <SkippedList total={totals.skipped} listed={totals.skipped_listed} roots={roots} />
+        <BackupResult done={status.backup} />
       </Step>
     );
   }
   if (status.state === 'done' && status.backup) {
-    const { folder, totals } = status.backup;
     return (
       <Step
         title="The backup is complete"
         lead="Take the drive to the new PC, open Migrasoft there and choose Restore."
         actions={done}
       >
-        <dl className="facts">
-          <Fact label="Saved to">{folder}</Fact>
-          <Fact label="Carried">
-            {count(totals.files, 'file', 'files')} in {count(totals.directories, 'folder', 'folders')}, {size(totals.bytes)}
-          </Fact>
-          <Fact label="Protection">
-            {status.backup.protected ? 'Encrypted with your password' : 'Not encrypted'}
-          </Fact>
-          <Fact label="Checked">
-            {status.backup.checked
-              ? 'Read back from the drive and found whole.'
-              : 'Not checked: you skipped the check. A fault in the drive would only show on the new PC.'}
-          </Fact>
-          <Fact label="Files in use">{filesInUse(status.backup)}</Fact>
-          <SettingsLeftOut keys={status.backup.settings_left_out} />
-        </dl>
-        <SkippedList total={totals.skipped} listed={totals.skipped_listed} roots={roots} />
+        <BackupResult done={status.backup} />
       </Step>
     );
   }
@@ -762,7 +776,7 @@ function BackupRun(props: {
         {done}
       </>}
     >
-      <Problem>{status.message}</Problem>
+      <Unfinished status={status} />
     </Step>
   );
 }

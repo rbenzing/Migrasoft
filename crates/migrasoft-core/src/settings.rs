@@ -785,8 +785,9 @@ pub(crate) fn stored_value(
     let value = decode(rule, encoding, bytes)?;
     (encoding == Encoding::Text || encode(rule, &value).as_deref() == Some(bytes)).then_some(value)
 }
+/// This PC's Windows build number, such as 26100.
 #[cfg(windows)]
-pub(crate) fn windows_build() -> io::Result<u32> {
+pub fn windows_build() -> io::Result<u32> {
     use winreg::{RegKey, enums::*};
     let key = RegKey::predef(HKEY_LOCAL_MACHINE).open_subkey_with_flags(
         r"SOFTWARE\Microsoft\Windows NT\CurrentVersion",

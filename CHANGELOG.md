@@ -1,3 +1,13 @@
+## 1.0.0-rc.1 — First release candidate
+
+- Save a report of a backup on the desktop, as a restore's already is: `Migrasoft backup report.txt` says where the backup went, what was carried, and what was skipped and why.
+- Keep a log of what each backup and restore did, in `%LOCALAPPDATA%\org.migrasoft.app\logs\Migrasoft.log`. When a run fails, the screen names it. It holds times, folder names, counts and error messages, and never a password or a transfer code.
+- Show the version alone in the title bar. The "pre-release" label is gone.
+- Replace "Pre-release. Use test data only." with a plain notice: you use Migrasoft at your own risk, it comes without warranty, and nothing is claimed for it beyond the PCs it was tested on.
+- Number this version as the first candidate for 1.0.0: the scoped code is complete, and 1.0.0 follows when it has been checked between real PCs.
+- On every push, install the built installer on fresh Windows machines and use the installed program through its own window: a backup made on one machine is restored on another with its Windows settings and desktop picture, and a backup larger than 4 GiB, holding one file larger than that, goes to a FAT32 drive and back.
+- Publish, in a release, the installer that those runs installed and used, not a second build.
+
 ## 0.11.1 — Settings checked against a real desktop
 
 - Read "Item check boxes" and "Show compressed and encrypted files in color" from the registry values Windows acts on. 0.11.0 read two that Windows does not use, so it never carried the first and carried a leftover value for the second. What a 0.11.0 backup holds for these two is not applied.

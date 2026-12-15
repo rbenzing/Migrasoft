@@ -4,6 +4,7 @@
 //! A backup or restore runs on its own thread. The interface starts it, asks
 //! for its status while it runs, and may cancel it.
 
+use crate::log;
 use migrasoft_core::{
     application_settings,
     applications::{self, Application},
@@ -104,9 +105,6 @@ pub struct RestoreDone {
     desktop_picture: bool,
     /// Why the desktop picture could not be set, when it could not.
     desktop_picture_error: Option<String>,
-    /// Where this restore's report was saved, once it has been.
-    #[serde(skip)]
-    report_file: Option<String>,
 }
 
 /// The one job, as the interface sees it.
@@ -133,6 +131,11 @@ pub struct Status {
     message: String,
     backup: Option<BackupDone>,
     restore: Option<RestoreDone>,
+    /// Where the finished job's report was saved, once it has been.
+    #[serde(skip)]
+    report_file: Option<String>,
+    /// The app's log, or empty if it has none. Filled in when the status is asked for.
+    log: String,
 }
 
 static STATUS: LazyLock<Mutex<Status>> = LazyLock::new(Mutex::default);
@@ -198,6 +201,118 @@ fn cancelled() -> bool {
     CANCEL.load(Ordering::Relaxed)
 }
 
+fn yes_no(yes: bool) -> &'static str {
+    if yes { "yes" } else { "no" }
+}
+
+/// What a finished backup made, as one line of the log.
+fn backup_summary(done: &BackupDone) -> String {
+    let totals = &done.totals;
+    let mut line = format!(
+        "{} files in {} folders, {} bytes, {} skipped.",
+        totals.files, totals.directories, totals.bytes, totals.skipped
+    );
+    match &done.sent_to {
+        Some(pc) => line.push_str(&format!(" Sent to {pc}.")),
+        None => line.push_str(&format!(
+            " Saved to {}. Encrypted: {}. Read back and found whole: {}.",
+            done.folder,
+            yes_no(done.protected),
+            yes_no(done.checked)
+        )),
+    }
+    line.push_str(&format!(" Snapshot: {}.", yes_no(done.snapshot)));
+    if !done.snapshot_note.is_empty() {
+        line.push_str(&format!(" {}", done.snapshot_note));
+    }
+    if !done.settings_left_out.is_empty() {
+        line.push_str(&format!(
+            " Application settings not read: {}.",
+            done.settings_left_out.join(", ")
+        ));
+    }
+    line
+}
+
+/// What a finished restore did, as one line of the log.
+fn restore_summary(done: &RestoreDone) -> String {
+    let report = &done.report;
+    let settings = match (&done.settings, &done.settings_error) {
+        (Some(carried), _) => {
+            let outcome = match carried.status {
+                preference_restore::Status::Applied => "applied",
+                preference_restore::Status::NoChanges => "nothing written",
+                preference_restore::Status::RolledBack => "a write failed and all were put back",
+                preference_restore::Status::RecoveryRequired => {
+                    "a write failed and not all could be put back"
+                }
+            };
+            format!(
+                "{outcome}, {} differed, {} the same, {} to set by hand. {}",
+                carried.changed.len(),
+                carried.same,
+                carried.by_hand.len(),
+                carried.detail
+            )
+        }
+        (None, Some(error)) => format!("not applied. {error}"),
+        (None, None) => "none applied".into(),
+    };
+    let picture = match (&done.desktop_picture_error, done.desktop_picture) {
+        (Some(error), _) => format!("not set. {error}"),
+        (None, true) => "set".into(),
+        (None, false) => "none set".into(),
+    };
+    let registry = match (&done.application_settings, &done.application_settings_note) {
+        (Some(carried), _) => format!(
+            "{} values written, {} kept, {} failed",
+            carried.written, carried.kept, carried.failed
+        ),
+        (None, Some(note)) => format!("not put back. {note}"),
+        (None, None) => "none put back".into(),
+    };
+    format!(
+        "{} files in {} folders, {} bytes, {} already here and kept, {} not restored. \
+         Windows settings: {} Desktop picture: {picture}. Application settings: {registry}. \
+         Applications to install again: {}.",
+        report.files,
+        report.directories,
+        report.bytes,
+        report.kept,
+        report.skipped,
+        // The detail may be empty, and may or may not end its own sentence.
+        format_args!("{}.", settings.trim_end().trim_end_matches('.')),
+        done.reinstall.len()
+    )
+}
+
+/// How a job ended, as the log says it.
+fn outcome(result: &Result<Finished, Stopped>) -> String {
+    match result {
+        Ok(Finished::Backup(done)) => format!("finished. {}", backup_summary(done)),
+        Ok(Finished::Restore(done)) => format!("finished. {}", restore_summary(done)),
+        Err(Stopped::Cancelled) => "stopped by the user.".into(),
+        Err(Stopped::Failed(message)) => format!("did not finish. {message}"),
+    }
+}
+
+/// Starts the log in `folder` and notes which app, on which Windows, is running.
+pub fn open_log(folder: &Path) {
+    // Without a log the app works as before; the status then names none.
+    if log::open(folder).is_err() {
+        return;
+    }
+    #[cfg(windows)]
+    let build = settings::windows_build().map_or_else(|_| "unknown".into(), |n| n.to_string());
+    #[cfg(not(windows))]
+    let build = "none";
+    log::line(&format!(
+        "Migrasoft {} started. Windows build: {build}. Administrator: {}.",
+        env!("CARGO_PKG_VERSION"),
+        yes_no(elevated())
+    ));
+}
+
 /// Marks the one job as running, or refuses if one already is.
 fn claim(first: Status) -> CommandResult<()> {
     let mut status = status();
@@ -212,12 +327,15 @@ fn claim(first: Status) -> CommandResult<()> {
     Ok(())
 }
 
-/// Starts `work` as the one running job.
+/// Starts `work` as the one running job. `what` names it in the log, such as
+/// "Backup to E:\".
 fn start(
+    what: String,
     first: Status,
     work: impl FnOnce() -> Result<Finished, Stopped> + Send + 'static,
 ) -> CommandResult<()> {
     claim(first)?;
+    log::line(&format!("{what}: started."));
     std::thread::spawn(move || {
         // A fault in the job must end the job, not leave it "running" for ever.
         let result =
@@ -233,6 +351,7 @@ fn start(
             Err(Stopped::Failed(_)) if cancelled() => Err(Stopped::Cancelled),
             other => other,
         };
+        log::line(&format!("{what}: {}", outcome(&result)));
         let mut status = status();
         match result {
             Ok(Finished::Backup(done)) => {
@@ -259,7 +378,9 @@ fn start(
 
 #[tauri::command]
 pub fn wizard_status() -> Status {
-    status().clone()
+    let mut status = status().clone();
+    status.log = log::file();
+    status
 }
 
 #[tauri::command]
@@ -764,30 +885,34 @@ pub fn wizard_start_send(
     let address = pc_address(&address)?;
     let code =
         transfer::tidy_code(&code).ok_or("The code is the eight digits shown on the new PC.")?;
-    start(Status::default(), move || {
-        // Connect first: a wrong code is found out in a moment, not after counting.
-        // The new PC waits, for as long as the counting takes, for the backup to start.
-        let outgoing = transfer::connect(address, &code)?;
-        cancel_ends(outgoing.stopper())?;
-        let (snapshot, snapshot_note) = snapshot_for(&mut plan);
-        measure(&mut plan)?;
-        let protection = Protection::Key(outgoing.key());
-        let totals = plan.run(outgoing.sink()?, &protection, &mut report)?;
-        // Checked before the old PC waits to hear that this was everything.
-        let from_snapshot = snapshot_held(snapshot)?;
-        outgoing.finish()?;
-        Ok(Finished::Backup(BackupDone {
-            folder: String::new(),
-            sent_to: Some(address.ip().to_string()),
-            snapshot: from_snapshot,
-            snapshot_note,
-            protected: true,
-            checked: false,
-            roots: root_names(&plan),
-            settings_left_out,
-            totals,
-        }))
-    })
+    start(
+        format!("Backup sent to {}", address.ip()),
+        Status::default(),
+        move || {
+            // Connect first: a wrong code is found out in a moment, not after counting.
+            // The new PC waits, for as long as the counting takes, for the backup to start.
+            let outgoing = transfer::connect(address, &code)?;
+            cancel_ends(outgoing.stopper())?;
+            let (snapshot, snapshot_note) = snapshot_for(&mut plan);
+            measure(&mut plan)?;
+            let protection = Protection::Key(outgoing.key());
+            let totals = plan.run(outgoing.sink()?, &protection, &mut report)?;
+            // Checked before the old PC waits to hear that this was everything.
+            let from_snapshot = snapshot_held(snapshot)?;
+            outgoing.finish()?;
+            Ok(Finished::Backup(BackupDone {
+                folder: String::new(),
+                sent_to: Some(address.ip().to_string()),
+                snapshot: from_snapshot,
+                snapshot_note,
+                protected: true,
+                checked: false,
+                roots: root_names(&plan),
+                settings_left_out,
+                totals,
+            }))
+        },
+    )
 }
 
 #[tauri::command]
@@ -820,36 +945,41 @@ pub fn wizard_start_backup(request: BackupRequest) -> CommandResult<()> {
             "Use a password of at least {MIN_PASSWORD} characters."
         ));
     }
-    start(Status::default(), move || {
-        let protection = match &password {
-            Some(password) => Protection::Password(password.as_bytes()),
-            None => Protection::None,
-        };
-        let (snapshot, snapshot_note) = snapshot_for(&mut plan);
-        // Count first: it gives the progress its total, and a backup that will not
-        // fit is refused before anything is written.
-        measure(&mut plan)?;
-        if let Some(free) = free_space(&destination) {
-            job::check_room(plan.expected, free)?;
-        }
-        let (folder, totals) = plan.run_to_folder(&destination, &name, &protection, &mut report)?;
-        let from_snapshot = snapshot_held(snapshot).inspect_err(|_| {
-            // A backup with files missing must not look like a whole one.
-            let _ = job::remove_parts(&folder);
-        })?;
-        let checked = read_back(&folder, password_bytes(&password), &totals)?;
-        Ok(Finished::Backup(BackupDone {
-            folder: folder.display().to_string(),
-            sent_to: None,
-            snapshot: from_snapshot,
-            snapshot_note,
-            protected: password.is_some(),
-            checked,
-            roots: root_names(&plan),
-            settings_left_out,
-            totals,
-        }))
-    })
+    start(
+        format!("Backup to {}", destination.display()),
+        Status::default(),
+        move || {
+            let protection = match &password {
+                Some(password) => Protection::Password(password.as_bytes()),
+                None => Protection::None,
+            };
+            let (snapshot, snapshot_note) = snapshot_for(&mut plan);
+            // Count first: it gives the progress its total, and a backup that will not
+            // fit is refused before anything is written.
+            measure(&mut plan)?;
+            if let Some(free) = free_space(&destination) {
+                job::check_room(plan.expected, free)?;
+            }
+            let (folder, totals) =
+                plan.run_to_folder(&destination, &name, &protection, &mut report)?;
+            let from_snapshot = snapshot_held(snapshot).inspect_err(|_| {
+                // A backup with files missing must not look like a whole one.
+                let _ = job::remove_parts(&folder);
+            })?;
+            let checked = read_back(&folder, password_bytes(&password), &totals)?;
+            Ok(Finished::Backup(BackupDone {
+                folder: folder.display().to_string(),
+                sent_to: None,
+                snapshot: from_snapshot,
+                snapshot_note,
+                protected: password.is_some(),
+                checked,
+                roots: root_names(&plan),
+                settings_left_out,
+                totals,
+            }))
+        },
+    )
 }
 
 /// Reads a backup that has just been written back from its drive. Returns true
@@ -1237,30 +1367,35 @@ fn restore_from<S: backup::Source>(
         application_settings_note,
         desktop_picture: matches!(picture, Some(Ok(()))),
         desktop_picture_error: picture.and_then(Result::err).map(|e| e.to_string()),
-        report_file: None,
     })
 }
 
-const REPORT_NAME: &str = "Migrasoft restore report";
+const BACKUP_REPORT: &str = "Migrasoft backup report";
+const RESTORE_REPORT: &str = "Migrasoft restore report";
 
 /// One report is saved at a time, so that two askers cannot each write one.
 static SAVING: Mutex<()> = Mutex::new(());
 
-/// Saves the finished restore's report, worded by the interface, as a text
-/// file in `folder` and returns the file. Asked again about the same restore,
-/// it returns the same file and writes nothing.
+/// Saves the finished backup's or restore's report, worded by the interface,
+/// as a text file in `folder` and returns the file. Asked again about the same
+/// job, it returns the same file and writes nothing.
 fn save_report(folder: &Path, report: &str) -> CommandResult<String> {
     use std::io::Write;
     let _one_at_a_time = locked(&SAVING);
     // The status is only looked at and noted in, never held while the file is
     // written: a desktop on a slow drive must not stop the window from asking
     // how the job is doing.
-    let saved = {
+    let (name, saved) = {
         let status = status();
-        match &status.restore {
-            Some(done) if status.state == State::Done => done.report_file.clone(),
-            _ => return Err("No restore has finished, so there is nothing to save.".into()),
+        if status.state != State::Done {
+            return Err("No backup or restore has finished, so there is nothing to save.".into());
         }
+        let name = if status.restoring {
+            RESTORE_REPORT
+        } else {
+            BACKUP_REPORT
+        };
+        (name, status.report_file.clone())
     };
     if let Some(saved) = saved {
         return Ok(saved);
@@ -1269,13 +1404,13 @@ fn save_report(folder: &Path, report: &str) -> CommandResult<String> {
     let report = report.replace("\r\n", "\n").replace('\n', "\r\n");
     for n in 1..100 {
         let name = if n == 1 {
-            format!("{REPORT_NAME}.txt")
+            format!("{name}.txt")
         } else {
-            format!("{REPORT_NAME} ({n}).txt")
+            format!("{name} ({n}).txt")
         };
         let path = folder.join(name);
-        // Never over a file that is already there: an earlier restore's report
-        // is as much worth keeping as this one.
+        // Never over a file that is already there: an earlier report is as much
+        // worth keeping as this one.
         let mut file = match fs::File::options().write(true).create_new(true).open(&path) {
             Ok(file) => file,
             Err(error) if error.kind() == std::io::ErrorKind::AlreadyExists => continue,
@@ -1287,18 +1422,20 @@ fn save_report(folder: &Path, report: &str) -> CommandResult<String> {
             return Err(text(error));
         }
         let saved = path.display().to_string();
-        if let Some(done) = status().restore.as_mut() {
-            done.report_file = Some(saved.clone());
+        let mut status = status();
+        // Not noted against a job that started while the file was written.
+        if status.state == State::Done {
+            status.report_file = Some(saved.clone());
         }
         return Ok(saved);
     }
     Err(format!(
-        "There are too many restore reports in {}.",
+        "There are too many reports named {name} in {}.",
         folder.display()
     ))
 }
 
-/// Saves the finished restore's report to the signed-in user's desktop.
+/// Saves the finished backup's or restore's report to the signed-in user's desktop.
 #[tauri::command]
 pub async fn wizard_save_report(app: tauri::AppHandle, report: String) -> CommandResult<String> {
     use tauri::Manager;
@@ -1348,18 +1485,22 @@ fn start_restore(request: RestoreRequest) -> CommandResult<()> {
         restoring: true,
         ..Status::default()
     };
-    start(first, move || {
-        let mut reader = job::open_folder(&folder, password_bytes(&password))?;
-        status().total_bytes = reader.begin().expected.bytes;
-        let done = restore_from(
-            &mut reader,
-            Vec::new(),
-            &targets,
-            IfThere::new(request.replace_existing, request.replace_application_data),
-            request.settings,
-        )?;
-        Ok(Finished::Restore(Box::new(done)))
-    })
+    start(
+        format!("Restore from {}", folder.display()),
+        first,
+        move || {
+            let mut reader = job::open_folder(&folder, password_bytes(&password))?;
+            status().total_bytes = reader.begin().expected.bytes;
+            let done = restore_from(
+                &mut reader,
+                Vec::new(),
+                &targets,
+                IfThere::new(request.replace_existing, request.replace_application_data),
+                request.settings,
+            )?;
+            Ok(Finished::Restore(Box::new(done)))
+        },
+    )
 }
 
 /// What the user chose to do with an arriving backup.
@@ -1448,7 +1589,7 @@ fn start_receive(listener: transfer::Listener) -> CommandResult<()> {
         }),
         ..Status::default()
     };
-    start(first, move || {
+    start("Restore from another PC".into(), first, move || {
         // Cleared here, once this is the running job, so that a start that is
         // refused cannot disturb a transfer that is already waiting.
         *locked(&ARRIVING) = None;
@@ -1717,15 +1858,41 @@ mod tests {
         assert!(folder.starts_with(drive.path()));
         assert!(folder.join(FIRST_PART).is_file());
 
+        // The log says what the backup made, on one line and without its password.
+        let line = outcome(&Ok(Finished::Backup(done.clone())));
+        assert!(
+            line.starts_with("finished. 2 files in 2 folders, 200017 bytes, 0 skipped. Saved to "),
+            "{line}"
+        );
+        assert!(
+            line.contains(". Encrypted: yes. Read back and found whole: yes. Snapshot: no. "),
+            "{line}"
+        );
+        assert!(!line.contains("correct horse") && !line.contains('\n'));
+
+        // The backup's report is saved under its own name, once.
+        let old_desktop = tempfile::tempdir().unwrap();
+        let saved = save_report(old_desktop.path(), "Carried: 2 files").unwrap();
+        assert_eq!(
+            Path::new(&saved),
+            old_desktop.path().join("Migrasoft backup report.txt")
+        );
+        assert_eq!(save_report(old_desktop.path(), "again").unwrap(), saved);
+        assert_eq!(fs::read(&saved).unwrap(), b"Carried: 2 files");
+
         // The backup is found by name and says it is protected.
         let found = backups_in(drive.path());
         assert_eq!(found.len(), 1);
         assert!(found[0].protected && found[0].folder == done.folder);
 
-        // A second backup on the same day gets its own name.
+        // A second backup on the same day gets its own name, and its own report.
         wizard_start_backup(request(drive.path(), "correct horse")).unwrap();
         let second = finished().backup.unwrap();
         assert_ne!(second.folder, done.folder);
+        assert_eq!(
+            Path::new(&save_report(old_desktop.path(), "the second").unwrap()),
+            old_desktop.path().join("Migrasoft backup report (2).txt")
+        );
 
         let open = |password: Option<&str>| {
             tauri::async_runtime::block_on(wizard_open_backup(
@@ -1779,6 +1946,14 @@ mod tests {
             vec![7u8; 200_000]
         );
 
+        let line = outcome(&Ok(Finished::Restore(Box::new(result.clone()))));
+        assert_eq!(
+            line,
+            "finished. 2 files in 2 folders, 200017 bytes, 0 already here and kept, 0 not restored. \
+             Windows settings: none applied. Desktop picture: none set. \
+             Application settings: none put back. Applications to install again: 0."
+        );
+
         // The restore's report is saved once, beside an earlier one and not over it.
         let desktop = tempfile::tempdir().unwrap();
         let earlier = desktop.path().join("Migrasoft restore report.txt");
@@ -1800,10 +1975,10 @@ mod tests {
         );
         assert_eq!(fs::read_dir(desktop.path()).unwrap().count(), 2);
         // A folder that is not there is an error the user is told, not a silent loss.
-        super::status().restore.as_mut().unwrap().report_file = None;
+        super::status().report_file = None;
         assert!(save_report(&desktop.path().join("missing"), "report").is_err());
 
-        // With no finished restore there is nothing to save.
+        // With no finished job there is nothing to save.
         *super::status() = Status::default();
         assert!(save_report(desktop.path(), "report").is_err());
         assert_eq!(fs::read_dir(desktop.path()).unwrap().count(), 2);
@@ -2088,16 +2263,33 @@ mod tests {
     }
 
     #[test]
+    fn the_log_says_how_a_job_that_did_not_finish_ended() {
+        assert_eq!(outcome(&Err(Stopped::Cancelled)), "stopped by the user.");
+        assert_eq!(
+            outcome(&Err(Stopped::Failed(
+                "There is not enough space on the disk.".into()
+            ))),
+            "did not finish. There is not enough space on the disk."
+        );
+    }
+
+    #[test]
     fn a_job_that_faults_ends_as_failed_and_the_next_one_can_start() {
         let _turn = ONE_JOB
             .lock()
             .unwrap_or_else(|poisoned| poisoned.into_inner());
-        start(Status::default(), || panic!("a fault inside the job")).unwrap();
+        start("A test".into(), Status::default(), || {
+            panic!("a fault inside the job")
+        })
+        .unwrap();
         let status = finished();
         assert_eq!(status.state, State::Failed);
         assert!(status.message.contains("fault"), "{}", status.message);
         // Not stuck: another job is accepted.
-        start(Status::default(), || Err(Stopped::Cancelled)).unwrap();
+        start("A test".into(), Status::default(), || {
+            Err(Stopped::Cancelled)
+        })
+        .unwrap();
         assert_eq!(finished().state, State::Cancelled);
     }
 }

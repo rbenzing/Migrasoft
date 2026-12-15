@@ -33,4 +33,4 @@ Whichever is chosen, both the program and the installer are signed, and the rele
 
 ## Recommendation
 
-**Stay unsigned while this is a pre-release, and sign before the label is dropped.** A pre-release that says "use test data only" is not where the warning does harm. A release that asks people to trust it with their only copy of a profile should not also ask them to click through a security warning. Look up options B to D when the [readiness review](../prr.md#what-must-be-true-to-drop-pre-release) is otherwise satisfied, and decide then with current prices and rules.
+**Stay unsigned while the releases are candidates, and sign before 1.0.0.** A release candidate, marked as a pre-release, is not where the warning does harm. A release that asks people to trust it with their only copy of a profile should not also ask them to click through a security warning. Look up options B to D when the [readiness review](../prr.md#what-must-be-true-to-drop-pre-release) is otherwise satisfied, and decide then with current prices and rules.
