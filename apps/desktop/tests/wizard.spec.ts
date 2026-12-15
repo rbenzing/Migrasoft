@@ -512,7 +512,7 @@ test('a backup that may not fit on the drive it goes to is said, and the restore
   await page.getByRole('button', { name: 'Restore to this PC' }).click();
   await page.getByRole('textbox', { name: 'Password' }).fill('correct horse');
   await page.getByRole('button', { name: 'Open backup' }).click();
-  const warning = page.getByText('This backup holds 57.3 GB and drive C: has 18.6 GB free.');
+  const warning = page.getByText('This backup holds 57.3 GB in all. Drive C: has 18.6 GB free.');
   await expect(warning).toBeVisible();
   await expect(page.getByRole('button', { name: 'Start restore' })).toBeEnabled();
   // With the profile left out, nothing goes to drive C: and nothing needs saying.
@@ -527,6 +527,40 @@ test('a backup that fits is put back without a warning about room', async ({ pag
   await page.getByRole('button', { name: 'Open backup' }).click();
   await expect(page.getByRole('heading', { name: 'What should be put back?' })).toBeVisible();
   await expect(page.getByText(/This backup holds/)).toHaveCount(0);
+});
+
+test('settings saved by another version are said to be there and not applied', async ({ page }) => {
+  await openWithMockIpc(page, { settingsFromAnotherVersion: true });
+  await page.getByRole('button', { name: 'Restore to this PC' }).click();
+  await page.getByRole('textbox', { name: 'Password' }).fill('correct horse');
+  await page.getByRole('button', { name: 'Open backup' }).click();
+  await expect(page.getByText(
+    'The Windows settings in this backup cannot be applied: they were saved by another version of Migrasoft.',
+  )).toBeVisible();
+  await expect(page.getByRole('checkbox', { name: /Apply Windows settings/ })).toHaveCount(0);
+  await expect(page.getByText('No Windows settings.')).toHaveCount(0);
+});
+
+test('each place to put something back has a name of its own', async ({ page }) => {
+  await openWithMockIpc(page);
+  await page.getByRole('button', { name: 'Restore to this PC' }).click();
+  await page.getByRole('textbox', { name: 'Password' }).fill('correct horse');
+  await page.getByRole('button', { name: 'Open backup' }).click();
+  await expect(page.getByRole('combobox', { name: 'Put into Ann' })).toBeVisible();
+  await expect(page.getByRole('textbox', { name: 'Put into Projects' })).toHaveValue('D:\\Projects');
+});
+
+test('a backup made without an application\'s registry settings says which', async ({ page }) => {
+  await openWithMockIpc(page, { registryLeftOut: true });
+  await toDestination(page);
+  await page.getByRole('radio', { name: /SANDISK/ }).check();
+  await page.getByLabel('Password', { exact: true }).fill('correct horse');
+  await page.getByLabel('Password again').fill('correct horse');
+  await page.getByRole('button', { name: 'Start backup' }).click();
+  await expect(page.getByRole('heading', { name: 'The backup is complete' })).toBeVisible();
+  await expect(page.getByText(
+    'Not in the backup: the registry settings in SimonTatham\\PuTTY could not be read when it was made.',
+  )).toBeVisible();
 });
 
 test.describe('the Windows folder picker', () => {
@@ -591,11 +625,11 @@ test.describe('the report of a restore', () => {
       'Restored: 48,100 files, 57.2 GB',
       'Left as they were: 111 files already on this PC',
       'Windows settings: 1 setting changed. Some take effect after you sign out.',
-      'Application settings: Registry settings of 1 application put back. 3 values already here were kept.',
+      'Application settings: 42 registry values put back. 3 values already here were kept.',
       '',
       'Applications to install again',
-      '- Slack 4.41 (its data is in place)',
-      '- Contoso Accounting 9.2 (no data was carried)',
+      '- Slack 4.41 (data in the backup)',
+      '- Contoso Accounting 9.2 (no data in the backup)',
       '',
       'Settings to set by hand',
       '- Start layout (old PC: 2)',
@@ -620,10 +654,29 @@ test.describe('the report of a restore', () => {
     expect(report).toContain('Application settings: Registry settings not put back.');
   });
 
+  test('says what was written, not what the backup held, when values were kept or failed', async ({ page }) => {
+    await openWithMockIpc(page, { registryAllKept: true });
+    await restore(page);
+    await expect(page.getByText(
+      'No registry value was put back. 45 values already here were kept. 2 values could not be written.',
+    )).toBeVisible();
+  });
+
+  test('lists the settings to check when applying them stopped part-way', async ({ page }) => {
+    await openWithMockIpc(page, { settingsStopped: true });
+    await restore(page);
+    await expect(page.getByText(/Stopped part-way: some settings may have changed and others not\./)).toBeVisible();
+    const toCheck = page.getByRole('group').filter({ hasText: '2 settings to check' });
+    await expect(toCheck.getByText('Short date format')).toBeVisible();
+    await expect(toCheck.getByText('This PC had: M/d/yyyy · Old PC: dd/MM/yyyy')).toBeVisible();
+    const report: string = (await lastCall(page, 'wizard_save_report')).report;
+    expect(report).toContain('Settings to check\n- Light app theme (this PC had: 1, old PC: 0)\n- Short date format (this PC had: M/d/yyyy, old PC: dd/MM/yyyy)');
+  });
+
   test('that cannot be saved says so and why', async ({ page }) => {
     await openWithMockIpc(page, { reportNotSaved: true });
     await restore(page);
-    await expect(page.getByText('Could not be saved. Access is denied.')).toBeVisible();
+    await expect(page.getByRole('alert')).toHaveText('This report could not be saved on your desktop. Access is denied.');
   });
 });
 

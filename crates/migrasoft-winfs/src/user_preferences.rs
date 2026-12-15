@@ -158,21 +158,47 @@ pub fn set_desktop_picture(file: &Path) -> io::Result<()> {
     Ok(())
 }
 
+/// A kind of setting whose change running programs are told about.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Changed {
+    /// The region's formats.
+    Region,
+    /// The taskbar's options.
+    Taskbar,
+}
+
+const fn wide<const N: usize>(text: &[u8; N]) -> [u16; N] {
+    let mut units = [0u16; N];
+    let mut index = 0;
+    while index < N {
+        units[index] = text[index] as u16;
+        index += 1;
+    }
+    units
+}
+// The names Windows itself sends, each ended by a zero. They live as long as
+// the program does, so a window that answers late still reads a valid name.
+static INTL: [u16; 5] = wide(b"intl\0");
+static TRAY_SETTINGS: [u16; 13] = wide(b"TraySettings\0");
+
 /// Tells the programs that are running that the user's settings of one kind
-/// have changed, as the Settings app does: "intl" for the region formats.
-/// A program that does not answer within a second is passed over.
-pub fn announce(kind: &str) {
-    let kind: Vec<u16> = kind.encode_utf16().chain(std::iter::once(0)).collect();
+/// have changed, as the Settings app does. A program that does not answer
+/// within a second is passed over, and nothing is done if the telling fails:
+/// the settings are in place either way and are read at the next sign-in.
+pub fn announce(kind: Changed) {
+    let name: &'static [u16] = match kind {
+        Changed::Region => &INTL,
+        Changed::Taskbar => &TRAY_SETTINGS,
+    };
     // SAFETY: WM_SETTINGCHANGE (0x001A) to every top-level window (0xFFFF),
-    // with a zero-terminated UTF-16 string that outlives the call. The call
-    // waits for each window, so the string is not used after it returns.
+    // with a zero-terminated UTF-16 string that is never freed.
     // SMTO_ABORTIFHUNG (0x0002) skips a window that does not respond.
     unsafe {
         SendMessageTimeoutW(
             0xFFFF,
             0x001A,
             0,
-            kind.as_ptr(),
+            name.as_ptr(),
             0x0002,
             1000,
             std::ptr::null_mut(),

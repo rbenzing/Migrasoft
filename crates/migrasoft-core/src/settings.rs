@@ -18,8 +18,8 @@ pub enum Encoding {
     DecimalString,
     Dword,
     System,
-    /// Free text in the registry, such as a date format. `max` is its longest
-    /// length in characters.
+    /// Text in the registry, such as a date format. `min` and `max` are its
+    /// shortest and longest length in characters.
     Text,
 }
 /// What a setting holds: a number for most, text for the region formats.
@@ -48,11 +48,14 @@ const DESKTOP: &str = r"Control Panel\Desktop";
 const REGION: &str = r"Control Panel\International";
 /// Windows allows a format 79 characters.
 const MAX_TEXT: u32 = 79;
+/// A setting can be absent from a backup's document because it has been added
+/// since. A document of this schema is read as the current one: see [`Snapshot::current`].
+const REGION_AS_TEXT_SCHEMA: u32 = 4;
 /// The theme, mouse, keyboard and first File Explorer settings head the list
 /// and are all applied on the new PC.
 const FIRST_APPLIED: usize = 9;
 /// Changes when the list of settings does, so a backup made with another list is refused.
-pub const CURRENT_SCHEMA: u32 = 4;
+pub const CURRENT_SCHEMA: u32 = 5;
 const fn system(id: &'static str, label: &'static str, max: u32) -> Rule {
     Rule {
         id,
@@ -93,16 +96,41 @@ const fn desktop(id: &'static str, label: &'static str, value: &'static str, max
         encoding: Encoding::DecimalString,
     }
 }
-/// One of the formats on the Region page of Settings.
-const fn region(id: &'static str, label: &'static str, value: &'static str) -> Rule {
+/// One of the formats on the Region page of Settings that is text, between
+/// `min` and `max` characters long.
+const fn region(
+    id: &'static str,
+    label: &'static str,
+    value: &'static str,
+    min: u32,
+    max: u32,
+) -> Rule {
+    Rule {
+        id,
+        label,
+        key: REGION,
+        value,
+        min,
+        max,
+        encoding: Encoding::Text,
+    }
+}
+/// One of the formats on the Region page that is a choice, which Windows
+/// keeps as a number in text, from 0 to `max`.
+const fn region_choice(
+    id: &'static str,
+    label: &'static str,
+    value: &'static str,
+    max: u32,
+) -> Rule {
     Rule {
         id,
         label,
         key: REGION,
         value,
         min: 0,
-        max: MAX_TEXT,
-        encoding: Encoding::Text,
+        max,
+        encoding: Encoding::DecimalString,
     }
 }
 pub const RULES: &[Rule] = &[
@@ -408,66 +436,119 @@ pub const RULES: &[Rule] = &[
         "TileWallpaper",
         1,
     ),
-    region("region.short_date", "Short date format", "sShortDate"),
-    region("region.long_date", "Long date format", "sLongDate"),
-    region("region.short_time", "Short time format", "sShortTime"),
-    region("region.long_time", "Long time format", "sTimeFormat"),
-    region("region.year_month", "Year and month format", "sYearMonth"),
-    region("region.am", "AM symbol", "s1159"),
-    region("region.pm", "PM symbol", "s2359"),
-    region("region.date_separator", "Date separator", "sDate"),
-    region("region.time_separator", "Time separator", "sTime"),
-    region("region.date_order", "Date order", "iDate"),
-    region("region.clock", "12 or 24 hour clock", "iTime"),
-    region("region.hour_zero", "Leading zero in hours", "iTLZero"),
     region(
+        "region.short_date",
+        "Short date format",
+        "sShortDate",
+        1,
+        MAX_TEXT,
+    ),
+    region(
+        "region.long_date",
+        "Long date format",
+        "sLongDate",
+        1,
+        MAX_TEXT,
+    ),
+    region(
+        "region.short_time",
+        "Short time format",
+        "sShortTime",
+        1,
+        MAX_TEXT,
+    ),
+    region(
+        "region.long_time",
+        "Long time format",
+        "sTimeFormat",
+        1,
+        MAX_TEXT,
+    ),
+    region(
+        "region.year_month",
+        "Year and month format",
+        "sYearMonth",
+        1,
+        MAX_TEXT,
+    ),
+    region("region.am", "AM symbol", "s1159", 0, 14),
+    region("region.pm", "PM symbol", "s2359", 0, 14),
+    region("region.date_separator", "Date separator", "sDate", 1, 3),
+    region("region.time_separator", "Time separator", "sTime", 1, 3),
+    region_choice("region.date_order", "Date order", "iDate", 2),
+    region_choice("region.clock", "12 or 24 hour clock", "iTime", 1),
+    region_choice("region.hour_zero", "Leading zero in hours", "iTLZero", 1),
+    region_choice(
         "region.first_day",
         "First day of the week",
         "iFirstDayOfWeek",
+        6,
     ),
-    region("region.decimal", "Decimal symbol", "sDecimal"),
-    region("region.thousands", "Digit grouping symbol", "sThousand"),
-    region("region.grouping", "Digit grouping", "sGrouping"),
-    region("region.digits", "Digits after the decimal", "iDigits"),
-    region("region.leading_zero", "Leading zero", "iLZero"),
+    region("region.decimal", "Decimal symbol", "sDecimal", 1, 3),
     region(
+        "region.thousands",
+        "Digit grouping symbol",
+        "sThousand",
+        0,
+        3,
+    ),
+    region("region.grouping", "Digit grouping", "sGrouping", 1, 9),
+    region_choice("region.digits", "Digits after the decimal", "iDigits", 9),
+    region_choice("region.leading_zero", "Leading zero", "iLZero", 1),
+    region_choice(
         "region.negative_number",
         "Negative number format",
         "iNegNumber",
+        4,
     ),
-    region("region.negative_sign", "Negative sign", "sNegativeSign"),
-    region("region.list", "List separator", "sList"),
-    region("region.measure", "Measurement system", "iMeasure"),
-    region("region.currency", "Currency symbol", "sCurrency"),
+    region(
+        "region.negative_sign",
+        "Negative sign",
+        "sNegativeSign",
+        1,
+        4,
+    ),
+    region("region.list", "List separator", "sList", 1, 3),
+    region_choice("region.measure", "Measurement system", "iMeasure", 1),
+    region("region.currency", "Currency symbol", "sCurrency", 1, 12),
     region(
         "region.currency_decimal",
         "Currency decimal symbol",
         "sMonDecimalSep",
+        1,
+        3,
     ),
     region(
         "region.currency_thousands",
         "Currency grouping symbol",
         "sMonThousandSep",
+        0,
+        3,
     ),
     region(
         "region.currency_grouping",
         "Currency digit grouping",
         "sMonGrouping",
+        1,
+        9,
     ),
-    region(
+    region_choice(
         "region.currency_digits",
         "Currency digits after the decimal",
         "iCurrDigits",
+        9,
     ),
-    region(
+    region_choice(
         "region.currency_positive",
         "Positive currency format",
         "iCurrency",
+        3,
     ),
-    region(
+    region_choice(
         "region.currency_negative",
         "Negative currency format",
         "iNegCurr",
+        15,
     ),
 ];
 #[derive(Debug, Clone, Copy, Serialize, Deserialize, PartialEq, Eq)]
@@ -491,7 +572,7 @@ fn invalid(s: &str) -> io::Error {
 /// listed for the user to set by hand.
 pub fn writable(rule: &Rule) -> bool {
     rule.encoding == Encoding::System
-        || rule.encoding == Encoding::Text
+        || rule.id.starts_with("region.")
         || RULES[..FIRST_APPLIED].iter().any(|r| r.id == rule.id)
         || matches!(
             rule.id,
@@ -521,7 +602,12 @@ pub fn absent(rule: &Rule) -> Option<u32> {
 pub fn valid_value(rule: &Rule, value: &Value) -> bool {
     match (rule.encoding, value) {
         (Encoding::Text, Value::Text(text)) => {
-            text.encode_utf16().count() <= rule.max as usize && !text.chars().any(char::is_control)
+            let length = text.encode_utf16().count();
+            (rule.min as usize..=rule.max as usize).contains(&length)
+                && !text.chars().any(not_in_a_format)
+                // "3;0": how many digits in each group.
+                && (!rule.id.ends_with("grouping")
+                    || text.chars().all(|c| c.is_ascii_digit() || c == ';'))
         }
         (Encoding::Text, Value::Number(_)) | (_, Value::Text(_)) => false,
         (_, Value::Number(number)) => {
@@ -529,6 +615,17 @@ pub fn valid_value(rule: &Rule, value: &Value) -> bool {
                 && (rule.id != "mouse.wheel_lines" || *number <= 100 || *number == u32::MAX)
         }
     }
+}
+
+/// True for a character that no format needs and that can make text read as
+/// something it is not: control characters, line breaks, characters that
+/// reverse the direction of what follows, and ones that take no room. The
+/// marks that right-to-left languages put in their formats are allowed.
+fn not_in_a_format(c: char) -> bool {
+    c.is_control()
+        || matches!(c,
+            '\u{200B}' | '\u{2028}' | '\u{2029}' | '\u{FEFF}'
+            | '\u{202A}'..='\u{202E}' | '\u{2066}'..='\u{2069}')
 }
 
 fn utf16_bytes(text: &str) -> Vec<u8> {
@@ -551,12 +648,35 @@ pub fn encode(rule: &Rule, value: &Value) -> Option<Vec<u8>> {
     }
 }
 impl Snapshot {
+    /// This snapshot as one of the current schema, if it was made with the one
+    /// before, which kept the region's choices as text: "1" becomes 1. It is
+    /// still to be checked by [`Snapshot::validate`].
+    pub fn current(mut self) -> Self {
+        if self.schema != REGION_AS_TEXT_SCHEMA {
+            return self;
+        }
+        for rule in RULES {
+            if rule.encoding != Encoding::DecimalString {
+                continue;
+            }
+            if let Some(Value::Text(text)) = self.values.get(rule.id)
+                && let Ok(number) = text.parse::<u32>()
+                && text.bytes().all(|b| b.is_ascii_digit())
+            {
+                self.values.insert(rule.id.into(), Value::Number(number));
+            }
+        }
+        self.schema = CURRENT_SCHEMA;
+        self
+    }
     pub fn validate(&self) -> io::Result<()> {
         if self.schema != CURRENT_SCHEMA {
-            return Err(invalid("unsupported settings schema"));
+            return Err(invalid("they were saved by another version of Migrasoft"));
         }
         if self.values.len() + self.omitted.len() != RULES.len() {
-            return Err(invalid("unsupported or incomplete settings snapshot"));
+            return Err(invalid(
+                "the list of settings is not the one this version reads",
+            ));
         }
         for rule in RULES {
             match (self.values.get(rule.id), self.omitted.get(rule.id)) {
@@ -564,7 +684,7 @@ impl Snapshot {
                 (None, Some(_)) => {}
                 _ => {
                     return Err(invalid(
-                        "invalid preference value or duplicate classification",
+                        "a setting holds a value that Windows would not hold there",
                     ));
                 }
             }
@@ -611,16 +731,27 @@ pub fn decode(rule: &Rule, kind: Encoding, bytes: &[u8]) -> Option<Value> {
     };
     valid_value(rule, &value).then_some(value)
 }
-/// How a registry value of Windows' type `kind` is read for `rule`.
+/// The value that a registry value of Windows' type `kind` holds for `rule`,
+/// or nothing if it is not one this app reads. A number has to be stored
+/// exactly as this app would write it ("10", not "010"), so that what is read
+/// can be put back as it was; text may lack the zero that ends it. The code
+/// that lists a PC's settings and the code that writes them both read this way,
+/// so a setting that is listed is one that can be written.
 #[cfg(windows)]
-pub(crate) fn encoding_of(rule: &Rule, kind: &winreg::enums::RegType) -> Option<Encoding> {
+pub(crate) fn stored_value(
+    rule: &Rule,
+    kind: &winreg::enums::RegType,
+    bytes: &[u8],
+) -> Option<Value> {
     use winreg::enums::*;
-    match kind {
-        REG_DWORD => Some(Encoding::Dword),
-        REG_SZ if rule.encoding == Encoding::Text => Some(Encoding::Text),
-        REG_SZ => Some(Encoding::DecimalString),
-        _ => None,
-    }
+    let encoding = match kind {
+        REG_DWORD => Encoding::Dword,
+        REG_SZ if rule.encoding == Encoding::Text => Encoding::Text,
+        REG_SZ => Encoding::DecimalString,
+        _ => return None,
+    };
+    let value = decode(rule, encoding, bytes)?;
+    (encoding == Encoding::Text || encode(rule, &value).as_deref() == Some(bytes)).then_some(value)
 }
 #[cfg(windows)]
 pub(crate) fn windows_build() -> io::Result<u32> {
@@ -666,9 +797,7 @@ pub fn capture() -> io::Result<Snapshot> {
             .map(|k| k.get_raw_value(rule.value))
         {
             Ok(Ok(v)) => {
-                let value =
-                    encoding_of(rule, &v.vtype).and_then(|kind| decode(rule, kind, &v.bytes));
-                if let Some(value) = value {
+                if let Some(value) = stored_value(rule, &v.vtype, &v.bytes) {
                     snapshot.values.insert(rule.id.into(), value);
                     continue;
                 }
@@ -758,7 +887,7 @@ mod tests {
     fn rejects_unknown_serialized_fields() {
         assert!(
             serde_json::from_str::<Snapshot>(
-                r#"{"schema":4,"values":{},"omitted":{},"registry_path":"evil"}"#
+                r#"{"schema":5,"values":{},"omitted":{},"registry_path":"evil"}"#
             )
             .is_err()
         );
@@ -784,7 +913,8 @@ mod tests {
             assert!(ids.insert(rule.id));
             // The smallest and largest values a rule allows, and one past the largest.
             let (least, most, beyond): (Value, Value, Value) = if rule.encoding == Encoding::Text {
-                let text = |length: u32| Value::Text("d".repeat(length as usize));
+                // A digit is allowed in every kind of text there is.
+                let text = |length: u32| Value::Text("3".repeat(length as usize));
                 (text(rule.min), text(rule.max), text(rule.max + 1))
             } else {
                 (
@@ -821,7 +951,13 @@ mod tests {
         let date = Some(Value::from("d/M/yyyy"));
         assert_eq!(decode(rule, Encoding::Text, &bytes("d/M/yyyy\0")), date);
         assert_eq!(decode(rule, Encoding::Text, &bytes("d/M/yyyy")), date);
-        assert_eq!(decode(rule, Encoding::Text, &bytes("\0")), Some("".into()));
+        // A date format cannot be empty; the symbol for the morning can.
+        assert_eq!(decode(rule, Encoding::Text, &bytes("\0")), None);
+        let morning = RULES.iter().find(|r| r.id == "region.am").unwrap();
+        assert_eq!(
+            decode(morning, Encoding::Text, &bytes("\0")),
+            Some("".into())
+        );
         assert_eq!(decode(rule, Encoding::Text, &bytes("d/M\0yyyy\0")), None);
         assert_eq!(decode(rule, Encoding::Text, &bytes("d\n")), None);
         assert_eq!(
@@ -833,6 +969,66 @@ mod tests {
         assert!(!valid_value(rule, &7.into()));
         assert!(!valid_value(&RULES[0], &"1".into()));
         assert!(encode(&RULES[0], &"1".into()).is_none());
+    }
+    #[test]
+    fn text_from_a_backup_has_to_be_what_windows_would_hold_there() {
+        let rule = |id: &str| RULES.iter().find(|r| r.id == id).unwrap();
+        let allows = |id: &str, text: &str| valid_value(rule(id), &text.into());
+        // Separators are one to three characters, and never nothing.
+        assert!(allows("region.decimal", ",") && allows("region.decimal", "٫"));
+        assert!(!allows("region.decimal", "") && !allows("region.decimal", "...."));
+        assert!(
+            allows("region.thousands", ""),
+            "no grouping symbol is a choice"
+        );
+        // Grouping is digits and semicolons.
+        assert!(allows("region.grouping", "3;2;0") && !allows("region.grouping", "3,0"));
+        // Formats: quoted words are allowed, tricks with direction and line breaks are not.
+        assert!(allows("region.long_date", "dddd, d 'de' MMMM 'de' yyyy"));
+        assert!(
+            allows("region.short_date", "dd\u{200F}/MM\u{200F}/yyyy"),
+            "a right-to-left mark"
+        );
+        for trick in [
+            "d\u{202E}yyyy",
+            "d\u{2028}M",
+            "d\u{200B}M",
+            "d\u{2066}M",
+            "d\tM",
+            "",
+        ] {
+            assert!(!allows("region.short_date", trick), "{trick:?}");
+        }
+        assert!(!allows("region.short_date", &"d".repeat(80)));
+        // A choice is a number in its range, never text.
+        let order = rule("region.date_order");
+        assert!(valid_value(order, &2.into()) && !valid_value(order, &3.into()));
+        assert!(!valid_value(order, &"x".into()) && !valid_value(order, &"1".into()));
+    }
+    #[test]
+    fn a_document_from_the_version_before_is_read_as_the_current_one() {
+        let mut before = empty();
+        before.schema = 4;
+        before.omitted.remove("region.date_order");
+        before.values.insert("region.date_order".into(), "1".into());
+        before.omitted.remove("region.short_date");
+        before
+            .values
+            .insert("region.short_date".into(), "d/M/yyyy".into());
+        assert!(before.validate().is_err(), "not as it stands");
+        let now = before.clone().current();
+        now.validate().unwrap();
+        assert_eq!(now.values["region.date_order"], Value::Number(1));
+        assert_eq!(now.values["region.short_date"], "d/M/yyyy".into());
+        // What was not a number then is not made one, and is refused.
+        before.values.insert("region.date_order".into(), "x".into());
+        assert!(before.clone().current().validate().is_err());
+        before.values.insert("region.date_order".into(), "9".into());
+        assert!(before.current().validate().is_err(), "outside the range");
+        // Any other schema is left as it is, to be refused.
+        let mut older = empty();
+        older.schema = 3;
+        assert!(older.current().validate().is_err());
     }
     #[test]
     fn a_setting_a_new_pc_starts_without_has_the_value_windows_acts_on() {

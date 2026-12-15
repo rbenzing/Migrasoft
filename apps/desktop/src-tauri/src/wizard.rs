@@ -65,6 +65,9 @@ pub struct BackupDone {
     checked: bool,
     /// The names of the top-level folders, in the order the skipped items number them.
     roots: Vec<String>,
+    /// Applications' registry keys that were to be carried and are not in the
+    /// backup, because they had gone or could not be read when it was made.
+    settings_left_out: Vec<String>,
     totals: Totals,
 }
 
@@ -390,10 +393,14 @@ pub struct SettingRow {
 pub async fn wizard_settings() -> CommandResult<Vec<SettingRow>> {
     tauri::async_runtime::spawn_blocking(|| {
         let snapshot = settings::capture().map_err(text)?;
-        let picture = desktop_picture::capture().map(|_| SettingRow {
-            label: "Desktop picture".into(),
-            applied: true,
-        });
+        // A picture that cannot be carried is listed for the user to set again.
+        let picture = match desktop_picture::capture() {
+            Ok(None) => None,
+            carried => Some(SettingRow {
+                label: "Desktop picture".into(),
+                applied: carried.is_ok(),
+            }),
+        };
         Ok(settings::RULES
             .iter()
             .filter(|rule| snapshot.values.contains_key(rule.id))
@@ -480,7 +487,9 @@ fn free_name(destination: &Path, created: u64) -> CommandResult<String> {
         .ok_or_else(|| "There are too many backups from today on this drive.".into())
 }
 
-fn plan(request: &BackupRequest, created: u64) -> CommandResult<Plan> {
+/// What to back up, and the applications' registry keys that were asked for
+/// and cannot be in it.
+fn plan(request: &BackupRequest, created: u64) -> CommandResult<(Plan, Vec<String>)> {
     let mut app_data: Vec<Vec<String>> = request
         .applications
         .iter()
@@ -523,20 +532,23 @@ fn plan(request: &BackupRequest, created: u64) -> CommandResult<Plan> {
         });
     }
     let mut documents = Vec::new();
+    let mut settings_left_out = Vec::new();
     if !request.applications.is_empty() {
         documents.push(Document {
             name: applications::DOCUMENT.into(),
             bytes: applications::to_document(&request.applications),
         });
         // Their settings in the registry, which is the signed-in user's.
-        if let Some(profile) = &signed_in
-            && let Some(bytes) =
-                application_settings::capture(&request.applications, profile).map_err(text)?
-        {
-            documents.push(Document {
-                name: application_settings::DOCUMENT.into(),
-                bytes,
-            });
+        if let Some(profile) = &signed_in {
+            let captured =
+                application_settings::capture(&request.applications, profile).map_err(text)?;
+            settings_left_out = captured.left_out;
+            if let Some(bytes) = captured.document {
+                documents.push(Document {
+                    name: application_settings::DOCUMENT.into(),
+                    bytes,
+                });
+            }
         }
     }
     if request.settings {
@@ -545,7 +557,8 @@ fn plan(request: &BackupRequest, created: u64) -> CommandResult<Plan> {
             name: preference_restore::DOCUMENT.into(),
             bytes: preference_restore::to_document(&snapshot).map_err(text)?,
         });
-        if let Some(bytes) = desktop_picture::capture() {
+        // One that cannot be carried was listed at the settings step as by hand.
+        if let Ok(Some(bytes)) = desktop_picture::capture() {
             documents.push(Document {
                 name: desktop_picture::DOCUMENT.into(),
                 bytes,
@@ -553,13 +566,14 @@ fn plan(request: &BackupRequest, created: u64) -> CommandResult<Plan> {
         }
     }
     apart(&sources)?;
-    Ok(Plan {
+    let plan = Plan {
         computer: computer(),
         created,
         sources,
         documents,
         expected: backup::Size::default(),
-    })
+    };
+    Ok((plan, settings_left_out))
 }
 
 /// A folder as Windows resolves it, for telling whether one is inside another.
@@ -734,7 +748,7 @@ pub fn wizard_start_send(
     address: String,
     code: String,
 ) -> CommandResult<()> {
-    let mut plan = plan(&request, now())?;
+    let (mut plan, settings_left_out) = plan(&request, now())?;
     let address = pc_address(&address)?;
     let code =
         transfer::tidy_code(&code).ok_or("The code is the eight digits shown on the new PC.")?;
@@ -758,6 +772,7 @@ pub fn wizard_start_send(
             protected: true,
             checked: false,
             roots: root_names(&plan),
+            settings_left_out,
             totals,
         }))
     })
@@ -766,7 +781,7 @@ pub fn wizard_start_send(
 #[tauri::command]
 pub fn wizard_start_backup(request: BackupRequest) -> CommandResult<()> {
     let created = now();
-    let mut plan = plan(&request, created)?;
+    let (mut plan, settings_left_out) = plan(&request, created)?;
     let destination = PathBuf::from(&request.destination);
     if !destination.is_dir() {
         return Err("The destination is not a drive or folder that can be written to.".into());
@@ -819,6 +834,7 @@ pub fn wizard_start_backup(request: BackupRequest) -> CommandResult<()> {
             protected: password.is_some(),
             checked,
             roots: root_names(&plan),
+            settings_left_out,
             totals,
         }))
     })
@@ -927,6 +943,9 @@ pub struct BackupInfo {
     applications: Vec<Application>,
     /// How many settings the backup holds, if any.
     settings: Option<usize>,
+    /// Why the settings the backup holds cannot be applied, when it holds
+    /// some that this app does not read.
+    settings_error: Option<String>,
 }
 
 fn password_bytes(password: &Option<Zeroizing<String>>) -> Option<&[u8]> {
@@ -940,6 +959,8 @@ fn secret(password: Option<String>) -> Option<Zeroizing<String>> {
 /// What a backup's description and documents say it holds.
 fn backup_info(begin: backup::Begin, documents: &[Document]) -> BackupInfo {
     let document = |name: &str| documents.iter().find(|d| d.name == name);
+    let settings =
+        document(preference_restore::DOCUMENT).map(|d| preference_restore::from_document(&d.bytes));
     BackupInfo {
         computer: begin.computer,
         created: begin.created,
@@ -956,9 +977,13 @@ fn backup_info(begin: backup::Begin, documents: &[Document]) -> BackupInfo {
         applications: document(applications::DOCUMENT)
             .and_then(|d| applications::from_document(&d.bytes))
             .unwrap_or_default(),
-        settings: document(preference_restore::DOCUMENT)
-            .and_then(|d| preference_restore::from_document(&d.bytes).ok())
+        settings: settings
+            .as_ref()
+            .and_then(|read| read.as_ref().ok())
             .map(|snapshot| snapshot.values.len()),
+        settings_error: settings
+            .and_then(Result::err)
+            .map(|error| error.to_string()),
     }
 }
 
@@ -1191,18 +1216,27 @@ fn restore_from<S: backup::Source>(
 
 const REPORT_NAME: &str = "Migrasoft restore report";
 
+/// One report is saved at a time, so that two askers cannot each write one.
+static SAVING: Mutex<()> = Mutex::new(());
+
 /// Saves the finished restore's report, worded by the interface, as a text
 /// file in `folder` and returns the file. Asked again about the same restore,
 /// it returns the same file and writes nothing.
 fn save_report(folder: &Path, report: &str) -> CommandResult<String> {
     use std::io::Write;
-    let mut status = status();
-    let finished = status.state == State::Done;
-    let Some(done) = status.restore.as_mut().filter(|_| finished) else {
-        return Err("No restore has finished, so there is nothing to save.".into());
+    let _one_at_a_time = locked(&SAVING);
+    // The status is only looked at and noted in, never held while the file is
+    // written: a desktop on a slow drive must not stop the window from asking
+    // how the job is doing.
+    let saved = {
+        let status = status();
+        match &status.restore {
+            Some(done) if status.state == State::Done => done.report_file.clone(),
+            _ => return Err("No restore has finished, so there is nothing to save.".into()),
+        }
     };
-    if let Some(saved) = &done.report_file {
-        return Ok(saved.clone());
+    if let Some(saved) = saved {
+        return Ok(saved);
     }
     // Windows' own line ends, for whatever the user opens the file with.
     let report = report.replace("\r\n", "\n").replace('\n', "\r\n");
@@ -1226,7 +1260,9 @@ fn save_report(folder: &Path, report: &str) -> CommandResult<String> {
             return Err(text(error));
         }
         let saved = path.display().to_string();
-        done.report_file = Some(saved.clone());
+        if let Some(done) = status().restore.as_mut() {
+            done.report_file = Some(saved.clone());
+        }
         return Ok(saved);
     }
     Err(format!(
@@ -1797,6 +1833,43 @@ mod tests {
             r"C:\Users\Ann",
             None
         ));
+    }
+
+    #[test]
+    fn settings_a_backup_holds_and_this_app_cannot_read_are_said_to_be_there() {
+        let begin = || backup::Begin {
+            created: 1_800_000_000,
+            computer: "OLD-PC".into(),
+            roots: Vec::new(),
+            documents: Vec::new(),
+            expected: backup::Size::default(),
+        };
+        let settings = |bytes: &[u8]| {
+            vec![Document {
+                name: preference_restore::DOCUMENT.into(),
+                bytes: bytes.to_vec(),
+            }]
+        };
+        // No settings at all: nothing to say.
+        let none = backup_info(begin(), &[]);
+        assert!(none.settings.is_none() && none.settings_error.is_none());
+        // Saved by a version whose list of settings was another one.
+        let earlier = backup_info(
+            begin(),
+            &settings(br#"{"schema":3,"values":{},"omitted":{}}"#),
+        );
+        assert!(earlier.settings.is_none());
+        assert!(
+            earlier
+                .settings_error
+                .as_deref()
+                .is_some_and(|why| why.contains("another version")),
+            "{:?}",
+            earlier.settings_error
+        );
+        // Damaged.
+        let damaged = backup_info(begin(), &settings(b"not settings"));
+        assert!(damaged.settings.is_none() && damaged.settings_error.is_some());
     }
 
     #[test]

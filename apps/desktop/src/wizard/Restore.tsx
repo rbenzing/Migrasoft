@@ -2,7 +2,8 @@
 import React, { useEffect, useRef, useState } from 'react';
 import {
   api, count, message, size,
-  type BackupInfo, type CarriedSettings, type Drive, type Found, type Overview, type RestoreDone,
+  type Application, type BackupInfo, type CarriedSettings, type Drive, type Found, type Overview,
+  type RestoreDone,
 } from './api';
 import { Browse, Fact, Note, Problem, Running, SkippedList, Step, Steps, useJob, useLoaded } from './common';
 
@@ -305,10 +306,11 @@ function Contents(props: {
   // A drive that something is put onto and that has less room than the backup
   // holds. This is said and not refused: a second run of an interrupted restore
   // needs far less room than the backup's size.
+  // The backup does not say how large each part of it is, only the whole.
   const drives = useLoaded<Drive[]>(() => api.drives(), []);
-  const short = (drives.value ?? []).find(drive =>
-    drive.free < info.bytes
-    && targets.some(target => target?.toLowerCase().startsWith(drive.root.toLowerCase())));
+  const goesTo = (drive: Drive) => targets.some(target =>
+    target?.replace(/\//g, '\\').toLowerCase().startsWith(drive.root.toLowerCase()));
+  const short = (drives.value ?? []).filter(drive => drive.free < info.bytes && goesTo(drive));
   const setTarget = (index: number, target: string | null) =>
     setTargets(now => now.map((t, i) => (i === index ? target : t)));
   const anything = targets.some(t => t !== null && t !== '') || settings;
@@ -357,7 +359,7 @@ function Contents(props: {
                       }
                     />
                     <span>
-                      <strong>{root.label}</strong>
+                      <strong id={`${id}-what`}>{root.label}</strong>
                       <small>
                         {root.kind === 'profile' ? 'Profile' : 'Folder'} from {root.origin}
                       </small>
@@ -365,9 +367,14 @@ function Contents(props: {
                   </label>
                   {on && (
                     <div className="into">
-                      <label htmlFor={id}>Put into</label>
+                      <label htmlFor={id} id={`${id}-label`}>Put into</label>
                       {root.kind === 'profile' ? (
-                        <select id={id} value={targets[index] ?? ''} onChange={e => setTarget(index, e.target.value)}>
+                        <select
+                          id={id}
+                          aria-labelledby={`${id}-label ${id}-what`}
+                          value={targets[index] ?? ''}
+                          onChange={e => setTarget(index, e.target.value)}
+                        >
                           {allowed.map(profile => (
                             <option key={profile.sid} value={profile.path}>
                               {profile.name}
@@ -377,7 +384,12 @@ function Contents(props: {
                         </select>
                       ) : (
                         <>
-                          <input id={id} value={targets[index] ?? ''} onChange={e => setTarget(index, e.target.value)} />
+                          <input
+                            id={id}
+                            aria-labelledby={`${id}-label ${id}-what`}
+                            value={targets[index] ?? ''}
+                            onChange={e => setTarget(index, e.target.value)}
+                          />
                           <Browse
                             what={`where to put ${root.label}`}
                             onPick={folder => setTarget(index, folder)}
@@ -401,11 +413,12 @@ function Contents(props: {
               {overview.can_elevate && <button onClick={elevate}>Restart as administrator</button>}
             </div>
           )}
-          {short && (
-            <Note tone="warning">
-              This backup holds {size(info.bytes)} and drive {short.root.slice(0, 2)} has {size(short.free)}{' '}
-              free. If it does not all fit, the restore stops when the drive is full and keeps what it has put
-              back.
+          {short.length > 0 && (
+            <Note tone="warning" announced>
+              This backup holds {size(info.bytes)} in all.{' '}
+              {short.map(drive => `Drive ${drive.root.slice(0, 2)} has ${size(drive.free)} free.`).join(' ')}{' '}
+              If what goes there does not fit, the restore stops when the drive is full and keeps what it has
+              put back.
             </Note>
           )}
           <Problem>{elevating}</Problem>
@@ -446,7 +459,11 @@ function Contents(props: {
                 </span>
               </label>
             ) : (
-              <p className="hint">No Windows settings.</p>
+              <p className="hint">
+                {info.settings_error
+                  ? `The Windows settings in this backup cannot be applied: ${info.settings_error}.`
+                  : 'No Windows settings.'}
+              </p>
             )}
             <p className="hint">
               {info.applications.length > 0
@@ -515,7 +532,7 @@ function settingsSummary(settings: CarriedSettings): string {
     case 'rolled_back':
       return `Not applied, and this PC's settings are as they were. ${settings.detail}`;
     case 'recovery_required':
-      return `Stopped part-way. Check the settings listed below by hand. ${settings.detail}`;
+      return `Stopped part-way: some settings may have changed and others not. Check the ones listed to check. ${settings.detail}`;
   }
 }
 
@@ -532,7 +549,11 @@ function restoreFacts(result: RestoreDone): [label: string, value: string][] {
   if (result.desktop_picture_error) facts.push(['Desktop picture', `Not set. ${result.desktop_picture_error}`]);
   const registry = result.application_settings;
   if (registry) {
-    const parts = [`Registry settings of ${count(registry.applications, 'application', 'applications')} put back.`];
+    // What was written, not what the backup held: the two differ when values
+    // were kept or could not be written.
+    const parts = [registry.written > 0
+      ? `${count(registry.written, 'registry value', 'registry values')} put back.`
+      : 'No registry value was put back.'];
     if (registry.kept > 0) parts.push(`${count(registry.kept, 'value', 'values')} already here ${registry.kept === 1 ? 'was' : 'were'} kept.`);
     if (registry.failed > 0) parts.push(`${count(registry.failed, 'value', 'values')} could not be written.`);
     facts.push(['Application settings', parts.join(' ')]);
@@ -542,6 +563,13 @@ function restoreFacts(result: RestoreDone): [label: string, value: string][] {
   }
   return facts;
 }
+
+/** True if the backup holds something of the application's: data folders, or settings from the registry. */
+const hasData = (app: Application) => app.data.length > 0 || app.registry.length > 0;
+
+/** The settings that a restore which stopped part-way may or may not have changed. */
+const toCheck = (settings: CarriedSettings | null) =>
+  settings?.status === 'recovery_required' ? settings.changed : [];
 
 function nothingToInstall(listed: boolean): string {
   return listed
@@ -562,12 +590,16 @@ function reportText(result: RestoreDone, info: BackupInfo | null): string {
   lines.push('', 'Applications to install again');
   if (reinstall.length === 0) lines.push(nothingToInstall(listed));
   for (const app of reinstall) {
-    lines.push(`- ${app.name} ${app.version} (${app.data.length > 0 ? 'its data is in place' : 'no data was carried'})`);
+    lines.push(`- ${app.name} ${app.version} (${hasData(app) ? 'data in the backup' : 'no data in the backup'})`);
   }
   const byHand = settings?.by_hand ?? [];
   if (byHand.length > 0) {
     lines.push('', 'Settings to set by hand');
     for (const item of byHand) lines.push(`- ${item.label} (old PC: ${item.value})`);
+  }
+  if (toCheck(settings).length > 0) {
+    lines.push('', 'Settings to check');
+    for (const item of toCheck(settings)) lines.push(`- ${item.label} (this PC had: ${item.before}, old PC: ${item.after})`);
   }
   if (report.skipped > 0) {
     lines.push('', `${count(report.skipped, 'item was', 'items were')} not restored`);
@@ -590,13 +622,14 @@ function RestoreResult(props: { result: RestoreDone; info: BackupInfo | null }) 
   // The result is gone when the window closes, so it is saved where the user
   // will find it: once, even when React runs effects twice in development.
   const [saved, setSaved] = useState('');
+  const [notSaved, setNotSaved] = useState('');
   const asked = useRef(false);
   useEffect(() => {
     if (asked.current) return;
     asked.current = true;
     api.saveReport(reportText(props.result, props.info)).then(
       file => setSaved(`Saved as ${file}`),
-      failed => setSaved(`Could not be saved. ${message(failed)}`),
+      failed => setNotSaved(`This report could not be saved on your desktop. ${message(failed)}`),
     );
   }, []);
   return (
@@ -608,8 +641,22 @@ function RestoreResult(props: { result: RestoreDone; info: BackupInfo | null }) 
           ))}
           {saved && <Fact label="This report">{saved}</Fact>}
         </dl>
+        <Problem>{notSaved}</Problem>
         <SkippedList total={report.skipped} listed={report.skipped_listed} roots={roots} />
         {report.backup.skipped > 0 && <Note>{skippedAtBackup(report.backup.skipped)}</Note>}
+        {toCheck(settings).length > 0 && (
+          <details className="skipped" open>
+            <summary>{count(toCheck(settings).length, 'setting', 'settings')} to check</summary>
+            <ul className="rows scroll">
+              {toCheck(settings).map(item => (
+                <li key={item.id}>
+                  <span>{item.label}</span>
+                  <span className="tag">This PC had: {item.before} · Old PC: {item.after}</span>
+                </li>
+              ))}
+            </ul>
+          </details>
+        )}
         {byHand.length > 0 && (
           <details className="skipped">
             <summary>{count(byHand.length, 'setting', 'settings')} to set by hand</summary>
@@ -635,8 +682,8 @@ function RestoreResult(props: { result: RestoreDone; info: BackupInfo | null }) 
                 <span>
                   <strong>{app.name}</strong> {app.version}
                 </span>
-                <span className={app.data.length > 0 ? 'tag ok' : 'tag'}>
-                  {app.data.length > 0 ? 'Data in the backup' : 'No data'}
+                <span className={hasData(app) ? 'tag ok' : 'tag'}>
+                  {hasData(app) ? 'Data in the backup' : 'No data'}
                 </span>
               </li>
             ))}

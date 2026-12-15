@@ -32,20 +32,24 @@ export function Browse(props: {
   onPick: (folder: string) => void;
   onProblem: (problem: string) => void;
 }) {
-  const [open, setOpen] = useState(false);
+  // The picker keeps the window from being used while it is open. The button
+  // is not disabled meanwhile: a disabled button loses the keyboard's place,
+  // and the user would come back from the picker to nowhere.
+  const open = useRef(false);
   const browse = async () => {
-    setOpen(true);
+    if (open.current) return;
+    open.current = true;
     try {
       const folder = await api.chooseFolder();
       if (folder) props.onPick(folder);
     } catch (failed) {
       props.onProblem(message(failed));
     } finally {
-      setOpen(false);
+      open.current = false;
     }
   };
   return (
-    <button aria-label={`Browse for ${props.what}`} disabled={open} onClick={browse}>
+    <button aria-label={`Browse for ${props.what}`} onClick={browse}>
       Browse
     </button>
   );
@@ -79,8 +83,17 @@ export function Problem(props: { children: React.ReactNode }) {
   ) : null;
 }
 
-export function Note(props: { tone?: 'warning'; children: React.ReactNode }) {
-  return <p className={props.tone === 'warning' ? 'note warning' : 'note'}>{props.children}</p>;
+export function Note(props: {
+  tone?: 'warning';
+  /** Set for a note that appears after the step has opened, so that it is read out. */
+  announced?: boolean;
+  children: React.ReactNode;
+}) {
+  return (
+    <p className={props.tone === 'warning' ? 'note warning' : 'note'} role={props.announced ? 'status' : undefined}>
+      {props.children}
+    </p>
+  );
 }
 
 /** Loads something when the step opens, and says so while it loads or if it fails. */

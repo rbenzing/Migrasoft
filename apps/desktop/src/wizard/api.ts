@@ -75,6 +75,8 @@ export interface BackupDone {
   checked: boolean;
   /** The names of the top-level folders, in the order the skipped items number them. */
   roots: string[];
+  /** Applications' registry keys that were to be carried and could not be read. */
+  settings_left_out: string[];
   totals: Totals;
 }
 
@@ -167,6 +169,8 @@ export interface BackupInfo {
   roots: { kind: 'profile' | 'folder'; label: string; origin: string }[];
   applications: Application[];
   settings: number | null;
+  /** Why the settings the backup holds cannot be applied, when it holds some that this app does not read. */
+  settings_error: string | null;
 }
 
 export interface BackupRequest {

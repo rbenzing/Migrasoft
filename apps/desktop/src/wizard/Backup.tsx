@@ -541,6 +541,16 @@ function filesInUse(done: BackupDone): string {
 }
 
 /** The digits of a code as typed, without the spaces or dashes people add. */
+/** Says which applications' registry settings are not in the backup, when some are not. */
+function SettingsLeftOut(props: { keys: string[] }) {
+  if (props.keys.length === 0) return null;
+  return (
+    <Fact label="Application settings">
+      Not in the backup: the registry settings in {props.keys.join(', ')} could not be read when it was made.
+    </Fact>
+  );
+}
+
 function codeDigits(typed: string): string {
   return typed.replace(/[\s-]/g, '');
 }
@@ -702,6 +712,7 @@ function BackupRun(props: {
             {count(totals.files, 'file', 'files')} in {count(totals.directories, 'folder', 'folders')}, {size(totals.bytes)}
           </Fact>
           <Fact label="Files in use">{filesInUse(status.backup)}</Fact>
+          <SettingsLeftOut keys={status.backup.settings_left_out} />
         </dl>
         <SkippedList total={totals.skipped} listed={totals.skipped_listed} roots={roots} />
       </Step>
@@ -729,6 +740,7 @@ function BackupRun(props: {
               : 'Not checked: you skipped the check. A fault in the drive would only show on the new PC.'}
           </Fact>
           <Fact label="Files in use">{filesInUse(status.backup)}</Fact>
+          <SettingsLeftOut keys={status.backup.settings_left_out} />
         </dl>
         <SkippedList total={totals.skipped} listed={totals.skipped_listed} roots={roots} />
       </Step>

@@ -29,6 +29,14 @@ export interface Scenario {
   settingsNotApplied?: string;
   /** The folder chosen in the Windows folder picker, or null if the user cancels it. */
   picked?: string | null;
+  /** The backup's Windows settings were saved by a version this one does not read. */
+  settingsFromAnotherVersion?: boolean;
+  /** Applying the settings stopped part-way and could not all be put back. */
+  settingsStopped?: boolean;
+  /** No registry value needed writing: every one was already on this PC and was kept. */
+  registryAllKept?: boolean;
+  /** An application's registry key could not be read when the backup was made. */
+  registryLeftOut?: boolean;
   /** Drive C: has less room than the backup holds. */
   littleRoom?: boolean;
   /** The restore's report cannot be written to the desktop. */
@@ -92,7 +100,8 @@ export async function openWithMockIpc(page: Page, scenario: Scenario = {}) {
         { kind: 'folder', label: 'Projects', origin: 'D:\\Projects' },
       ],
       applications,
-      settings: 27,
+      settings: scenario.settingsFromAnotherVersion ? null : 27,
+      settings_error: scenario.settingsFromAnotherVersion ? 'they were saved by another version of Migrasoft' : null,
     };
     const invoke = async (cmd: string, args?: Record<string, any>) => {
       calls.push({ cmd, args });
@@ -218,6 +227,15 @@ export async function openWithMockIpc(page: Page, scenario: Scenario = {}) {
                   skipped_listed: [{ root: 0, path: 'Desktop\\notes.txt', reason: 'Access is denied.' }], backup: totals },
                 settings: scenario.settingsNotApplied
                   ? { status: 'no_changes', changed: [], same: 0, by_hand: [], detail: scenario.settingsNotApplied }
+                  : scenario.settingsStopped
+                  ? {
+                    status: 'recovery_required',
+                    changed: [
+                      { id: 'theme.apps_light', label: 'Light app theme', before: 1, after: 0 },
+                      { id: 'region.short_date', label: 'Short date format', before: 'M/d/yyyy', after: 'dd/MM/yyyy' },
+                    ],
+                    same: 20, by_hand: [], detail: 'another program changed a setting while it was being applied',
+                  }
                   : {
                     status: 'applied',
                     changed: [{ id: 'theme.apps_light', label: 'Light app theme', before: 1, after: 0 }],
@@ -228,7 +246,9 @@ export async function openWithMockIpc(page: Page, scenario: Scenario = {}) {
                 settings_error: null,
                 reinstall: [applications[1], applications[2]],
                 applications_listed: true,
-                application_settings: scenario.settingsNotMine ? null : { applications: 1, written: 42, kept: 3, failed: 0 },
+                application_settings: scenario.settingsNotMine ? null
+                  : scenario.registryAllKept ? { applications: 1, written: 0, kept: 45, failed: 2 }
+                  : { applications: 1, written: 42, kept: 3, failed: 0 },
                 application_settings_note: scenario.settingsNotMine
                   ? 'They belong with a profile from the old PC that was not put into yours.' : null,
                 desktop_picture: !scenario.pictureNotSet,
@@ -241,8 +261,8 @@ export async function openWithMockIpc(page: Page, scenario: Scenario = {}) {
             ? { snapshot: true, snapshot_note: '' }
             : { snapshot: false, snapshot_note: 'Migrasoft was not started as administrator.' };
           const carried = scenario.elevated ? { ...totals, skipped: 1, skipped_listed: [totals.skipped_listed[1]] } : totals;
-          if (sentTo) return { ...base, state: 'done', backup: { folder: '', sent_to: sentTo, protected: true, checked: false, ...snapshot, roots, totals: carried } };
-          return { ...base, state: 'done', backup: { folder: 'E:\\Migrasoft Backup OLD-PC 2026-12-14', sent_to: null, protected: true, checked: !skippedCheck, ...snapshot, roots, totals: carried } };
+          if (sentTo) return { ...base, state: 'done', backup: { folder: '', sent_to: sentTo, protected: true, checked: false, ...snapshot, roots, settings_left_out: [], totals: carried } };
+          return { ...base, state: 'done', backup: { folder: 'E:\\Migrasoft Backup OLD-PC 2026-12-14', sent_to: null, protected: true, checked: !skippedCheck, ...snapshot, roots, settings_left_out: scenario.registryLeftOut ? ['SimonTatham\\PuTTY'] : [], totals: carried } };
         }
         default:
           throw `Unexpected command ${cmd}`;

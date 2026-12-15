@@ -126,20 +126,8 @@ fn apply<S: Store>(store: &mut S, changes: &[Change]) -> (Status, String) {
 
 #[cfg(windows)]
 fn canonical_value(r: &Rule, v: &winreg::RegValue) -> io::Result<Value> {
-    let encoding = settings::encoding_of(r, &v.vtype)
-        .ok_or_else(|| bad("a setting is stored in a form Migrasoft does not write"))?;
-    let value = settings::decode(r, encoding, &v.bytes)
-        .ok_or_else(|| bad("a setting on this PC holds a value Migrasoft does not know"))?;
-    // A number must be stored exactly as it would be written, so that putting
-    // it back leaves the registry as it was. Text may lack the zero that ends it.
-    if encoding != settings::Encoding::Text
-        && settings::encode(r, &value).as_deref() != Some(&*v.bytes)
-    {
-        return Err(bad(
-            "a setting is stored in a form Migrasoft does not write",
-        ));
-    }
-    Ok(value)
+    settings::stored_value(r, &v.vtype, &v.bytes)
+        .ok_or_else(|| bad("a setting is stored in a form Migrasoft does not write"))
 }
 /// The value in `key`, or what Windows acts on when a setting that may be
 /// absent has none; with the registry type to write it as.
@@ -240,7 +228,10 @@ pub struct ByHand {
 pub struct Carried {
     pub status: Status,
     /// The settings that differed. With [`Status::Applied`] they now have their
-    /// values from the backup; with any other status they are as they were.
+    /// values from the backup. With [`Status::RecoveryRequired`] some of them
+    /// may have either value and are for the user to check. With any other
+    /// status they act as they did: a setting that had no value in the registry
+    /// may now have the value Windows acted on without one.
     pub changed: Vec<Change>,
     /// How many settings already had the value from the backup.
     pub same: usize,
@@ -259,6 +250,7 @@ pub fn to_document(snapshot: &Snapshot) -> io::Result<Vec<u8>> {
 pub fn from_document(bytes: &[u8]) -> io::Result<Snapshot> {
     let snapshot: Snapshot = serde_json::from_slice(bytes)
         .map_err(|_| bad("the settings in the backup cannot be read"))?;
+    let snapshot = snapshot.current();
     snapshot.validate()?;
     Ok(snapshot)
 }
@@ -312,9 +304,10 @@ pub fn carry_settings(source: &Snapshot) -> io::Result<Carried> {
     // Programs that are running read the region formats once and are told when
     // they change; the taskbar is told the same way.
     if carried.status == Status::Applied {
-        for (settings, kind) in [("region.", "intl"), ("taskbar.", "TraySettings")] {
+        use migrasoft_winfs::user_preferences::{Changed, announce};
+        for (settings, kind) in [("region.", Changed::Region), ("taskbar.", Changed::Taskbar)] {
             if carried.changed.iter().any(|c| c.id.starts_with(settings)) {
-                migrasoft_winfs::user_preferences::announce(kind);
+                announce(kind);
             }
         }
     }
@@ -517,6 +510,43 @@ mod tests {
         assert_eq!(registry.writes, 2);
     }
 
+    /// Text goes through the same steps as numbers, on every platform.
+    #[test]
+    fn a_text_setting_is_applied_put_back_and_survives_a_document() {
+        let pc = |date: &str, theme: u32| {
+            let mut pc = snapshot(&[("theme.apps_light", theme), ("region.date_order", 1)]);
+            pc.omitted.remove("region.short_date");
+            pc.values.insert("region.short_date".into(), date.into());
+            pc
+        };
+        let (old_pc, new_pc) = (pc("dd/MM/yyyy", 0), pc("M/d/yyyy", 1));
+        assert_eq!(
+            from_document(&to_document(&old_pc).unwrap()).unwrap(),
+            old_pc
+        );
+
+        let mut registry = store(&new_pc);
+        let carried = carry(&mut registry, &old_pc, &new_pc).unwrap();
+        assert_eq!(
+            (carried.status, carried.changed.len(), carried.same),
+            (Status::Applied, 2, 1)
+        );
+        assert_eq!(registry.data["region.short_date"], "dd/MM/yyyy".into());
+
+        // A failure after the text was written puts the text back too.
+        let mut registry = store(&new_pc);
+        registry.fail_at = Some(2);
+        let carried = carry(&mut registry, &old_pc, &new_pc).unwrap();
+        assert_eq!(carried.status, Status::RolledBack);
+        assert_eq!(registry.data, new_pc.values);
+
+        // Text that Windows would not hold there is refused with the whole document.
+        let text = String::from_utf8(to_document(&old_pc).unwrap()).unwrap();
+        let forged = text.replace("dd/MM/yyyy", "dd\\u202eMM");
+        assert_ne!(forged, text);
+        assert!(from_document(forged.as_bytes()).is_err());
+    }
+
     #[test]
     fn settings_already_the_same_change_nothing() {
         let pc = snapshot(&[("theme.apps_light", 1), ("explorer.hidden", 1)]);
@@ -703,6 +733,40 @@ mod tests {
         assert_eq!(scratch.raw("taskbar.alignment").bytes[..], [1, 0, 0, 0]);
     }
 
+    /// A number stored in a form this app would not write is not one it can
+    /// put back exactly, so it is not listed as a setting of this PC at all,
+    /// and cannot stop the other settings from being applied.
+    #[cfg(windows)]
+    #[test]
+    fn a_number_stored_oddly_is_read_by_neither_the_listing_nor_the_writing_code() {
+        use winreg::{RegValue, enums::*};
+        let scratch = ScratchKey::new("odd");
+        let rule = rule("mouse.sensitivity").unwrap();
+        let (key, _) = scratch.key.create_subkey(rule.key).unwrap();
+        let odd: Vec<u8> = "010\0".encode_utf16().flat_map(u16::to_le_bytes).collect();
+        assert!(settings::stored_value(rule, &REG_SZ, &odd).is_none());
+        key.set_raw_value(
+            rule.value,
+            &RegValue {
+                bytes: odd.into(),
+                vtype: REG_SZ,
+            },
+        )
+        .unwrap();
+        let mut registry = Registry {
+            root: scratch
+                .key
+                .open_subkey_with_flags("", KEY_ALL_ACCESS)
+                .unwrap(),
+        };
+        assert!(registry.read(rule).is_err());
+        let plain: Vec<u8> = "10\0".encode_utf16().flat_map(u16::to_le_bytes).collect();
+        assert_eq!(
+            settings::stored_value(rule, &REG_SZ, &plain),
+            Some(10.into())
+        );
+    }
+
     #[cfg(windows)]
     #[test]
     fn text_stored_without_its_ending_is_still_read_and_replaced() {
@@ -818,7 +882,9 @@ mod tests {
                 change.id
             );
         }
-        migrasoft_winfs::user_preferences::announce("intl");
+        migrasoft_winfs::user_preferences::announce(
+            migrasoft_winfs::user_preferences::Changed::Region,
+        );
 
         let back = carry(&mut registry, &before, &after).unwrap();
         assert_eq!(back.status, Status::Applied, "{}", back.detail);

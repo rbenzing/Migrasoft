@@ -2,6 +2,10 @@
 
 - Where a carried registry setting names the old profile's folder, make it name the new one, so that an application's recent files and paths still work when the account has another name on the new PC.
 - Say, before a restore starts, when a drive it writes to has less room than the backup holds. The restore is not refused: a second run of an interrupted restore needs far less.
+- Check the region formats in a backup against what Windows would hold there before applying them, and refuse a backup's settings that do not pass. Settings from 0.11.0 backups are still applied.
+- Carry Windows' own copy of the desktop picture when the file the user chose is too large, of another kind, or gone, and list the picture to set by hand when neither can be carried.
+- Carry the rest of an application's registry key when one value in it cannot be read, never let the registry settings stop a backup from being made, and say in the result which keys were left out.
+- Say what was written when registry settings are put back, not what the backup held; list the settings to check when applying them stops part-way; and say when a backup's settings were saved by a version this one does not read.
 
 ## 0.11.0 — One full backup, in a wizard
 

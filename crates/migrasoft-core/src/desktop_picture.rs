@@ -2,8 +2,13 @@
 //! picture of the signed-in user on the new PC.
 //!
 //! Only the picture that is showing is carried. A slide show or Windows
-//! Spotlight on the old PC becomes that one picture on the new PC.
-use std::{fs, io, path::Path};
+//! Spotlight on the old PC becomes that one picture on the new PC. A file is
+//! taken for a picture by how it begins; one that turns out not to be shows as
+//! a plain desktop, and the user chooses another.
+use std::{
+    fs, io,
+    path::{Path, PathBuf},
+};
 
 /// Name of the backup document that holds the picture.
 pub const DOCUMENT: &str = "desktop-picture";
@@ -29,25 +34,52 @@ fn extension(picture: &[u8]) -> Option<&'static str> {
         .map(|(_, extension)| *extension)
 }
 
-/// This PC's desktop picture, if it has one that can be carried.
-#[cfg(windows)]
-pub fn capture() -> Option<Vec<u8>> {
-    let file = migrasoft_winfs::user_preferences::desktop_picture().ok()??;
-    if fs::metadata(&file).ok()?.len() > MAX_PICTURE {
+/// The picture in `file`, if it is one that can be carried.
+#[cfg(any(windows, test))]
+fn usable(file: &Path) -> Option<Vec<u8>> {
+    if fs::metadata(file).ok()?.len() > MAX_PICTURE {
         return None;
     }
     let picture = fs::read(file).ok()?;
     extension(&picture).map(|_| picture)
 }
 
+/// The first of `files` that holds a picture that can be carried.
+#[cfg(any(windows, test))]
+fn first_usable(files: &[PathBuf]) -> io::Result<Vec<u8>> {
+    files
+        .iter()
+        .find_map(|file| usable(file))
+        .ok_or_else(|| bad("the desktop picture is of a kind or size that cannot be carried"))
+}
+
+/// This PC's desktop picture. Nothing if the desktop is a plain colour; an
+/// error if it has a picture that cannot be carried, so that it can be listed
+/// for the user to set again by hand.
+#[cfg(windows)]
+pub fn capture() -> io::Result<Option<Vec<u8>>> {
+    let Some(shown) = migrasoft_winfs::user_preferences::desktop_picture()? else {
+        return Ok(None);
+    };
+    // Windows keeps its own copy of what is showing, as a picture of a kind
+    // and size it can always show. It stands in when the file the user chose
+    // is too large, of another kind, or no longer there.
+    let copy = std::env::var_os("APPDATA")
+        .map(|folder| PathBuf::from(folder).join(r"Microsoft\Windows\Themes\TranscodedWallpaper"));
+    let files: Vec<PathBuf> = std::iter::once(shown).chain(copy).collect();
+    first_usable(&files).map(Some)
+}
+
 #[cfg(not(windows))]
-pub fn capture() -> Option<Vec<u8>> {
-    None
+pub fn capture() -> io::Result<Option<Vec<u8>>> {
+    Ok(None)
 }
 
 /// Saves `picture` in `folder` under a name of its own. Nothing is written
-/// unless it is a picture of a kind Windows shows.
-fn save(picture: &[u8], folder: &Path) -> io::Result<std::path::PathBuf> {
+/// unless it is a picture of a kind Windows shows. A picture saved there by an
+/// earlier restore, which may be the one showing, is replaced in one step, so
+/// that it is never left half written.
+fn save(picture: &[u8], folder: &Path) -> io::Result<PathBuf> {
     if picture.len() as u64 > MAX_PICTURE {
         return Err(bad("the desktop picture in the backup is too large"));
     }
@@ -55,15 +87,28 @@ fn save(picture: &[u8], folder: &Path) -> io::Result<std::path::PathBuf> {
         .ok_or_else(|| bad("the desktop picture in the backup is not a picture"))?;
     fs::create_dir_all(folder)?;
     let file = folder.join(format!("Desktop picture from the old PC.{extension}"));
-    fs::write(&file, picture)?;
-    Ok(file)
+    let partial = folder.join("Desktop picture from the old PC.partial");
+    let written = fs::write(&partial, picture).and_then(|()| fs::rename(&partial, &file));
+    if written.is_err() {
+        let _ = fs::remove_file(&partial);
+    }
+    written.map(|()| file)
 }
 
 /// Makes `picture`, from a backup, the desktop picture of the signed-in user.
 /// Windows shows the picture from a file, which is kept in `folder`.
 #[cfg(windows)]
 pub fn carry(picture: &[u8], folder: &Path) -> io::Result<()> {
-    migrasoft_winfs::user_preferences::set_desktop_picture(&save(picture, folder)?)
+    use migrasoft_winfs::user_preferences::{desktop_picture, set_desktop_picture};
+    let file = save(picture, folder)?;
+    set_desktop_picture(&file)?;
+    // Windows saying yes is not Windows having done it.
+    if desktop_picture()?.as_deref() != Some(file.as_path()) {
+        return Err(io::Error::other(
+            "Windows did not take the picture as the desktop picture",
+        ));
+    }
+    Ok(())
 }
 
 #[cfg(not(windows))]
@@ -122,13 +167,48 @@ mod tests {
         *other.last_mut().unwrap() = 1;
         assert_eq!(save(&other, &kept).unwrap(), file);
         assert_eq!(fs::read(&file).unwrap(), other);
+        assert_eq!(
+            fs::read_dir(&kept).unwrap().count(),
+            1,
+            "nothing half written is left"
+        );
+    }
+
+    #[test]
+    fn windows_own_copy_stands_in_for_a_picture_that_cannot_be_carried() {
+        let folder = tempfile::tempdir().unwrap();
+        let file = |name: &str, bytes: &[u8]| {
+            let file = folder.path().join(name);
+            fs::write(&file, bytes).unwrap();
+            file
+        };
+        // A kind this app does not know, one that is gone, and one too large.
+        let other_kind = file("holiday.heic", b"\0\0\0 ftypheic");
+        let gone = folder.path().join("deleted.jpg");
+        let large = file(
+            "huge.bmp",
+            &[b"BM".as_slice(), &vec![0; MAX_PICTURE as usize]].concat(),
+        );
+        let copy = file("TranscodedWallpaper", &[0xFF, 0xD8, 0xFF, 0xE0, 1, 2, 3]);
+        for chosen in [&other_kind, &gone, &large] {
+            let picture = first_usable(&[chosen.clone(), copy.clone()]).unwrap();
+            assert_eq!(picture, fs::read(&copy).unwrap(), "{}", chosen.display());
+        }
+        // The file the user chose is carried itself when it can be.
+        let chosen = file("beach.png", b"\x89PNG\r\n\x1a\n....");
+        assert_eq!(
+            first_usable(&[chosen.clone(), copy]).unwrap(),
+            fs::read(chosen).unwrap()
+        );
+        // With neither, it is an error to tell the user, not a silent nothing.
+        assert!(first_usable(&[other_kind, gone]).is_err());
     }
 
     /// Reads this PC's desktop picture; changes nothing.
     #[cfg(windows)]
     #[test]
     fn this_pcs_desktop_picture_is_read_if_it_has_one() {
-        if let Some(picture) = capture() {
+        if let Ok(Some(picture)) = capture() {
             assert!(extension(&picture).is_some());
             assert!(picture.len() as u64 <= MAX_PICTURE);
         }
@@ -151,6 +231,6 @@ mod tests {
             shown,
             folder.path().join("Desktop picture from the old PC.bmp")
         );
-        assert_eq!(capture().unwrap(), bitmap());
+        assert_eq!(capture().unwrap().unwrap(), bitmap());
     }
 }
