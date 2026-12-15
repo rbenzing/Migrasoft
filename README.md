@@ -19,7 +19,7 @@
 
 Migrasoft moves a person's setup from one Windows 11 PC to another. On the old PC you choose the user profiles and any other folders, the applications whose data to keep, and your Windows settings, then where they go: a drive, or straight to the new PC. On the new PC you choose what to put back. There is nothing to set up first, no schedule and no history to manage, and no cloud service, account or telemetry.
 
-> **Pre-release. Use test data only.** The app has not yet been validated on real hardware. [PROGRESS.md](PROGRESS.md) records what is built, what is tested and what is not.
+> **Pre-release. Use test data only.** The app has not yet been run between two real PCs. The [production readiness review](docs/prr.md) records what has been verified and what has not.
 
 ## ✨ Features
 
@@ -174,7 +174,7 @@ The snapshot test takes a real Windows snapshot only when it runs as administrat
 
 ## ⚠️ Limitations
 
-- **Not validated on real hardware.** The app has been driven end to end on one PC with test files: a backup to a drive, a restore, and a transfer between two copies of the app. No run on two physical PCs, a real USB stick or a real profile has been recorded yet. Do not rely on a Migrasoft backup as the only copy of important data.
+- **Not validated between two PCs.** The app has been driven end to end on one PC with test files: a backup to a real USB drive, a restore from it, and a transfer between two copies of the app. No run on two physical PCs or with a real profile has been recorded yet. Do not rely on a Migrasoft backup as the only copy of important data.
 - **Files in use need administrator rights.** Without them, a file another program holds open is skipped and listed. With them it is read from a Windows snapshot; this is tested with a real snapshot on the CI runner but not yet on other machines. The snapshot covers built-in NTFS drives; a folder on any other kind of drive is read where it is, and the result says so. Restarting as administrator from inside the app has not been tried on a real PC.
 - **Programs are not moved.** Only their data and settings are, and only when a folder or registry key can be told from the application's name or its publisher's; the rest are listed to install again. Settings below Windows' own registry keys are not carried, which leaves out Microsoft Office's options, and Microsoft Store applications are not covered. A registry value that names the old profile's folder is made to name the new one; any other folder it names is left as it is. Application data and settings from the backup replace what a freshly installed application made for itself, unless you untick that on the restore screen.
 - **Browser passwords stay behind.** Saved passwords and sign-ins in Chrome, Edge and similar browsers are locked to the Windows account on the old PC. Bookmarks, history and settings carry over.
@@ -184,8 +184,14 @@ The snapshot test takes a real Windows snapshot only when it runs as administrat
 ## 📖 Documentation
 
 - [What the product is and is not](PRODUCT.md)
-- [What is built, tested and still open](PROGRESS.md)
 - [Changelog](CHANGELOG.md)
+- [Technical documentation](docs/README.md):
+  - [Architecture (C4)](docs/architecture/c4.md): the parts and how they talk
+  - [Data model](docs/data-model.md) and [entity relationships](docs/erd.md): what a backup holds
+  - [Design documents](docs/design/README.md): how each part works
+  - [Decision records (ADR)](docs/adr/README.md): what was decided and why
+  - [Proposals (RFC)](docs/rfc/README.md): what is still open
+  - [Production readiness review (PRR)](docs/prr.md): what is verified and what is not
 
 ## 📄 License
 
