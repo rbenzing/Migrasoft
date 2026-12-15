@@ -12,8 +12,10 @@
 //! programs run. Everything a backup holds is checked before the first value is
 //! written, because a backup can come from anywhere.
 //!
-//! Only the signed-in user's registry is read and written. A value that names a
-//! folder on the old PC still names it on the new one.
+//! Only the signed-in user's registry is read and written. Where a value
+//! names the old profile's folder, it is made to name the new one: a list of
+//! recent files in `C:\Users\Ann` is of no use to `C:\Users\ann.smith`. Any
+//! other folder a value names is left as it is.
 
 use crate::applications::Application;
 use serde::{Deserialize, Serialize};
@@ -144,6 +146,55 @@ fn from_hex(text: &str) -> Option<Vec<u8>> {
         .iter()
         .map(|pair| Some(digit(pair[0])? << 4 | digit(pair[1])?))
         .collect()
+}
+
+/// `text` with the folder `from` replaced by `to` wherever it is a whole path
+/// or the start of one, whatever its case. Nothing if `text` does not name it.
+/// `C:\Users\Ann` is found in `C:\Users\Ann\Documents` and not in
+/// `C:\Users\Anna`.
+#[cfg(any(windows, test))]
+fn moved(text: &str, from: &str, to: &str) -> Option<String> {
+    if from.is_empty() || from.eq_ignore_ascii_case(to) {
+        return None;
+    }
+    // Lower case of the same length, so that places found in it are places in `text`.
+    let (lowered, from_lowered) = (text.to_ascii_lowercase(), from.to_ascii_lowercase());
+    let ends_path = |c: char| matches!(c, '\\' | '/' | '"' | '\'' | ';' | ',' | '|' | '\0');
+    let (mut result, mut copied, mut search) = (String::new(), 0, 0);
+    while let Some(found) = lowered[search..].find(&from_lowered) {
+        let (start, end) = (search + found, search + found + from.len());
+        let before = text[..start].chars().next_back();
+        let after = text[end..].chars().next();
+        if !before.is_some_and(char::is_alphanumeric) && after.is_none_or(ends_path) {
+            result.push_str(&text[copied..start]);
+            result.push_str(to);
+            copied = end;
+        }
+        search = end;
+    }
+    (copied > 0).then(|| {
+        result.push_str(&text[copied..]);
+        result
+    })
+}
+
+/// The bytes of a text value, with the old profile's folder made the new one.
+/// Nothing if the value is not text or does not name the folder.
+#[cfg(any(windows, test))]
+fn moved_value(kind: u32, bytes: &[u8], from: &str, to: &str) -> Option<Vec<u8>> {
+    // Text, text with variables, and lists of text: all are UTF-16.
+    if !matches!(kind, 1 | 2 | 7) || !bytes.len().is_multiple_of(2) {
+        return None;
+    }
+    let units: Vec<u16> = bytes
+        .as_chunks::<2>()
+        .0
+        .iter()
+        .map(|pair| u16::from_le_bytes(*pair))
+        .collect();
+    let text = String::from_utf16(&units).ok()?;
+    let text = moved(&text, from, to)?;
+    Some(text.encode_utf16().flat_map(u16::to_le_bytes).collect())
 }
 
 /// Reads and checks the settings from a backup document: nothing in what it
@@ -391,8 +442,15 @@ mod registry {
     }
 
     /// Writes the settings in `document` below `software`. A value this PC
-    /// already has is replaced only if `replace` says so.
-    pub fn carry(software: &RegKey, document: &[u8], replace: bool) -> io::Result<Carried> {
+    /// already has is replaced only if `replace` says so. `profile` is the
+    /// folder the old profile is being put into, which the values that named
+    /// the old one are made to name.
+    pub fn carry(
+        software: &RegKey,
+        document: &[u8],
+        replace: bool,
+        profile: &str,
+    ) -> io::Result<Carried> {
         // Everything is checked here, before the first key is made.
         let saved = from_document(document)?;
         let mut carried = Carried {
@@ -414,6 +472,8 @@ mod registry {
                     carried.failed += 1;
                     continue;
                 };
+                let bytes =
+                    moved_value(value.kind, &bytes, &saved.profile, profile).unwrap_or(bytes);
                 let written = made.set_raw_value(
                     &value.name,
                     &RegValue {
@@ -455,14 +515,16 @@ pub fn capture(_: &[Application], _: &str) -> io::Result<Option<Vec<u8>>> {
 }
 
 /// Puts the settings from a backup document into the signed-in user's
-/// registry. A value this PC already has is replaced only if `replace` says so.
+/// registry. A value this PC already has is replaced only if `replace` says
+/// so. `profile` is the signed-in user's profile folder, which values that
+/// named the old profile's folder are made to name.
 #[cfg(windows)]
-pub fn carry(document: &[u8], replace: bool) -> io::Result<Carried> {
-    registry::carry(&registry::software_to_write()?, document, replace)
+pub fn carry(document: &[u8], replace: bool, profile: &str) -> io::Result<Carried> {
+    registry::carry(&registry::software_to_write()?, document, replace, profile)
 }
 
 #[cfg(not(windows))]
-pub fn carry(document: &[u8], _: bool) -> io::Result<Carried> {
+pub fn carry(document: &[u8], _: bool, _: &str) -> io::Result<Carried> {
     from_document(document)?;
     Err(io::Error::new(
         io::ErrorKind::Unsupported,
@@ -528,6 +590,45 @@ mod tests {
         }
         assert!(!allowed(&vec!["a".to_owned(); MAX_DEPTH + 1]));
         assert!(!allowed(&path(&[&"n".repeat(MAX_KEY_NAME + 1)])));
+    }
+
+    #[test]
+    fn the_old_profiles_folder_becomes_the_new_one_and_nothing_else_does() {
+        let (old, new) = (r"C:\Users\Ann", r"C:\Users\ann.smith");
+        let to_new = |text: &str| moved(text, old, new);
+        assert_eq!(to_new(r"C:\Users\Ann").as_deref(), Some(new));
+        assert_eq!(
+            to_new(r"c:\users\ANN\Documents\keys.ppk").as_deref(),
+            Some(r"C:\Users\ann.smith\Documents\keys.ppk")
+        );
+        assert_eq!(
+            to_new(r#""C:\Users\Ann\a.exe" --log=C:\Users\Ann;D:\x"#).as_deref(),
+            Some(r#""C:\Users\ann.smith\a.exe" --log=C:\Users\ann.smith;D:\x"#)
+        );
+        // Another person's folder, however it begins; and a longer drive name.
+        assert_eq!(to_new(r"C:\Users\Anna\Documents"), None);
+        assert_eq!(to_new(r"C:\Users\Ann Marie\Documents"), None);
+        assert_eq!(to_new(r"ABC:\Users\Ann"), None);
+        assert_eq!(to_new(r"D:\Projects"), None);
+        assert_eq!(to_new(""), None);
+        // The same folder on both PCs, or a backup that names none: nothing to do.
+        assert_eq!(moved(r"C:\Users\Ann\x", old, r"c:\users\ann"), None);
+        assert_eq!(moved(r"C:\Users\Ann\x", "", new), None);
+
+        let text =
+            |text: &str| -> Vec<u8> { text.encode_utf16().flat_map(u16::to_le_bytes).collect() };
+        // A list of text, as Windows stores one: each ended by a zero.
+        let list = text("C:\\Users\\Ann\\a\0D:\\b\0C:\\Users\\Ann\0\0");
+        assert_eq!(
+            moved_value(7, &list, old, new),
+            Some(text(
+                "C:\\Users\\ann.smith\\a\0D:\\b\0C:\\Users\\ann.smith\0\0"
+            ))
+        );
+        // Bytes and numbers are never taken for text, whatever they hold.
+        assert_eq!(moved_value(3, &text(r"C:\Users\Ann"), old, new), None);
+        assert_eq!(moved_value(4, &text("C:"), old, new), None);
+        assert_eq!(moved_value(1, &[0x43], old, new), None, "half a character");
     }
 
     #[test]
@@ -671,6 +772,12 @@ mod tests {
                 &22u32.to_le_bytes(),
             );
             old_pc.set(r"SimonTatham\PuTTY", "Empty", REG_BINARY, &[]);
+            old_pc.set(
+                r"SimonTatham\PuTTY",
+                "LogFile",
+                REG_SZ,
+                &text(r"C:\Users\Ann\putty.log"),
+            );
             old_pc.set(r"SimonTatham\PuTTY", "Paths", REG_MULTI_SZ, &text("a\0b\0"));
             // 7-Zip's is named after the product alone.
             old_pc.set(r"7-Zip\FM", "ShowDots", REG_DWORD, &1u32.to_le_bytes());
@@ -719,15 +826,22 @@ mod tests {
                 &2222u32.to_le_bytes(),
             );
 
-            let kept = carry(&new_pc.key, &document, false).unwrap();
+            // Ann is ann.smith on the new PC.
+            let mine = r"C:\Users\ann.smith";
+            let kept = carry(&new_pc.key, &document, false, mine).unwrap();
             assert_eq!(
                 kept,
                 Carried {
                     applications: 2,
-                    written: 4,
+                    written: 5,
                     kept: 1,
                     failed: 0
                 }
+            );
+            assert_eq!(
+                new_pc.get(r"SimonTatham\PuTTY", "LogFile"),
+                Some((REG_SZ, text(r"C:\Users\ann.smith\putty.log"))),
+                "a value that named the old profile's folder names the new one"
             );
             let work = r"SimonTatham\PuTTY\Sessions\work";
             assert_eq!(
@@ -754,10 +868,10 @@ mod tests {
             assert!(new_pc.key.open_subkey("Other Vendor").is_err());
             assert!(new_pc.key.open_subkey("Microsoft").is_err());
 
-            let replaced = carry(&new_pc.key, &document, true).unwrap();
+            let replaced = carry(&new_pc.key, &document, true, mine).unwrap();
             assert_eq!(
                 (replaced.written, replaced.kept, replaced.failed),
-                (5, 0, 0)
+                (6, 0, 0)
             );
             assert_eq!(
                 new_pc.get(work, "PortNumber"),
@@ -777,7 +891,7 @@ mod tests {
                     (run, &[("evil", 1, "6500")]),
                 ],
             );
-            assert!(carry(&new_pc.key, &forged, true).is_err());
+            assert!(carry(&new_pc.key, &forged, true, "").is_err());
             assert!(
                 new_pc.key.open_subkey("Vendor").is_err(),
                 "the honest key is not written either"
@@ -830,6 +944,51 @@ mod tests {
             let mut asked = application("Windows", "Microsoft");
             asked.registry = vec![path(&["Microsoft", "Windows"])];
             assert_eq!(capture(&old_pc.key, &[asked], "").unwrap(), None);
+        }
+
+        /// The functions the app calls, on the user's real `Software` key: a key
+        /// of this test's own is found, carried, removed and put back.
+        #[test]
+        fn a_key_goes_through_the_real_registry_and_comes_back() {
+            struct Own(String);
+            impl Drop for Own {
+                fn drop(&mut self) {
+                    let _ = RegKey::predef(HKEY_CURRENT_USER)
+                        .delete_subkey_all(format!(r"Software\{}", self.0));
+                }
+            }
+            let own = Own(format!("MigrasoftTestVendor{}", std::process::id()));
+            let (key, _) = RegKey::predef(HKEY_CURRENT_USER)
+                .create_subkey(format!(r"Software\{}\Options", own.0))
+                .unwrap();
+            key.set_value("Theme", &"dark").unwrap();
+            key.set_value("Recent", &r"C:\Users\Ann\notes.txt").unwrap();
+
+            let mut applications = [application(&own.0, "Nobody")];
+            crate::application_settings::find(&mut applications);
+            assert_eq!(applications[0].registry, [path(&[&own.0])]);
+            let document = crate::application_settings::capture(&applications, r"C:\Users\Ann")
+                .unwrap()
+                .expect("the application has a key");
+
+            RegKey::predef(HKEY_CURRENT_USER)
+                .delete_subkey_all(format!(r"Software\{}", own.0))
+                .unwrap();
+            let carried =
+                crate::application_settings::carry(&document, false, r"C:\Users\ann.smith")
+                    .unwrap();
+            assert_eq!(
+                (carried.applications, carried.written, carried.failed),
+                (1, 2, 0)
+            );
+            let back = RegKey::predef(HKEY_CURRENT_USER)
+                .open_subkey(format!(r"Software\{}\Options", own.0))
+                .unwrap();
+            assert_eq!(back.get_value::<String, _>("Theme").unwrap(), "dark");
+            assert_eq!(
+                back.get_value::<String, _>("Recent").unwrap(),
+                r"C:\Users\ann.smith\notes.txt"
+            );
         }
 
         /// Reads this PC's registry; writes nothing.

@@ -162,6 +162,8 @@ export interface Found {
 export interface BackupInfo {
   computer: string;
   created: number;
+  /** How many bytes of files the backup was counted to hold when it was made. */
+  bytes: number;
   roots: { kind: 'profile' | 'folder'; label: string; origin: string }[];
   applications: Application[];
   settings: number | null;

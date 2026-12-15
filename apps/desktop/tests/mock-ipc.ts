@@ -29,6 +29,8 @@ export interface Scenario {
   settingsNotApplied?: string;
   /** The folder chosen in the Windows folder picker, or null if the user cancels it. */
   picked?: string | null;
+  /** Drive C: has less room than the backup holds. */
+  littleRoom?: boolean;
   /** The restore's report cannot be written to the desktop. */
   reportNotSaved?: boolean;
   /** The applications' registry settings belong to a profile that was not put into the signed-in user's. */
@@ -83,6 +85,7 @@ export async function openWithMockIpc(page: Page, scenario: Scenario = {}) {
     const info = {
       computer: 'OLD-PC',
       created: 1_797_206_400,
+      bytes: 61_500_000_000,
       roots: [
         { kind: 'profile', label: 'Ann', origin: 'C:\\Users\\Ann' },
         ...(scenario.twoProfiles ? [{ kind: 'profile', label: 'Ben', origin: 'C:\\Users\\Ben' }] : []),
@@ -118,7 +121,7 @@ export async function openWithMockIpc(page: Page, scenario: Scenario = {}) {
           ];
         case 'wizard_drives':
           return scenario.noDrives ? [] : [
-            { root: 'C:\\', label: 'Windows', removable: false, free: 120_000_000_000, total: 500_000_000_000 },
+            { root: 'C:\\', label: 'Windows', removable: false, free: scenario.littleRoom ? 20_000_000_000 : 120_000_000_000, total: 500_000_000_000 },
             { root: 'E:\\', label: 'SANDISK', removable: true, free: 230_000_000_000, total: 256_000_000_000 },
           ];
         case 'wizard_find_backups':

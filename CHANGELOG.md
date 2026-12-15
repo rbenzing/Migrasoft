@@ -1,3 +1,8 @@
+## Unreleased
+
+- Where a carried registry setting names the old profile's folder, make it name the new one, so that an application's recent files and paths still work when the account has another name on the new PC.
+- Say, before a restore starts, when a drive it writes to has less room than the backup holds. The restore is not refused: a second run of an interrupted restore needs far less.
+
 ## 0.11.0 — One full backup, in a wizard
 
 - Replace the application with a wizard. Back up: choose user profiles and other folders, applications, and Windows settings, then a drive or another PC. Restore: open the backup, or receive it, and choose what to put back and where.

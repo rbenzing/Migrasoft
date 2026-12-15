@@ -1,5 +1,5 @@
 import type { Page } from '@playwright/test';
-import { openWithMockIpc } from './mock-ipc';
+import { openWithMockIpc, type Scenario } from './mock-ipc';
 
 const click = (page: Page, name: string) => page.getByRole('button', { name }).click();
 
@@ -23,7 +23,7 @@ async function contents(page: Page) {
 }
 
 /** Every screen of the wizard, by name, with how to reach it from a fresh page. */
-export const screens: { name: string; open: (page: Page) => Promise<void> }[] = [
+export const screens: { name: string; open: (page: Page) => Promise<void>; scenario?: Scenario }[] = [
   { name: 'home', open: async () => {} },
   { name: 'backup-profiles', open: page => click(page, 'Back up this PC') },
   {
@@ -86,6 +86,8 @@ export const screens: { name: string; open: (page: Page) => Promise<void> }[] = 
     },
   },
   { name: 'restore-contents', open: contents },
+  // The same screen when the backup may not fit on the drive it goes to.
+  { name: 'restore-little-room', open: contents, scenario: { littleRoom: true } },
   {
     name: 'restore-receive',
     open: async page => {
@@ -106,8 +108,9 @@ export const screens: { name: string; open: (page: Page) => Promise<void> }[] = 
 
 /** Opens the app on a sample PC and goes to the named screen. */
 export async function openScreen(page: Page, name: string) {
-  await openWithMockIpc(page);
+  const screen = screens.find(s => s.name === name)!;
+  await openWithMockIpc(page, screen.scenario);
   await page.getByRole('heading', { name: 'Move to a new PC' }).waitFor();
   await page.getByRole('button', { name: 'Back up this PC' }).waitFor();
-  await screens.find(s => s.name === name)!.open(page);
+  await screen.open(page);
 }

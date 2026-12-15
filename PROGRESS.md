@@ -158,13 +158,15 @@ After the old engine was removed, the whole project was tested for gaps, partial
 - *More Windows settings.* The taskbar's alignment and its search and Task View buttons, the fit of the desktop picture, and 29 region formats, which made settings able to hold text. A taskbar setting that a new PC starts without is read as what Windows does without it and created when the old PC's differs. Windows refused a write to the Widgets button on the development PC, so it is only listed. The desktop picture is carried as a file and set through Windows. Setting it is tested only on the CI runner, because the test changes the desktop.
 - *Cables are named.* The destination step says which cables connect two PCs and that an ordinary USB-C cable does not.
 - *Version 0.11.0*, with the identifier `org.migrasoft.app`.
+- *Registry settings follow the profile to its new name.* A text value that names the old profile's folder as a whole path, or the start of one, is written naming the new one. Tested on the real registry with a key of the test's own, through the same functions the app calls.
+- *A restore says when the backup may not fit.* The restore screen compares what the backup was counted to hold with the room on each drive it writes to, and says so without refusing.
+- *The new settings are applied for real on the CI runner.* A test there changes the short date format and the taskbar alignment of the runner's own account, reads them back and puts them back.
 
 **Still open.** Each is a real gap.
 
 1. *The restart as administrator has never been run.* The new copy waits for the old one to close before opening its window, because the part of Windows that draws the window will not share its data between two levels of rights. That reasoning is from the documentation; only a person at the consent prompt can confirm it.
 2. *The rewritten snapshot code has run only on the CI runner.* Its first real snapshot there is the only one it has taken. Cloud folders read through a snapshot are untried: on the development PC, read without one, the files of a OneDrive folder appear as ordinary files and the online-only ones are recognised and skipped (33 of about 2,000), which is the intended behaviour, but a snapshot shows such files differently.
-3. *A restore does not check the room on the new PC first.* It stops with the reason when the drive is full. A check beforehand would wrongly refuse the second run of an interrupted restore, which needs far less than the backup's size, and the backup does not record each folder's size.
-4. *The new settings have not changed a real desktop.* Region formats, taskbar options and application registry keys are written by code tested on registry keys of the test's own, and the app has only applied settings to a PC that already had the same values.
+3. *The new settings have not changed a desktop anyone uses.* Region formats and the taskbar alignment are applied for real only on the CI runner, and application registry keys only to keys of the tests' own. The app itself has only applied settings to a PC that already had the same values.
 
 **For the owner to decide.** These are about what the product is, not about faults.
 

@@ -2,7 +2,7 @@
 import React, { useEffect, useRef, useState } from 'react';
 import {
   api, count, message, size,
-  type BackupInfo, type CarriedSettings, type Found, type Overview, type RestoreDone,
+  type BackupInfo, type CarriedSettings, type Drive, type Found, type Overview, type RestoreDone,
 } from './api';
 import { Browse, Fact, Note, Problem, Running, SkippedList, Step, Steps, useJob, useLoaded } from './common';
 
@@ -302,6 +302,13 @@ function Contents(props: {
     }
   };
   const [problem, setProblem] = useState('');
+  // A drive that something is put onto and that has less room than the backup
+  // holds. This is said and not refused: a second run of an interrupted restore
+  // needs far less room than the backup's size.
+  const drives = useLoaded<Drive[]>(() => api.drives(), []);
+  const short = (drives.value ?? []).find(drive =>
+    drive.free < info.bytes
+    && targets.some(target => target?.toLowerCase().startsWith(drive.root.toLowerCase())));
   const setTarget = (index: number, target: string | null) =>
     setTargets(now => now.map((t, i) => (i === index ? target : t)));
   const anything = targets.some(t => t !== null && t !== '') || settings;
@@ -393,6 +400,13 @@ function Contents(props: {
               </p>
               {overview.can_elevate && <button onClick={elevate}>Restart as administrator</button>}
             </div>
+          )}
+          {short && (
+            <Note tone="warning">
+              This backup holds {size(info.bytes)} and drive {short.root.slice(0, 2)} has {size(short.free)}{' '}
+              free. If it does not all fit, the restore stops when the drive is full and keeps what it has put
+              back.
+            </Note>
           )}
           <Problem>{elevating}</Problem>
         </fieldset>

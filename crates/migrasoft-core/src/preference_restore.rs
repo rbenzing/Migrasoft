@@ -779,6 +779,52 @@ mod tests {
         assert!(checked > 0, "no setting could be checked");
     }
 
+    /// Changes real settings of the signed-in user and puts them back, so it
+    /// runs only on the CI runner, whose desktop is nobody's.
+    #[cfg(windows)]
+    #[test]
+    fn real_settings_are_changed_and_put_back_on_the_ci_runner() {
+        if std::env::var_os("CI").is_none() {
+            return;
+        }
+        let before = settings::capture().unwrap();
+        let mut wanted = before.clone();
+        // Text, and a setting that a new PC has no value for until it is changed.
+        let date = match before.values.get("region.short_date") {
+            Some(Value::Text(date)) if date == "yyyy-MM-dd" => "dd/MM/yyyy",
+            _ => "yyyy-MM-dd",
+        };
+        wanted.omitted.remove("region.short_date");
+        wanted
+            .values
+            .insert("region.short_date".into(), date.into());
+        let centred = before.values.get("taskbar.alignment") != Some(&0.into());
+        wanted.omitted.remove("taskbar.alignment");
+        wanted
+            .values
+            .insert("taskbar.alignment".into(), u32::from(!centred).into());
+
+        let mut registry = Registry::signed_in_user();
+        let carried = carry(&mut registry, &wanted, &before).unwrap();
+        // A runner whose Windows has no taskbar key lists that one by hand.
+        assert_eq!(carried.status, Status::Applied, "{}", carried.detail);
+        assert!(!carried.changed.is_empty());
+        let after = settings::capture().unwrap();
+        for change in &carried.changed {
+            assert_eq!(
+                after.values.get(&change.id),
+                Some(&change.after),
+                "{}",
+                change.id
+            );
+        }
+        migrasoft_winfs::user_preferences::announce("intl");
+
+        let back = carry(&mut registry, &before, &after).unwrap();
+        assert_eq!(back.status, Status::Applied, "{}", back.detail);
+        assert_eq!(settings::capture().unwrap().values, before.values);
+    }
+
     /// Reads this PC's real settings; writes only to the in-memory store.
     #[cfg(windows)]
     #[test]

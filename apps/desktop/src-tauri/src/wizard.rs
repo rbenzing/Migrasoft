@@ -921,6 +921,8 @@ pub struct BackupInfo {
     computer: String,
     /// Seconds since 1970-01-01 UTC.
     created: u64,
+    /// How many bytes of files the backup was counted to hold when it was made.
+    bytes: u64,
     roots: Vec<RootInfo>,
     applications: Vec<Application>,
     /// How many settings the backup holds, if any.
@@ -941,6 +943,7 @@ fn backup_info(begin: backup::Begin, documents: &[Document]) -> BackupInfo {
     BackupInfo {
         computer: begin.computer,
         created: begin.created,
+        bytes: begin.expected.bytes,
         roots: begin
             .roots
             .into_iter()
@@ -1145,11 +1148,13 @@ fn restore_from<S: backup::Source>(
             .into_iter()
             .find(|profile| profile.current)
             .map(|profile| PathBuf::from(profile.path));
-        if !settings_belong_here(&roots, targets, &old_profile, mine.as_deref()) {
+        let Some(mine) = mine.filter(|mine| {
+            settings_belong_here(&roots, targets, &old_profile, Some(mine.as_path()))
+        }) else {
             return Ok(None);
-        }
+        };
         let replace = if_there.application_data == Existing::Replace;
-        application_settings::carry(&saved.bytes, replace).map(Some)
+        application_settings::carry(&saved.bytes, replace, &mine.to_string_lossy()).map(Some)
     });
     let (application_settings, application_settings_note) = match registry {
         None => (None, None),

@@ -507,6 +507,28 @@ test('an application that keeps its settings in the registry is carried for them
   await expect(page.getByText('An ordinary USB-C cable does not connect two PCs.')).toBeVisible();
 });
 
+test('a backup that may not fit on the drive it goes to is said, and the restore can still start', async ({ page }) => {
+  await openWithMockIpc(page, { littleRoom: true });
+  await page.getByRole('button', { name: 'Restore to this PC' }).click();
+  await page.getByRole('textbox', { name: 'Password' }).fill('correct horse');
+  await page.getByRole('button', { name: 'Open backup' }).click();
+  const warning = page.getByText('This backup holds 57.3 GB and drive C: has 18.6 GB free.');
+  await expect(warning).toBeVisible();
+  await expect(page.getByRole('button', { name: 'Start restore' })).toBeEnabled();
+  // With the profile left out, nothing goes to drive C: and nothing needs saying.
+  await page.getByRole('checkbox', { name: /Ann/ }).uncheck();
+  await expect(warning).toHaveCount(0);
+});
+
+test('a backup that fits is put back without a warning about room', async ({ page }) => {
+  await openWithMockIpc(page);
+  await page.getByRole('button', { name: 'Restore to this PC' }).click();
+  await page.getByRole('textbox', { name: 'Password' }).fill('correct horse');
+  await page.getByRole('button', { name: 'Open backup' }).click();
+  await expect(page.getByRole('heading', { name: 'What should be put back?' })).toBeVisible();
+  await expect(page.getByText(/This backup holds/)).toHaveCount(0);
+});
+
 test.describe('the Windows folder picker', () => {
   test('Browse adds the folder chosen to the backup', async ({ page }) => {
     await openWithMockIpc(page);
