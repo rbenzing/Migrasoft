@@ -960,11 +960,28 @@ fn secret(password: Option<String>) -> Option<Zeroizing<String>> {
     password.filter(|p| !p.is_empty()).map(Zeroizing::new)
 }
 
+/// The Windows settings among `documents` as they will be applied, and
+/// whether the desktop picture comes with them. How a picture is fitted to the
+/// screen goes with the picture: without it, this PC keeps its own and its fit.
+fn settings_to_apply(
+    documents: &[Document],
+) -> Option<std::io::Result<(settings::Snapshot, bool)>> {
+    let document = |name: &str| documents.iter().find(|d| d.name == name);
+    let has_picture = document(desktop_picture::DOCUMENT).is_some();
+    document(preference_restore::DOCUMENT).map(|saved| {
+        let snapshot = preference_restore::from_document(&saved.bytes)?;
+        Ok(if has_picture {
+            (snapshot, true)
+        } else {
+            (snapshot.without_picture_fit(), false)
+        })
+    })
+}
+
 /// What a backup's description and documents say it holds.
 fn backup_info(begin: backup::Begin, documents: &[Document]) -> BackupInfo {
     let document = |name: &str| documents.iter().find(|d| d.name == name);
-    let settings =
-        document(preference_restore::DOCUMENT).map(|d| preference_restore::from_document(&d.bytes));
+    let settings = settings_to_apply(documents);
     BackupInfo {
         computer: begin.computer,
         created: begin.created,
@@ -984,7 +1001,8 @@ fn backup_info(begin: backup::Begin, documents: &[Document]) -> BackupInfo {
         settings: settings
             .as_ref()
             .and_then(|read| read.as_ref().ok())
-            .map(|snapshot| snapshot.values.len()),
+            // The picture counts as a setting, as it did when the backup was made.
+            .map(|(snapshot, picture)| snapshot.values.len() + usize::from(*picture)),
         settings_error: settings
             .and_then(Result::err)
             .map(|error| error.to_string()),
@@ -1151,19 +1169,9 @@ fn restore_from<S: backup::Source>(
     let report = backup::restore_with(reader, &target, &existing, &mut keep, &mut report)?;
 
     let document = |name: &str| documents.iter().find(|d| d.name == name);
-    let has_picture = document(desktop_picture::DOCUMENT).is_some();
-    let applied = document(preference_restore::DOCUMENT)
+    let applied = settings_to_apply(&documents)
         .filter(|_| apply_settings)
-        .map(|saved| {
-            let snapshot = preference_restore::from_document(&saved.bytes)?;
-            // With no picture to bring, this PC keeps its own, and its fit.
-            let snapshot = if has_picture {
-                snapshot
-            } else {
-                snapshot.without_picture_fit()
-            };
-            preference_restore::carry_settings(&snapshot)
-        });
+        .map(|read| read.and_then(|(snapshot, _)| preference_restore::carry_settings(&snapshot)));
     let (settings, settings_error) = match applied {
         Some(Ok(carried)) => (Some(carried), None),
         Some(Err(error)) => (None, Some(error.to_string())),
@@ -1881,6 +1889,56 @@ mod tests {
         // Damaged.
         let damaged = backup_info(begin(), &settings(b"not settings"));
         assert!(damaged.settings.is_none() && damaged.settings_error.is_some());
+    }
+
+    #[test]
+    fn the_desktop_picture_counts_as_a_setting_and_its_fit_only_with_it() {
+        let begin = backup::Begin {
+            created: 1_800_000_000,
+            computer: "OLD-PC".into(),
+            roots: Vec::new(),
+            documents: Vec::new(),
+            expected: backup::Size::default(),
+        };
+        let mut old_pc = settings::Snapshot {
+            schema: settings::CURRENT_SCHEMA,
+            values: Default::default(),
+            omitted: settings::RULES
+                .iter()
+                .map(|rule| (rule.id.to_owned(), settings::Observation::Missing))
+                .collect(),
+        };
+        for (id, value) in [
+            ("theme.apps_light", 1),
+            ("desktop.picture_fit", 10),
+            ("desktop.picture_tile", 0),
+        ] {
+            old_pc.omitted.remove(id);
+            old_pc.values.insert(id.to_owned(), value.into());
+        }
+        let mut documents = vec![Document {
+            name: preference_restore::DOCUMENT.into(),
+            bytes: preference_restore::to_document(&old_pc).unwrap(),
+        }];
+        // A plain desktop on the old PC: this PC keeps its picture and its fit.
+        let (applied, picture) = settings_to_apply(&documents).unwrap().unwrap();
+        assert!(!picture);
+        assert_eq!(
+            applied.values.keys().collect::<Vec<_>>(),
+            ["theme.apps_light"]
+        );
+        assert_eq!(backup_info(begin.clone(), &documents).settings, Some(1));
+
+        documents.push(Document {
+            name: desktop_picture::DOCUMENT.into(),
+            bytes: b"BM a picture".to_vec(),
+        });
+        let (applied, picture) = settings_to_apply(&documents).unwrap().unwrap();
+        assert!(picture);
+        assert_eq!(applied, old_pc);
+        // The three settings and the picture, as the backup's own screen counted them.
+        assert_eq!(backup_info(begin, &documents).settings, Some(4));
+        assert!(settings_to_apply(&[]).is_none());
     }
 
     #[test]
