@@ -865,7 +865,12 @@ mod tests {
         }
         impl Drop for Scratch {
             fn drop(&mut self) {
-                let _ = RegKey::predef(HKEY_CURRENT_USER).delete_subkey_all(&self.name);
+                let removed = RegKey::predef(HKEY_CURRENT_USER).delete_subkey_all(&self.name);
+                // A key left behind is litter in the user's registry, so the
+                // test fails for it, unless it is failing already.
+                if !std::thread::panicking() {
+                    removed.expect("the test's own key could not be removed");
+                }
             }
         }
 
@@ -1184,8 +1189,11 @@ mod tests {
             struct Own(String);
             impl Drop for Own {
                 fn drop(&mut self) {
-                    let _ = RegKey::predef(HKEY_CURRENT_USER)
+                    let removed = RegKey::predef(HKEY_CURRENT_USER)
                         .delete_subkey_all(format!(r"Software\{}", self.0));
+                    if !std::thread::panicking() {
+                        removed.expect("the test's own key could not be removed");
+                    }
                 }
             }
             let own = Own(format!("MigrasoftTestVendor{}", std::process::id()));

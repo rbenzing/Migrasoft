@@ -639,8 +639,26 @@ mod tests {
     impl Drop for ScratchKey {
         fn drop(&mut self) {
             use winreg::{RegKey, enums::HKEY_CURRENT_USER};
-            let _ = RegKey::predef(HKEY_CURRENT_USER).delete_subkey_all(&self.name);
+            let removed = RegKey::predef(HKEY_CURRENT_USER).delete_subkey_all(&self.name);
+            // A key left behind is litter in the user's registry, so the test
+            // fails for it, unless it is failing already.
+            if !std::thread::panicking() {
+                removed.expect("the test's own key could not be removed");
+            }
         }
+    }
+
+    /// The guard on the tests themselves: one whose key cannot be removed fails.
+    #[cfg(windows)]
+    #[test]
+    #[should_panic(expected = "could not be removed")]
+    fn a_test_that_cannot_remove_its_own_key_fails() {
+        use winreg::{RegKey, enums::HKEY_CURRENT_USER};
+        let scratch = ScratchKey::new("guard");
+        // Gone already, so that removing it afterwards reports a failure.
+        RegKey::predef(HKEY_CURRENT_USER)
+            .delete_subkey_all(&scratch.name)
+            .unwrap();
     }
 
     /// The real registry code, on a key of the test's own: nothing of this PC's is changed.
