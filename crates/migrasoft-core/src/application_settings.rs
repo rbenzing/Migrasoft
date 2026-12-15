@@ -269,6 +269,7 @@ pub fn profile_of(document: &[u8]) -> io::Result<String> {
 mod registry {
     use super::*;
     use crate::applications::{self, Candidate};
+    use std::collections::BTreeSet;
     use winreg::{RegKey, RegValue, enums::*};
 
     fn kind_number(kind: &RegType) -> Option<u32> {
@@ -307,11 +308,28 @@ mod registry {
         RegKey::predef(HKEY_CURRENT_USER).open_subkey_with_flags("Software", KEY_READ | KEY_WRITE)
     }
 
+    /// The names of the keys in `key`, each once. Windows lists keys by their
+    /// place in an order, so when another program adds or removes a key while
+    /// the list is being read, a key can come up twice or not at all. The
+    /// list is therefore read until two readings agree.
+    fn names(key: &RegKey) -> BTreeSet<String> {
+        let read = || key.enum_keys().flatten().collect::<BTreeSet<String>>();
+        let mut names = read();
+        for _ in 0..3 {
+            let again = read();
+            if again == names {
+                break;
+            }
+            names = again;
+        }
+        names
+    }
+
     /// The keys one and two levels below `software` that may be an
     /// application's own, in the form the name rules take.
     pub fn candidates(software: &RegKey) -> Vec<Candidate> {
         let mut found = Vec::new();
-        for first in software.enum_keys().flatten() {
+        for first in names(software) {
             let one = vec![first.clone()];
             if !allowed(&one) {
                 continue;
@@ -319,7 +337,7 @@ mod registry {
             let Ok(key) = software.open_subkey_with_flags(&first, KEY_READ) else {
                 continue;
             };
-            for second in key.enum_keys().flatten() {
+            for second in names(&key) {
                 let two = vec![first.clone(), second];
                 if allowed(&two) {
                     found.push(Candidate {
@@ -391,8 +409,9 @@ mod registry {
             path: path.to_vec(),
             values,
         });
-        let mut inner: Vec<String> = key.enum_keys().collect::<io::Result<_>>()?;
-        inner.sort();
+        // In order, and each once. A key that changes while it is read is
+        // carried as it was found: its application is running.
+        let inner: BTreeSet<String> = key.enum_keys().collect::<io::Result<_>>()?;
         for name in inner {
             let mut below = path.to_vec();
             below.push(name);
@@ -1204,13 +1223,8 @@ mod tests {
             );
         }
 
-        /// Reads this PC's registry; writes nothing.
-        #[test]
-        fn this_pcs_applications_and_their_keys_are_read() {
-            let software = software().unwrap();
-            for candidate in candidates(&software) {
-                assert!(allowed(&candidate.path[1..]), "{:?}", candidate.path);
-            }
+        /// The applications installed on this PC, with the keys found for them.
+        fn this_pcs_applications(software: &RegKey) -> Vec<Application> {
             let mut applications: Vec<Application> = crate::applications::installed()
                 .into_iter()
                 .map(|installed| Application {
@@ -1219,13 +1233,62 @@ mod tests {
                     registry: Vec::new(),
                 })
                 .collect();
-            find(&software, &mut applications);
-            for application in &applications {
+            find(software, &mut applications);
+            applications
+        }
+
+        /// Reads this PC's registry; writes nothing.
+        #[test]
+        fn this_pcs_applications_and_their_keys_are_read() {
+            let software = software().unwrap();
+            for candidate in candidates(&software) {
+                assert!(allowed(&candidate.path[1..]), "{:?}", candidate.path);
+            }
+            for application in this_pcs_applications(&software) {
+                let mut once = application.registry.clone();
+                once.sort();
+                once.dedup();
+                assert_eq!(once.len(), application.registry.len(), "a key twice");
                 for key in &application.registry {
                     assert!(allowed(key), "{key:?}");
                     println!("{} -> {}", application.installed.name, key.join("\\"));
                 }
             }
+        }
+
+        /// What real applications keep in their keys, rather than what a test
+        /// thought to put there: this PC's own keys are read, written into a
+        /// key of the test's own, and read from there again. Nothing of this
+        /// PC's is changed.
+        #[test]
+        fn this_pcs_own_keys_are_the_same_after_being_carried_into_a_key_of_the_tests() {
+            let software = software().unwrap();
+            let applications = this_pcs_applications(&software);
+            // A folder no value names, so that nothing is moved to it.
+            let profile = r"C:\Users\Nobody of that name";
+            let Some(document) = capture(&software, &applications, profile).unwrap().document
+            else {
+                return; // No application here keeps anything in the registry.
+            };
+            let read = from_document(&document).unwrap();
+            let values: usize = read.keys.iter().map(|key| key.values.len()).sum();
+
+            let new_pc = Scratch::new("this pc");
+            let carried = carry(&new_pc.key, &document, false, profile).unwrap();
+            assert_eq!(
+                (carried.written, carried.kept, carried.failed),
+                (values, 0, 0)
+            );
+            let again = capture(&new_pc.key, &applications, profile)
+                .unwrap()
+                .document
+                .expect("the keys are there now");
+            let again = from_document(&again).unwrap();
+            assert_eq!(again.keys.len(), read.keys.len());
+            for (after, before) in again.keys.iter().zip(&read.keys) {
+                assert_eq!(after, before, "{}", before.path.join("\\"));
+            }
+            println!("{} keys, {values} values", read.keys.len());
         }
     }
 }

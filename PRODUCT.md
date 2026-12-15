@@ -45,7 +45,7 @@ All confirmed by the owner on 2026-12-14.
 - **Application data** from the old PC is put back over what a freshly installed application made for itself, by default; the restore screen has a checkbox to turn that off. The user's own files follow "keep" or "replace".
 - **Application settings in the registry** are carried for the chosen applications, when a key below the user's `Software` key clearly belongs to one by its name or its publisher's, and are put back with the application data. Windows' own keys are never read or written. They are the signed-in user's, and go where that user's profile goes.
 - **Windows settings** include the desktop picture, the taskbar's alignment and its search and Task View buttons, and the region's formats. Start and taskbar pins, default apps, Wi-Fi passwords and printers are left out: Windows does not let another program set them reliably.
-- **Version 0.11.0** is the first of the rework, with the identifier `org.migrasoft.app`. It is still a pre-release until it has been run on real hardware.
+- **Version 0.11.0** (now 0.11.1) is the first of the rework, with the identifier `org.migrasoft.app`. It is still a pre-release until it has been run on real hardware.
 - **Folders are chosen** in the Windows folder picker, with a Browse button beside every path field. A path can still be typed.
 - **A restore leaves a report** on the signed-in user's desktop, as a text file: what was restored, the applications to install again, the settings to set by hand and anything that was skipped. It is written without asking, and never over an earlier report.
 - **Administrator rights** are requested only when needed: when a profile other than the signed-in user's is selected. The app starts without them.

@@ -597,6 +597,9 @@ mod tests {
     impl ScratchKey {
         fn new(test: &str) -> Self {
             use winreg::{RegKey, enums::HKEY_CURRENT_USER};
+            // Below `Software`: directly below the user's root, Windows takes
+            // the copy of the File Explorer key for the real one, which it
+            // protects, and refuses to delete it.
             let name = format!(r"Software\Migrasoft test {test} {}", std::process::id());
             let (key, _) = RegKey::predef(HKEY_CURRENT_USER)
                 .create_subkey(&name)

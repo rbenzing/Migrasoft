@@ -51,6 +51,9 @@ const MAX_TEXT: u32 = 79;
 /// A setting can be absent from a backup's document because it has been added
 /// since. A document of this schema is read as the current one: see [`Snapshot::current`].
 const REGION_AS_TEXT_SCHEMA: u32 = 4;
+/// The version that wrote that schema read these two from values that Windows
+/// does not act on, so what it saved for them says nothing about the old PC.
+const MISREAD: [&str; 2] = ["explorer.checkbox_selection", "explorer.compressed_color"];
 /// The theme, mouse, keyboard and first File Explorer settings head the list
 /// and are all applied on the new PC.
 const FIRST_APPLIED: usize = 9;
@@ -219,7 +222,7 @@ pub const RULES: &[Rule] = &[
         id: "explorer.checkbox_selection",
         label: "Item check boxes",
         key: EXPLORER,
-        value: "UseCheckBoxes",
+        value: "AutoCheckSelect",
         min: 0,
         max: 1,
         encoding: Encoding::Dword,
@@ -255,7 +258,9 @@ pub const RULES: &[Rule] = &[
         id: "explorer.compressed_color",
         label: "Show compressed and encrypted files in color",
         key: EXPLORER,
-        value: "ShowCompColor",
+        // `ShowCompColor` is also there on every PC, left from older versions
+        // of Windows, which no longer act on it.
+        value: "ShowEncryptCompressedColor",
         min: 0,
         max: 1,
         encoding: Encoding::Dword,
@@ -589,6 +594,11 @@ pub fn writable(rule: &Rule) -> bool {
                 | "desktop.picture_tile"
         )
 }
+/// True for the settings that say how the desktop picture is fitted to the
+/// screen. They are carried with the picture and not without it.
+pub fn fits_picture(rule: &Rule) -> bool {
+    rule.id.starts_with("desktop.")
+}
 /// What Windows does when the setting has no value in the registry, for the
 /// settings a new PC starts without. Such a setting is read as this value, and
 /// writing another one creates it.
@@ -596,6 +606,9 @@ pub fn absent(rule: &Rule) -> Option<u32> {
     match rule.id {
         // Centred, and shown.
         "taskbar.alignment" | "taskbar.task_view" => Some(1),
+        // Windows' own list of the Folder Options settings gives these.
+        "explorer.folder_size_tip" => Some(1),
+        "explorer.compressed_color" => Some(0),
         _ => None,
     }
 }
@@ -649,11 +662,15 @@ pub fn encode(rule: &Rule, value: &Value) -> Option<Vec<u8>> {
 }
 impl Snapshot {
     /// This snapshot as one of the current schema, if it was made with the one
-    /// before, which kept the region's choices as text: "1" becomes 1. It is
-    /// still to be checked by [`Snapshot::validate`].
+    /// before, which kept the region's choices as text: "1" becomes 1. The two
+    /// settings that version misread are left out, as if the old PC had none.
+    /// It is still to be checked by [`Snapshot::validate`].
     pub fn current(mut self) -> Self {
         if self.schema != REGION_AS_TEXT_SCHEMA {
             return self;
+        }
+        for id in MISREAD {
+            self.leave_out(id);
         }
         for rule in RULES {
             if rule.encoding != Encoding::DecimalString {
@@ -667,6 +684,21 @@ impl Snapshot {
             }
         }
         self.schema = CURRENT_SCHEMA;
+        self
+    }
+    /// Makes the setting `id` one the old PC had no value for.
+    fn leave_out(&mut self, id: &str) {
+        if self.values.remove(id).is_some() {
+            self.omitted.insert(id.into(), Observation::Missing);
+        }
+    }
+    /// This snapshot without how the desktop picture is fitted to the screen.
+    /// The fit goes with the picture: applied without it, it would refit the
+    /// picture the new PC already has.
+    pub fn without_picture_fit(mut self) -> Self {
+        for rule in RULES.iter().filter(|rule| fits_picture(rule)) {
+            self.leave_out(rule.id);
+        }
         self
     }
     pub fn validate(&self) -> io::Result<()> {
@@ -1020,6 +1052,19 @@ mod tests {
         now.validate().unwrap();
         assert_eq!(now.values["region.date_order"], Value::Number(1));
         assert_eq!(now.values["region.short_date"], "d/M/yyyy".into());
+        // What that version read from a value Windows does not act on is dropped.
+        let mut misread = empty();
+        misread.schema = 4;
+        for id in MISREAD {
+            set(&mut misread, id, 1);
+        }
+        set(&mut misread, "explorer.hidden", 1);
+        let now = misread.current();
+        now.validate().unwrap();
+        for id in MISREAD {
+            assert_eq!(now.omitted.get(id), Some(&Observation::Missing), "{id}");
+        }
+        assert_eq!(now.values["explorer.hidden"], Value::Number(1));
         // What was not a number then is not made one, and is refused.
         before.values.insert("region.date_order".into(), "x".into());
         assert!(before.clone().current().validate().is_err());
@@ -1031,13 +1076,77 @@ mod tests {
         assert!(older.current().validate().is_err());
     }
     #[test]
+    fn the_fit_of_the_desktop_picture_can_be_left_out_with_the_picture() {
+        let mut old_pc = empty();
+        set(&mut old_pc, "desktop.picture_fit", 6);
+        set(&mut old_pc, "desktop.picture_tile", 1);
+        set(&mut old_pc, "explorer.hidden", 1);
+        let without = old_pc.without_picture_fit();
+        without.validate().unwrap();
+        assert_eq!(without.values.len(), 1);
+        assert_eq!(without.values["explorer.hidden"], Value::Number(1));
+        let fit: Vec<&str> = RULES
+            .iter()
+            .filter(|rule| fits_picture(rule))
+            .map(|rule| rule.id)
+            .collect();
+        assert_eq!(fit, ["desktop.picture_fit", "desktop.picture_tile"]);
+    }
+    #[test]
     fn a_setting_a_new_pc_starts_without_has_the_value_windows_acts_on() {
         let default = |id: &str| absent(RULES.iter().find(|r| r.id == id).unwrap());
         assert_eq!(default("taskbar.alignment"), Some(1));
         assert_eq!(default("taskbar.task_view"), Some(1));
+        assert_eq!(default("explorer.folder_size_tip"), Some(1));
+        assert_eq!(default("explorer.compressed_color"), Some(0));
         // What Windows does without these differs from one version to the next.
         assert_eq!(default("taskbar.search"), None);
         assert_eq!(default("theme.apps_light"), None);
+    }
+    /// Windows keeps its own list of the Folder Options settings: for each, the
+    /// value it is kept in and what Windows does when that value is absent.
+    /// The rules are held against the list of the PC the test runs on, so a
+    /// rule cannot name a value that Windows does not act on.
+    #[cfg(windows)]
+    #[test]
+    fn the_file_explorer_settings_are_the_ones_windows_itself_lists() {
+        use winreg::{RegKey, enums::*};
+        fn list(key: &RegKey, listed: &mut BTreeMap<String, Option<u32>>) {
+            if let (Ok(path), Ok(name)) = (
+                key.get_value::<String, _>("RegPath"),
+                key.get_value::<String, _>("ValueName"),
+            ) && path.eq_ignore_ascii_case(EXPLORER)
+            {
+                listed.insert(
+                    name.to_ascii_lowercase(),
+                    key.get_value::<u32, _>("DefaultValue").ok(),
+                );
+            }
+            for name in key.enum_keys().flatten() {
+                if let Ok(inner) = key.open_subkey_with_flags(&name, KEY_READ) {
+                    list(&inner, listed);
+                }
+            }
+        }
+        let folder_options = RegKey::predef(HKEY_LOCAL_MACHINE)
+            .open_subkey_with_flags(
+                r"SOFTWARE\Microsoft\Windows\CurrentVersion\Explorer\Advanced\Folder",
+                KEY_READ | KEY_WOW64_64KEY,
+            )
+            .unwrap();
+        let mut listed = BTreeMap::new();
+        list(&folder_options, &mut listed);
+        let mut checked = 0;
+        for rule in RULES.iter().filter(|r| r.id.starts_with("explorer.")) {
+            let default = listed
+                .get(&rule.value.to_ascii_lowercase())
+                .unwrap_or_else(|| panic!("Windows does not list {} ({})", rule.value, rule.id));
+            if let Some(assumed) = absent(rule) {
+                assert_eq!(Some(assumed), *default, "{}", rule.id);
+            }
+            checked += 1;
+        }
+        assert_eq!(checked, 10);
     }
     #[cfg(windows)]
     #[test]

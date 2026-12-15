@@ -1,11 +1,17 @@
-## Unreleased
+## 0.11.1 — Settings checked against a real desktop
 
+- Read "Item check boxes" and "Show compressed and encrypted files in color" from the registry values Windows acts on. 0.11.0 read two that Windows does not use, so it never carried the first and carried a leftover value for the second. What a 0.11.0 backup holds for these two is not applied.
+- Apply "Folder size in tips" and the color of compressed files on a PC that has never changed them, where they have no value in the registry yet.
+- Carry how the desktop picture is fitted to the screen only together with the picture, and list it only then. Without the picture it would have refitted the picture the new PC already has.
+- Once the picture from a backup is showing, remove the picture of another kind that an earlier restore saved beside it.
+- List an application's registry key once, and do not miss one, when another program changes the registry while the list is being read.
 - Where a carried registry setting names the old profile's folder, make it name the new one, so that an application's recent files and paths still work when the account has another name on the new PC.
 - Say, before a restore starts, when a drive it writes to has less room than the backup holds. The restore is not refused: a second run of an interrupted restore needs far less.
 - Check the region formats in a backup against what Windows would hold there before applying them, and refuse a backup's settings that do not pass. Settings from 0.11.0 backups are still applied.
 - Carry Windows' own copy of the desktop picture when the file the user chose is too large, of another kind, or gone, and list the picture to set by hand when neither can be carried.
 - Carry the rest of an application's registry key when one value in it cannot be read, never let the registry settings stop a backup from being made, and say in the result which keys were left out.
 - Say what was written when registry settings are put back, not what the backup held; list the settings to check when applying them stops part-way; and say when a backup's settings were saved by a version this one does not read.
+- Still a pre-release: it has not been run between two real PCs.
 
 ## 0.11.0 — One full backup, in a wizard
 

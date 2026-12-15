@@ -394,16 +394,20 @@ pub async fn wizard_settings() -> CommandResult<Vec<SettingRow>> {
     tauri::async_runtime::spawn_blocking(|| {
         let snapshot = settings::capture().map_err(text)?;
         // A picture that cannot be carried is listed for the user to set again.
-        let picture = match desktop_picture::capture() {
+        let picture = desktop_picture::capture();
+        let carried = matches!(picture, Ok(Some(_)));
+        let picture = match picture {
             Ok(None) => None,
-            carried => Some(SettingRow {
+            _ => Some(SettingRow {
                 label: "Desktop picture".into(),
-                applied: carried.is_ok(),
+                applied: carried,
             }),
         };
         Ok(settings::RULES
             .iter()
             .filter(|rule| snapshot.values.contains_key(rule.id))
+            // How a picture is fitted is of no use without the picture.
+            .filter(|rule| carried || !settings::fits_picture(rule))
             .map(|rule| SettingRow {
                 label: rule.label.into(),
                 applied: settings::writable(rule),
@@ -1147,11 +1151,18 @@ fn restore_from<S: backup::Source>(
     let report = backup::restore_with(reader, &target, &existing, &mut keep, &mut report)?;
 
     let document = |name: &str| documents.iter().find(|d| d.name == name);
+    let has_picture = document(desktop_picture::DOCUMENT).is_some();
     let applied = document(preference_restore::DOCUMENT)
         .filter(|_| apply_settings)
         .map(|saved| {
-            preference_restore::from_document(&saved.bytes)
-                .and_then(|snapshot| preference_restore::carry_settings(&snapshot))
+            let snapshot = preference_restore::from_document(&saved.bytes)?;
+            // With no picture to bring, this PC keeps its own, and its fit.
+            let snapshot = if has_picture {
+                snapshot
+            } else {
+                snapshot.without_picture_fit()
+            };
+            preference_restore::carry_settings(&snapshot)
         });
     let (settings, settings_error) = match applied {
         Some(Ok(carried)) => (Some(carried), None),
