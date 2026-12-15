@@ -319,8 +319,10 @@ pub fn describe(folder: &Path, password: Option<&[u8]>) -> Result<(Begin, Vec<Do
     Ok((reader.begin().clone(), documents))
 }
 
-/// A folder name for a backup of `computer` made at `created` (seconds since
-/// 1970-01-01 UTC), such as `Migrasoft Backup OFFICE-PC 2026-12-14`.
+/// A folder name for a backup of `computer` made at `created`, such as
+/// `Migrasoft Backup OFFICE-PC 2026-12-14`. `created` is in seconds since
+/// 1970-01-01 by the clock whose date the name is to carry: the PC's own, so
+/// that a backup made in the evening is not named after tomorrow.
 pub fn backup_name(computer: &str, created: u64) -> String {
     let computer: String = computer
         .chars()

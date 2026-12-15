@@ -476,9 +476,17 @@ fn now() -> u64 {
         .map_or(0, |since| since.as_secs())
 }
 
-/// A name for a new backup folder in `destination` that is not taken.
+/// `created`, in seconds since 1970-01-01 UTC, as the same count by a clock
+/// that is `east` seconds ahead of UTC.
+fn local(created: u64, east: i64) -> u64 {
+    created.saturating_add_signed(east)
+}
+
+/// A name for a new backup folder in `destination` that is not taken, dated
+/// by this PC's clock.
 fn free_name(destination: &Path, created: u64) -> CommandResult<String> {
-    let base = job::backup_name(&computer(), created);
+    let east = migrasoft_winfs::local_time::seconds_east_of_utc();
+    let base = job::backup_name(&computer(), local(created, east));
     (1..100)
         .map(|n| {
             if n == 1 {
@@ -1889,6 +1897,18 @@ mod tests {
         // Damaged.
         let damaged = backup_info(begin(), &settings(b"not settings"));
         assert!(damaged.settings.is_none() && damaged.settings_error.is_some());
+    }
+
+    #[test]
+    fn a_backup_is_dated_by_the_pcs_own_clock() {
+        // 01:20 on 15 December in UTC is 20:20 on the 14th in New York.
+        let created = 1_797_297_600 + 80 * 60;
+        let name = |east| job::backup_name("PC", local(created, east));
+        assert_eq!(name(0), "Migrasoft Backup PC 2026-12-15");
+        assert_eq!(name(-5 * 3600), "Migrasoft Backup PC 2026-12-14");
+        // And east of UTC a backup late in the evening is already tomorrow's there.
+        assert_eq!(name(14 * 3600), "Migrasoft Backup PC 2026-12-15");
+        assert_eq!(local(0, -3600), 0, "never before the clock began");
     }
 
     #[test]

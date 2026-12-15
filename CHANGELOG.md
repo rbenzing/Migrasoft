@@ -5,6 +5,8 @@
 - Carry how the desktop picture is fitted to the screen only together with the picture, and list it only then. Without the picture it would have refitted the picture the new PC already has.
 - Once the picture from a backup is showing, remove the picture of another kind that an earlier restore saved beside it.
 - List an application's registry key once, and do not miss one, when another program changes the registry while the list is being read.
+- Name a backup's folder after the date on the PC's own clock. It used the date in UTC, which in the evening in the Americas is already tomorrow's.
+- Count the desktop picture among a backup's settings on the restore screen, as the backup screen does.
 - Where a carried registry setting names the old profile's folder, make it name the new one, so that an application's recent files and paths still work when the account has another name on the new PC.
 - Say, before a restore starts, when a drive it writes to has less room than the backup holds. The restore is not refused: a second run of an interrupted restore needs far less.
 - Check the region formats in a backup against what Windows would hold there before applying them, and refuse a backup's settings that do not pass. Settings from 0.11.0 backups are still applied.

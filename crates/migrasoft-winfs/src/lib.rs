@@ -6,6 +6,7 @@
 pub mod attributes;
 pub mod drives;
 pub mod elevate;
+pub mod local_time;
 pub mod snapshot;
 
 #[cfg(windows)]
