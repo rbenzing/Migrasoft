@@ -140,6 +140,8 @@ export interface Status {
   message: string;
   backup: BackupDone | null;
   restore: RestoreDone | null;
+  /** The app's log file, or empty if it has none. */
+  log: string;
 }
 
 export interface FoundPc {
@@ -213,7 +215,7 @@ export const api = {
   continueReceive: (request: ReceiveRequest) => invoke<void>('wizard_continue_receive', { request }),
   /** Opens the Windows folder picker. Nothing if the user cancels. */
   chooseFolder: () => invoke<string | null>('wizard_choose_folder'),
-  /** Saves the finished restore's report on the desktop, once, and returns the file. */
+  /** Saves the finished backup's or restore's report on the desktop, once, and returns the file. */
   saveReport: (report: string) => invoke<string>('wizard_save_report', { report }),
 };
 
@@ -238,6 +240,21 @@ export function size(bytes: number): string {
 
 export function count(n: number, one: string, many: string): string {
   return `${n.toLocaleString('en-US')} ${n === 1 ? one : many}`;
+}
+
+/** A day for people: "December 14, 2026". */
+export const longDate = (when: Date | number) => new Date(when).toLocaleDateString('en-US', { dateStyle: 'long' });
+
+/** The skipped items as lines of a saved report, under `heading`. Nothing if none were skipped. */
+export function skippedLines(heading: string, total: number, listed: Skipped[], roots: string[]): string[] {
+  if (total === 0) return [];
+  const lines = ['', heading];
+  for (const item of listed) {
+    const root = roots[item.root];
+    lines.push(`- ${root ? `${root}\\` : ''}${item.path}: ${item.reason}`);
+  }
+  if (total > listed.length) lines.push(`The first ${listed.length.toLocaleString('en-US')} are listed.`);
+  return lines;
 }
 
 /** A data folder as the user would see it in File Explorer. */

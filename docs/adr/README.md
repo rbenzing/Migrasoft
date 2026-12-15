@@ -16,7 +16,8 @@ Each record is one decision that shaped Migrasoft: what was decided, why, and wh
 | [0010](0010-engine-without-unsafe-code-or-window.md) | Keep the engine free of unsafe code and of the window | Accepted |
 | [0011](0011-read-a-backup-back-after-writing.md) | Read a backup back from the drive after writing it | Accepted |
 | [0012](0012-accept-the-curve-library-advisory.md) | Accept the curve library's advisory until `spake2` moves on | Accepted |
-| [0013](0013-release-from-a-tag-as-a-pre-release.md) | Release from a tag; stay a pre-release until run on real hardware | Accepted |
+| [0013](0013-release-from-a-tag-as-a-pre-release.md) | Release from a tag; stay a pre-release until run on real hardware | Accepted; what the product says of itself is replaced by 0014 |
+| [0014](0014-release-candidates-and-a-plain-notice.md) | Number the candidates for 1.0.0, and say plainly who is responsible | Accepted |
 
 ## Adding one
 

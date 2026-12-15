@@ -1,11 +1,13 @@
 // Restore to this PC: choose the backup, choose what to put back and where, go.
 import React, { useEffect, useRef, useState } from 'react';
 import {
-  api, count, message, size,
+  api, count, longDate, message, size, skippedLines,
   type Application, type BackupInfo, type CarriedSettings, type Drive, type Found, type Overview,
   type RestoreDone,
 } from './api';
-import { Browse, Fact, Note, Problem, Running, SkippedList, Step, Steps, useJob, useLoaded } from './common';
+import {
+  Browse, Fact, Note, Problem, Running, SkippedList, Step, Steps, Unfinished, useJob, useLoaded, useSavedReport,
+} from './common';
 
 const STEPS = ['Backup', 'Contents', 'Restore'];
 const RECEIVE_STEPS = ['Connect', 'Contents', 'Restore'];
@@ -517,7 +519,7 @@ function RestoreRun(props: { info: BackupInfo | null; fromPc?: boolean; onExit: 
         : 'Files already restored stay where they are. You can run the restore again.'}
       actions={done}
     >
-      <Problem>{status.message}</Problem>
+      <Unfinished status={status} />
     </Step>
   );
 }
@@ -535,8 +537,6 @@ function settingsSummary(settings: CarriedSettings): string {
       return `Stopped part-way: some settings may have changed and others not. Check the ones listed to check. ${settings.detail}`;
   }
 }
-
-const longDate = (when: Date | number) => new Date(when).toLocaleDateString('en-US', { dateStyle: 'long' });
 
 /** What a finished restore did, in the words the screen and the saved report share. */
 function restoreFacts(result: RestoreDone): [label: string, value: string][] {
@@ -601,16 +601,10 @@ function reportText(result: RestoreDone, info: BackupInfo | null): string {
     lines.push('', 'Settings to check');
     for (const item of toCheck(settings)) lines.push(`- ${item.label} (this PC had: ${item.before}, old PC: ${item.after})`);
   }
-  if (report.skipped > 0) {
-    lines.push('', `${count(report.skipped, 'item was', 'items were')} not restored`);
-    for (const item of report.skipped_listed) {
-      const root = info?.roots[item.root]?.label;
-      lines.push(`- ${root ? `${root}\\` : ''}${item.path}: ${item.reason}`);
-    }
-    if (report.skipped > report.skipped_listed.length) {
-      lines.push(`The first ${report.skipped_listed.length.toLocaleString('en-US')} are listed.`);
-    }
-  }
+  lines.push(...skippedLines(
+    `${count(report.skipped, 'item was', 'items were')} not restored`,
+    report.skipped, report.skipped_listed, info?.roots.map(root => root.label) ?? [],
+  ));
   if (report.backup.skipped > 0) lines.push('', skippedAtBackup(report.backup.skipped));
   return lines.join('\n') + '\n';
 }
@@ -619,19 +613,7 @@ function RestoreResult(props: { result: RestoreDone; info: BackupInfo | null }) 
   const { report, settings, reinstall, applications_listed: listed } = props.result;
   const byHand = settings?.by_hand ?? [];
   const roots = props.info?.roots.map(root => root.label) ?? [];
-  // The result is gone when the window closes, so it is saved where the user
-  // will find it: once, even when React runs effects twice in development.
-  const [saved, setSaved] = useState('');
-  const [notSaved, setNotSaved] = useState('');
-  const asked = useRef(false);
-  useEffect(() => {
-    if (asked.current) return;
-    asked.current = true;
-    api.saveReport(reportText(props.result, props.info)).then(
-      file => setSaved(`Saved as ${file}`),
-      failed => setNotSaved(`This report could not be saved on your desktop. ${message(failed)}`),
-    );
-  }, []);
+  const { saved, notSaved } = useSavedReport(reportText(props.result, props.info));
   return (
     <div className="columns wide-first">
       <div className="stack">

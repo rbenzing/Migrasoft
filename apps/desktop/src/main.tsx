@@ -105,7 +105,6 @@ function App() {
       <header className="top">
         <span className="brand">Migrasoft</span>
         <span className="version">v{version}</span>
-        <span className="version">pre-release</span>
       </header>
       <main>{page}</main>
     </div>

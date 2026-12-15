@@ -19,7 +19,7 @@
 
 Migrasoft moves a person's setup from one Windows 11 PC to another. On the old PC you choose the user profiles and any other folders, the applications whose data to keep, and your Windows settings, then where they go: a drive, or straight to the new PC. On the new PC you choose what to put back. There is nothing to set up first, no schedule and no history to manage, and no cloud service, account or telemetry.
 
-> **Pre-release. Use test data only.** The app has not yet been run between two real PCs. The [production readiness review](docs/prr.md) records what has been verified and what has not.
+> **You use Migrasoft at your own risk.** It comes as it is, without warranty ([license](LICENSE)), and you are responsible for what you do with it. We make no claims for it beyond the PCs we have tested it on ourselves; the [production readiness review](docs/prr.md) says which those are and what was checked on them.
 
 ## ✨ Features
 
@@ -126,36 +126,38 @@ This produces an **unsigned** executable at `apps/desktop/src-tauri/target/relea
 3. Push a matching tag:
 
 ```powershell
-git tag v0.11.1
-git push origin v0.11.1
+git tag v1.0.0-rc.1
+git push origin v1.0.0-rc.1
 ```
 
 The workflow then:
 
 - rejects a tag that differs from the workspace version;
-- runs the full validation workflow;
-- builds the NSIS installer `Migrasoft_<version>_x64-setup.exe`;
-- publishes it with `SHA256SUMS.txt` and two CycloneDX SBOMs (`*.cdx.json`: the Rust crates and the frontend packages that ship in the installer), using the changelog section as the release notes.
+- runs the full validation workflow, which builds the NSIS installer `Migrasoft_<version>_x64-setup.exe`, installs it on fresh Windows runners and uses the installed program through its own window;
+- publishes that same installer with `SHA256SUMS.txt` and two CycloneDX SBOMs (`*.cdx.json`: the Rust crates and the frontend packages that ship in the installer), using the changelog section as the release notes.
 
-Versions before `1.0.0`, and any with a suffix such as `-rc.1`, are marked as pre-releases. The installer is unsigned.
+A version with a suffix, such as the release candidate `1.0.0-rc.1`, is marked as a pre-release on GitHub, as is any version before `1.0.0`. What the numbers mean is in [ADR-0014](docs/adr/0014-release-candidates-and-a-plain-notice.md). The installer is unsigned.
 
 To test the pipeline without publishing anything, run the **Release** workflow by hand from the repository's Actions tab, on any branch. It validates, builds the installer and SBOMs and writes the checksums, then uploads them as a `release-preview` artifact for download instead of creating a release.
 
 ## 🚀 Use
 
-Until the app has been validated on real hardware, try it only in a disposable Windows VM with test files.
+Keep the old PC as it is until you have checked the new one. A backup is not a reason to wipe anything.
 
 On the old PC:
 
 1. Close your other applications, or start Migrasoft as administrator. Otherwise a file that is open in another program is skipped.
 2. Choose **Back up this PC**, then the profiles and any other folders (type a path or use **Browse**), the applications, and whether to carry your Windows settings.
 3. Choose a drive and a password, and start. The backup is one folder on the drive, named after the PC and the date. Or choose **Another PC** and type the code the new PC shows.
+4. Read the result: what was carried, and what was skipped and why. The same is saved as `Migrasoft backup report.txt` on your desktop.
 
 On the new PC:
 
 1. Install the applications you need, sign in, and plug in the drive.
 2. Choose **Restore to this PC**, open the backup (or choose **Receive from another PC** and read out the code), and choose what to put back and where.
 3. Read the result: what was restored, which settings to set by hand, and which applications to install again. The same is saved as `Migrasoft restore report.txt` on your desktop.
+
+If a backup or a restore fails, the screen says why and names the app's log, `%LOCALAPPDATA%\org.migrasoft.app\logs\Migrasoft.log`. The log holds times, folder names, counts and error messages, and never a password. Send it with a report of the problem.
 
 ## 🧪 Testing
 
@@ -170,7 +172,20 @@ npx playwright install chromium
 npm run test:ui
 ```
 
-The snapshot test takes a real Windows snapshot only when it runs as administrator; otherwise it checks that the worker is refused and says so. The browser tests include accessibility checks in both themes. CI runs all three on every push; see [`validation.yml`](.github/workflows/validation.yml).
+The snapshot test takes a real Windows snapshot only when it runs as administrator; otherwise it checks that the worker is refused and says so. The browser tests include accessibility checks in both themes.
+
+None of these runs the finished program. [`real-app/app.mjs`](apps/desktop/real-app/app.mjs) does: it starts the built program, uses its window as a person would, and compares what comes back, file by file.
+
+```powershell
+# from apps/desktop, after a build; E: is a drive to write the backup to
+node real-app/app.mjs files C:\Temp\carry
+node real-app/app.mjs list C:\Temp\carry C:\Temp\carry.json
+node real-app/app.mjs backup --app src-tauri\target\release\migrasoft.exe --folder C:\Temp\carry --drive E: --password "a test password"
+node real-app/app.mjs restore --app src-tauri\target\release\migrasoft.exe --into C:\Temp\back --password "a test password"
+node real-app/app.mjs same C:\Temp\carry.json C:\Temp\back
+```
+
+It carries only the folder it is given and does not apply Windows settings. CI runs all of the above on every push, and also installs the built installer on fresh Windows machines and uses it there: a backup made on one machine is restored on another with its Windows settings, and a backup larger than 4 GiB goes to a FAT32 drive and back. See [`validation.yml`](.github/workflows/validation.yml).
 
 ## ⚠️ Limitations
 

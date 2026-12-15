@@ -25,7 +25,7 @@ The documentation is in [docs/](docs/README.md). Read the rows that match your t
 | Question or reverse an earlier choice | [docs/adr/](docs/adr/README.md) |
 | Work on something not yet decided | [docs/rfc/](docs/rfc/README.md) |
 | Review, test, or say whether something is ready | [docs/prr.md](docs/prr.md) |
-| Release | [README.md](README.md#-releases), [docs/adr/0013](docs/adr/0013-release-from-a-tag-as-a-pre-release.md) |
+| Release | [README.md](README.md#-releases), [docs/adr/0013](docs/adr/0013-release-from-a-tag-as-a-pre-release.md), [docs/adr/0014](docs/adr/0014-release-candidates-and-a-plain-notice.md) |
 
 If a document and the code disagree, say so in your report. Do not pick one silently.
 
@@ -38,6 +38,7 @@ If a document and the code disagree, say so in your report. Do not pick one sile
 | `apps/desktop/src-tauri` | The command layer and the job thread. A separate Cargo workspace |
 | `apps/desktop/src` | The React interface |
 | `apps/desktop/tests` | Browser tests of the interface, with the commands replaced by sample data |
+| `apps/desktop/real-app` | The script that uses the built program through its own window, and what the CI jobs around it need |
 | `docs` | Architecture, data model, design, decisions, proposals, readiness |
 
 ## Commands
@@ -79,7 +80,7 @@ When CI fails, the failing tests and their messages are repeated as annotations 
 - A test that changes a real setting or the desktop picture runs only when the `CI` environment variable is set.
 - Do not change the real desktop, settings or profile of the PC you are working on to try something out.
 
-**Passing tests are not proof that the app works.** The browser tests replace the backend with sample data. After changing a command, the engine or the wizard's flow, run the real program and drive it through its window: start it with `WEBVIEW2_ADDITIONAL_BROWSER_ARGUMENTS=--remote-debugging-port=9333`, connect with Playwright's `connectOverCDP`, back up a small test folder, restore it elsewhere without applying settings, and compare the files.
+**Passing tests are not proof that the app works.** The browser tests replace the backend with sample data. After changing a command, the engine or the wizard's flow, build the program and use it through its window with `apps/desktop/real-app/app.mjs`: make test files, back them up to a drive, restore them elsewhere without applying settings, and compare. The commands are at the top of that file and in the README's Testing section. CI does the same with the installed program on fresh machines, where it also applies settings; the script refuses to install or to apply settings anywhere else.
 
 **Say what happened.** Never weaken a test, silence a warning or hide an error to make a check pass. Report what you ran and what it showed, what you did not run, and what you are unsure of. If something was verified only on the CI runner, or not at all, say that; [docs/prr.md](docs/prr.md) is where it is recorded.
 

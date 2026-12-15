@@ -1,0 +1,22 @@
+name: Install the built Migrasoft
+description: >
+  Installs the installer that this run built, the way a person would, and gets ready the
+  script that uses the installed program through its window (apps/desktop/real-app/app.mjs).
+runs:
+  using: composite
+  steps:
+    - uses: actions/setup-node@v7
+      with:
+        node-version: '26'
+    - name: Install the script's packages
+      shell: bash
+      working-directory: apps/desktop
+      run: npm ci --no-audit --no-fund
+    - uses: actions/download-artifact@v8
+      with:
+        name: installer
+        path: installer
+    - name: Run the installer
+      shell: bash
+      working-directory: apps/desktop
+      run: node real-app/app.mjs install ../../installer/*-setup.exe

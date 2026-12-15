@@ -160,6 +160,9 @@ test.describe('back up', () => {
     await page.getByRole('button', { name: 'Start backup' }).click();
     await expect(page.getByRole('heading', { name: 'The backup did not finish' })).toBeVisible();
     await expect(page.getByRole('alert')).toContainText('not enough space');
+    await expect(page.getByText(
+      'A log of what Migrasoft did was saved as C:\\Users\\Ann\\AppData\\Local\\org.migrasoft.app\\logs\\Migrasoft.log',
+    )).toBeVisible();
     // Nothing is claimed about the drive that the app cannot know.
     await expect(page.getByText('Nothing was left on the drive.')).toHaveCount(0);
 
@@ -561,6 +564,104 @@ test('a backup made without an application\'s registry settings says which', asy
   await expect(page.getByText(
     'Not in the backup: the registry settings in SimonTatham\\PuTTY could not be read when it was made.',
   )).toBeVisible();
+});
+
+test.describe('the report of a backup', () => {
+  const backUp = async (page: Page) => {
+    await toDestination(page);
+    await page.getByRole('radio', { name: /SANDISK/ }).check();
+    await page.getByLabel('Password', { exact: true }).fill('correct horse');
+    await page.getByLabel('Password again').fill('correct horse');
+    await page.getByRole('button', { name: 'Start backup' }).click();
+    await expect(page.getByRole('heading', { name: 'The backup is complete' })).toBeVisible();
+  };
+  const savedReports = (page: Page) => page.evaluate(() =>
+    (window as any).__calls.filter((call: { cmd: string }) => call.cmd === 'wizard_save_report').length);
+
+  test('is saved on the desktop once, with everything the screen says', async ({ page }) => {
+    await openWithMockIpc(page, { registryLeftOut: true });
+    await backUp(page);
+    await expect(page.getByText('Saved as C:\\Users\\Ann\\Desktop\\Migrasoft backup report.txt')).toBeVisible();
+    expect(await savedReports(page)).toBe(1);
+    const lines: string[] = (await lastCall(page, 'wizard_save_report')).report.split('\n');
+    // The second line is the day the backup was made.
+    expect(lines[1]).toMatch(/^[A-Z][a-z]+ \d{1,2}, \d{4}$/);
+    expect([lines[0], ...lines.slice(2)]).toEqual([
+      'Migrasoft backup report',
+      '',
+      'Saved to: E:\\Migrasoft Backup OLD-PC 2026-12-14',
+      'Carried: 48,213 files in 3,120 folders, 57.3 GB',
+      'Protection: Encrypted with your password',
+      'Checked: Read back from the drive and found whole.',
+      'Files in use: Not read from a Windows snapshot (Migrasoft was not started as administrator). A file that was open in another program is in the skipped list below.',
+      'Application settings: Not in the backup: the registry settings in SimonTatham\\PuTTY could not be read when it was made.',
+      '',
+      '2 items were skipped',
+      '- Ann\\Documents\\budget.xlsx: The process cannot access the file because it is being used by another process.',
+      '- Ann\\OneDrive\\Photos\\2019.zip: an online-only file (not downloaded)',
+      '',
+    ]);
+  });
+
+  test('of one sent to another PC says where it went, and nothing about a drive', async ({ page }) => {
+    await openWithMockIpc(page);
+    await toDestination(page);
+    await page.getByRole('radio', { name: 'Another PC' }).check();
+    await page.getByLabel('Code shown on the new PC').fill('4821 7736');
+    await page.getByRole('button', { name: 'Start sending' }).click();
+    await expect(page.getByRole('heading', { name: 'Everything was sent' })).toBeVisible();
+    await expect(page.getByText('Saved as C:\\Users\\Ann\\Desktop\\Migrasoft backup report.txt')).toBeVisible();
+    const report: string = (await lastCall(page, 'wizard_save_report')).report;
+    expect(report).toContain('Sent to: 192.168.1.20\nCarried: 48,213 files in 3,120 folders, 57.3 GB\nFiles in use: ');
+    expect(report).not.toMatch(/Saved to|Protection|Checked/);
+  });
+
+  test('that cannot be saved says so and why', async ({ page }) => {
+    await openWithMockIpc(page, { reportNotSaved: true });
+    await backUp(page);
+    await expect(page.getByRole('alert')).toHaveText('This report could not be saved on your desktop. Access is denied.');
+  });
+
+  test('is not written for a backup that was stopped or did not finish', async ({ page }) => {
+    await openWithMockIpc(page, { outcome: 'failed' });
+    await toDestination(page);
+    await page.getByRole('radio', { name: /SANDISK/ }).check();
+    await page.getByRole('checkbox', { name: /Protect the backup with a password/ }).uncheck();
+    await page.getByRole('button', { name: 'Start backup' }).click();
+    await expect(page.getByRole('heading', { name: 'The backup did not finish' })).toBeVisible();
+    expect(await savedReports(page)).toBe(0);
+  });
+});
+
+test.describe('the log', () => {
+  const failedRestore = async (page: Page) => {
+    await page.getByRole('button', { name: 'Restore to this PC' }).click();
+    await page.getByRole('textbox', { name: 'Password' }).fill('correct horse');
+    await page.getByRole('button', { name: 'Open backup' }).click();
+    await page.getByRole('button', { name: 'Start restore' }).click();
+  };
+
+  test('is named when a restore fails', async ({ page }) => {
+    await openWithMockIpc(page, { outcome: 'failed' });
+    await failedRestore(page);
+    await expect(page.getByRole('heading', { name: 'The restore did not finish' })).toBeVisible();
+    await expect(page.getByText(/^A log of what Migrasoft did was saved as C:.*Migrasoft\.log$/)).toBeVisible();
+  });
+
+  test('is not named when the user stopped the job', async ({ page }) => {
+    await openWithMockIpc(page, { outcome: 'cancelled' });
+    await failedRestore(page);
+    await expect(page.getByRole('heading', { name: 'The restore was stopped' })).toBeVisible();
+    await expect(page.getByText(/A log of what Migrasoft did/)).toHaveCount(0);
+  });
+
+  test('is not named when the app could not start one', async ({ page }) => {
+    await openWithMockIpc(page, { outcome: 'failed', noLog: true });
+    await failedRestore(page);
+    await expect(page.getByRole('heading', { name: 'The restore did not finish' })).toBeVisible();
+    await expect(page.getByRole('alert')).toContainText('not enough space');
+    await expect(page.getByText(/A log of what Migrasoft did/)).toHaveCount(0);
+  });
 });
 
 test.describe('the Windows folder picker', () => {

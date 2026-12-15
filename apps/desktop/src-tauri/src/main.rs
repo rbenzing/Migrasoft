@@ -1,5 +1,6 @@
 #![cfg_attr(not(debug_assertions), windows_subsystem = "windows")]
 
+mod log;
 mod wizard;
 
 fn main() {
@@ -34,6 +35,13 @@ fn main() {
     tauri::Builder::default()
         // The Windows folder picker, which only the app's own commands open.
         .plugin(tauri_plugin_dialog::init())
+        .setup(|app| {
+            use tauri::Manager;
+            if let Ok(folder) = app.path().app_log_dir() {
+                wizard::open_log(&folder);
+            }
+            Ok(())
+        })
         .invoke_handler(tauri::generate_handler![
             wizard::wizard_overview,
             wizard::wizard_applications,

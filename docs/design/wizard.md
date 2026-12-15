@@ -36,9 +36,9 @@ The interface can do nothing but call these. Each checks what it is given.
 | `wizard_start_restore` | Starts a restore from a drive |
 | `wizard_start_receive` | Waits for another PC and shows the code |
 | `wizard_continue_receive` | Tells a waiting transfer what to put back and where |
-| `wizard_status` | The one job's state, progress and result |
+| `wizard_status` | The one job's state, progress and result, and where the log is |
 | `wizard_cancel` | Stops the job |
-| `wizard_save_report` | Saves a restore's report on the desktop, once |
+| `wizard_save_report` | Saves the finished backup's or restore's report on the desktop, once |
 | `wizard_choose_folder` | Opens the Windows folder picker over the window |
 | `wizard_restart_as_administrator` | Restarts through the consent prompt |
 
@@ -51,6 +51,19 @@ One backup or restore runs at a time, on its own thread. The interface does not 
 - Stopping works inside a large file, and while one PC waits for the other.
 - A window that is reloaded finds the running job and stops it before offering anything else.
 - A fault inside a job ends it as failed. It never stays "running".
+
+## The report and the log
+
+A finished backup or restore saves its result as a text file on the signed-in user's desktop: `Migrasoft backup report.txt` or `Migrasoft restore report.txt`. The interface words it, from the same facts as the result screen, and the command writes it once, beside an earlier report and never over it. A run that was stopped or failed saves none.
+
+The app also keeps a log, [log.rs](../../apps/desktop/src-tauri/src/log.rs), in `%LOCALAPPDATA%\org.migrasoft.app\logs\Migrasoft.log`:
+
+- One line when the app starts: its version, the Windows build and whether it has administrator rights.
+- One line when a backup or restore starts and one when it ends, with what it did or why it did not finish.
+- Each line carries its time in UTC. A log larger than 512 KiB when the app starts is set aside as `Migrasoft earlier.log`, in place of the one set aside before.
+- It holds folder names, counts and error messages. It never holds a password, a transfer code or anything from inside a file.
+
+When a run fails, the screen names the log. Writing the log never stops a run: a line that cannot be written is dropped, and if the log cannot be started the app runs without one and names none.
 
 ## What the command layer refuses
 
@@ -66,12 +79,22 @@ One backup or restore runs at a time, on its own thread. The interface does not 
 
 ## Limits
 
-- The app keeps no log. The result screen and the restore report on the desktop are the only record of a run.
-- The result of a backup is not saved as a file; only a restore's is.
+- The log says how a run ended, not what it did file by file. The skipped items are in the report, and a run that failed has no report.
+- A choice that is refused before a run starts, such as a password that is too short, is shown and not logged.
 - The interface is in English only.
 
 ## How it is tested
 
 In a browser, with the commands replaced by sample data: both flows with every choice changed, a wrong password, a refused administrator prompt, failure, stopping, nothing chosen, no drive, no backup found, and direct transfer from both ends. Every screen is checked for accessibility (WCAG 2.1 A and AA) in both themes, for keyboard operation and focus, and for content drawn outside its box at 1280×800, at 1120×720 (also with a wider font) and at 960×600. A native test runs a real password-protected backup and restore through the same commands and compares the files.
 
-Because the browser tests use sample data, they cannot find faults in the real backend. The real app is also driven through its own window by a script. That is how the faults in applying Windows settings, in the backup folder's date and in the settings count were found. See the [readiness review](../prr.md).
+Because the browser tests use sample data, they cannot find faults in the real backend. So the real program is also used through its own window by a script, [real-app/app.mjs](../../apps/desktop/real-app/app.mjs): it starts the program with a debugging port, connects to the window, clicks through a backup or a restore, and compares the restored files with a record of the originals by content, date and read-only mark. That is how the faults in applying Windows settings, in the backup folder's date and in the settings count were found.
+
+On every push, CI installs the built installer on fresh Windows machines and runs that script against the installed program:
+
+| Job | What it does |
+|---|---|
+| `old-pc` | Sets four Windows settings and a desktop picture, backs up a folder and the settings to an exFAT drive with a password, and uninstalls |
+| `new-pc` | On another machine: checks its settings differ, restores that backup with the settings, compares the files, checks the settings and the picture are now the old PC's, and uninstalls |
+| `fat32-stick` | Backs up more than 4 GiB, with one file larger than that, to a FAT32 drive, checks the parts, restores and compares |
+
+The drives are virtual disks. These jobs change the machine they run on, so the script refuses to install or to apply settings unless `CI` is set. See the [readiness review](../prr.md) for what they have shown.

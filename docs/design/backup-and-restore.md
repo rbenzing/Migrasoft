@@ -41,7 +41,7 @@ Every skipped item is counted. The first 2,000 are listed in the result.
 2. **Choose.** Each root gets a destination or is left out. A profile defaults to the profile of the same name on this PC, or to the signed-in user's when it is the backup's only profile. Any other folder defaults to where it was. Two roots cannot share a destination.
 3. **Restore.** The stream is read in order. Each file is written as `.migrasoft-partial` beside its destination, its data checked against its size and digest, flushed to the drive, and renamed into place. Its dates and its hidden, system and read-only marks are then set.
 4. **Finish.** Folders the restore created get their dates back at the end, because putting a file into a folder changes the folder's date. Then the settings are applied, the registry settings put back, and the list of applications compared with what is installed here.
-5. **Report.** The result is shown and saved as `Migrasoft restore report.txt` on the desktop.
+5. **Report.** The result is shown and saved as `Migrasoft restore report.txt` on the desktop. A backup's result is saved the same way, as `Migrasoft backup report.txt`.
 
 A file that is already there is kept or replaced as the person chose. Files in a profile's `AppData` follow the separate choice for application data, which defaults to replace.
 

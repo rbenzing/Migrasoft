@@ -1,9 +1,10 @@
 name: Release
 
-# Push a tag named after the workspace version (for example v0.11.1) to run the
-# full validation suite, build the Windows installer and publish a GitHub release.
-# Run the workflow by hand from the Actions tab for a dry run: it does everything except
-# publish, and uploads the installer, SBOMs and checksums as the release-preview artifact.
+# Push a tag named after the workspace version (for example v1.0.0-rc.1) to run the
+# full validation suite, which builds the Windows installer and uses it, and publish a
+# GitHub release. Run the workflow by hand from the Actions tab for a dry run: it does
+# everything except publish, and uploads the installer, SBOMs and checksums as the
+# release-preview artifact.
 on:
   push:
     tags: ['v*']
@@ -34,7 +35,7 @@ jobs:
             echo "::error::Tag $GITHUB_REF_NAME does not match workspace version $version; tag v$version instead."
             exit 1
           fi
-          # Version policy (README): 1.0.0 marks complete scoped code, so 0.x and suffixed versions are prereleases.
+          # Version policy (ADR-0014): a suffixed version, such as a release candidate, is a prerelease; so is 0.x.
           case "$version" in 0.*|*-*) prerelease=true ;; *) prerelease=false ;; esac
           echo "version=$version" >> "$GITHUB_OUTPUT"
           echo "prerelease=$prerelease" >> "$GITHUB_OUTPUT"
@@ -51,9 +52,7 @@ jobs:
           {
             echo
             echo '---'
-            if [ "$PRERELEASE" = true ]; then
-              echo 'Pre-release build: use a disposable Windows VM and test data only (see README).'
-            fi
+            echo 'You use Migrasoft at your own risk. It comes without warranty, and we make no claims for it beyond the PCs we have tested it on ourselves; docs/prr.md says which those are and what was checked.'
             echo 'The installer is not code-signed, so Windows SmartScreen warns before it runs. Check the downloads against SHA256SUMS.txt.'
             echo 'The CycloneDX SBOMs (*.cdx.json) list the Rust crates and frontend packages that ship in the installer.'
           } >> release-notes.md
@@ -68,42 +67,27 @@ jobs:
     needs: prepare
     uses: ./.github/workflows/validation.yml
 
-  installer:
-    needs: [prepare, validate]
-    runs-on: windows-latest
-    timeout-minutes: 60
-    env:
-      CARGO_TARGET_DIR: ${{ github.workspace }}/apps/desktop/src-tauri/target
-    defaults:
-      run:
-        working-directory: apps/desktop
-    steps:
-      - uses: actions/checkout@v7
-      - uses: actions/setup-node@v7
-        with:
-          node-version: '26'
-      - run: rustup update stable
-      - run: npm ci --no-audit --no-fund
-      - name: Build the NSIS installer
-        run: npm run tauri -- build -- --locked
-      - uses: actions/upload-artifact@v7
-        with:
-          name: installer
-          path: apps/desktop/src-tauri/target/release/bundle/nsis/Migrasoft_${{ needs.prepare.outputs.version }}_x64-setup.exe
-          if-no-files-found: error
-          retention-days: 7
-
   publish:
-    needs: [prepare, installer]
+    # Publishes the installer that validation built, installed and used: not a second build.
+    needs: [prepare, validate]
     runs-on: ubuntu-latest
     timeout-minutes: 10
     permissions:
       contents: write
     steps:
+      # By name: the run also holds the backup and the evidence of the jobs that used the installer.
       - uses: actions/download-artifact@v8
         with:
+          name: installer
           path: release
-          merge-multiple: true
+      - uses: actions/download-artifact@v8
+        with:
+          name: sbom
+          path: release
+      - uses: actions/download-artifact@v8
+        with:
+          name: release-notes
+          path: release
       - name: Write checksums
         working-directory: release
         run: sha256sum -- *-setup.exe *.cdx.json > SHA256SUMS.txt
