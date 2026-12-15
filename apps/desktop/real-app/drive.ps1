@@ -11,6 +11,8 @@ param(
     [Parameter(Mandatory)] [int] $SizeMB
 )
 $ErrorActionPreference = 'Stop'
+# On a CI job's summary page too, so that the reason can be read without the job's log.
+trap { if ($env:GITHUB_ACTIONS) { "::error::$("$_" -replace '\r?\n', '%0A')" }; break }
 if (-not $env:CI) { throw 'This adds a drive to the PC it runs on, so it runs only where CI is set.' }
 
 $steps = Join-Path ([IO.Path]::GetTempPath()) 'migrasoft-drive.txt'

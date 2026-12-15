@@ -11,5 +11,9 @@ foreach ($file in $found) {
     Copy-Item -LiteralPath $file.FullName -Destination $Into
     "--- $($file.Name)"
     Get-Content -LiteralPath $file.FullName
+    # The log is short: on the job's summary page too, where it can be read without the job's log.
+    if ($env:GITHUB_ACTIONS -and $file.Extension -eq '.log') {
+        "::notice::$((Get-Content -LiteralPath $file.FullName) -join '%0A')"
+    }
 }
 if (-not $found) { 'The app left no log and no report.' }

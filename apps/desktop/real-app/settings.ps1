@@ -13,6 +13,8 @@ param(
     [Parameter(Mandatory)] [string] $Picture
 )
 $ErrorActionPreference = 'Stop'
+# On a CI job's summary page too, so that the reason can be read without the job's log.
+trap { if ($env:GITHUB_ACTIONS) { "::error::$("$_" -replace '\r?\n', '%0A')" }; break }
 if (-not $env:CI) { throw 'This is for a PC that is thrown away afterwards, so it runs only where CI is set.' }
 
 $advanced = 'HKCU:\Software\Microsoft\Windows\CurrentVersion\Explorer\Advanced'
@@ -49,17 +51,20 @@ public static extern bool SystemParametersInfo(uint action, uint size, string va
 }
 
 $wrong = @()
+$found = @()
 foreach ($setting in $settings) {
     $now = Read-Setting $setting
-    "{0}: {1}" -f $setting.Name, $(if ($null -eq $now) { '(no value)' } else { $now })
+    $found += "{0}: {1}" -f $setting.Name, $(if ($null -eq $now) { '(no value)' } else { $now })
     $same = $null -ne $now -and "$now" -eq "$($setting.Data)"
     if ($Mode -eq 'differ' -and $same) { $wrong += "$($setting.Name) is already $($setting.Data) on this PC." }
     if ($Mode -ne 'differ' -and -not $same) { $wrong += "$($setting.Name) is not $($setting.Data)." }
 }
 $shown = Read-PictureHash
-"Desktop picture: $(if ($shown) { $shown } else { '(none)' })"
+$found += "Desktop picture: $(if ($shown) { $shown.Substring(0, 12) } else { '(none)' })"
 if ($Mode -eq 'differ' -and $shown -eq $pictureHash) { $wrong += 'The desktop picture is already the old PC''s.' }
 if ($Mode -ne 'differ' -and $shown -ne $pictureHash) { $wrong += 'The desktop picture is not the old PC''s.' }
 
-if ($wrong) { throw ($wrong -join ' ') }
-"As expected for '$Mode'."
+$found = "Windows build $([Environment]::OSVersion.Version.Build). $($found -join '; ')."
+$found
+if ($wrong) { throw "$($wrong -join ' ') $found" }
+if ($env:GITHUB_ACTIONS) { "::notice::As expected for '$Mode'. $found" }

@@ -33,6 +33,15 @@ const LONG = 60 * 60 * 1000;
 
 const sleep = ms => new Promise(resolve => setTimeout(resolve, ms));
 
+/**
+ * Says something on the job's summary page as well, where a CI job runs this: what a
+ * run showed can then be read without downloading the job's log.
+ */
+function note(kind, text) {
+  console.log(text);
+  if (process.env.GITHUB_ACTIONS) console.log(`::${kind}::${text.replace(/%/g, '%25').replace(/\r?\n/g, '%0A')}`);
+}
+
 /** Splits the arguments into the words and the `--name value` options. */
 function read(args, flags) {
   const words = [];
@@ -153,7 +162,7 @@ function same(recordFile, folder) {
   }
   const files = expected.filter(item => !item.folder);
   const bytes = files.reduce((sum, item) => sum + item.bytes, 0);
-  console.log(`${folder} is the same as recorded: ${files.length} files in ${expected.length - files.length} folders, ${bytes} bytes.`);
+  note('notice', `${folder} is the same as recorded: ${files.length} files in ${expected.length - files.length} folders, ${bytes} bytes.`);
 }
 
 // --- The program's window ---
@@ -191,12 +200,17 @@ async function withWindow(exe, evidence, use) {
     browser = window.browser;
     const { page } = window;
     page.setDefaultTimeout(30_000);
+    // What the screen showed when something went wrong is the first thing to know.
+    const shown = () => page.locator('body').innerText().then(text => text.replace(/\n+/g, ' | ').slice(0, 1500), () => '');
     const errors = [];
     page.on('console', said => said.type() === 'error' && errors.push(said.text()));
     page.on('pageerror', failed => errors.push(failed.message));
     await page.getByRole('heading', { name: 'Move to a new PC' }).waitFor({ timeout: 60_000 });
     try {
       await use(page);
+    } catch (failed) {
+      failed.message += `\nThe window showed: ${await shown()}`;
+      throw failed;
     } finally {
       if (evidence) {
         fs.mkdirSync(evidence, { recursive: true });
@@ -219,10 +233,10 @@ async function withWindow(exe, evidence, use) {
 
 const next = page => page.getByRole('button', { name: 'Next' }).click();
 
-/** What the result screen says, on one line for each part. */
+/** What the result screen says. */
 async function result(page, evidence, name) {
   const said = await page.locator('main').innerText();
-  console.log(`\n${said}\n`);
+  note('notice', said.replace(/\n+/g, ' | '));
   if (evidence) {
     fs.mkdirSync(evidence, { recursive: true });
     fs.writeFileSync(path.join(evidence, `${name}.txt`), said);
@@ -318,7 +332,7 @@ function install(installer) {
   if (entry.status !== 0) throw new Error('The installer ran, but Windows does not list Migrasoft as installed.');
   const { version } = JSON.parse(fs.readFileSync(new URL('../package.json', import.meta.url), 'utf8'));
   if (!entry.stdout.includes(version)) throw new Error(`Windows lists another version than ${version}:\n${entry.stdout}`);
-  console.log(`Installed Migrasoft ${version} in ${INSTALLED}.`);
+  note('notice', `Installed Migrasoft ${version} in ${INSTALLED}.`);
 }
 
 async function uninstall() {
@@ -329,7 +343,7 @@ async function uninstall() {
   for (let waited = 0; fs.existsSync(INSTALLED) && waited < 60_000; waited += 500) await sleep(500);
   if (fs.existsSync(INSTALLED)) throw new Error(`${INSTALLED} is still there: ${fs.readdirSync(INSTALLED).join(', ')}`);
   if (uninstallEntry().status === 0) throw new Error('Windows still lists Migrasoft as installed.');
-  console.log(`Uninstalled: ${INSTALLED} and its entry in Windows are gone.`);
+  note('notice', `Uninstalled: ${INSTALLED} and its entry in Windows are gone.`);
 }
 
 // --- ---
@@ -366,6 +380,6 @@ async function main() {
 }
 
 main().catch(failed => {
-  console.error(`\nFAILED: ${failed.message}`);
+  note('error', `FAILED: ${failed.message}`);
   process.exitCode = 1;
 });
