@@ -45,6 +45,7 @@ mod native {
             file_system_len: u32,
         ) -> i32;
         fn SetThreadErrorMode(mode: u32, old: *mut u32) -> i32;
+        fn GetVolumePathNameW(path: *const u16, root: *mut u16, root_len: u32) -> i32;
     }
 
     /// Do not show a "no disk in drive" box for an empty card reader.
@@ -78,6 +79,37 @@ mod native {
             return Err(std::io::Error::last_os_error());
         }
         Ok(free)
+    }
+
+    pub fn file_system(folder: &std::path::Path) -> std::io::Result<String> {
+        use std::os::windows::ffi::OsStrExt;
+        // The longest path Windows takes, for the root of the volume that holds it.
+        const PATH_LEN: usize = 32_768;
+        const NAME_LEN: usize = 261;
+        let wide: Vec<u16> = folder.as_os_str().encode_wide().chain(Some(0)).collect();
+        let mut root = vec![0u16; PATH_LEN];
+        let mut name = [0u16; NAME_LEN];
+        // SAFETY: `wide` is a null-terminated path that outlives both calls; `root`
+        // and `name` are writable for the lengths given, and the second call reads
+        // `root`, which the first filled with a null-terminated path.
+        let found = unsafe {
+            GetVolumePathNameW(wide.as_ptr(), root.as_mut_ptr(), PATH_LEN as u32) != 0
+                && GetVolumeInformationW(
+                    root.as_ptr(),
+                    ptr::null_mut(),
+                    0,
+                    ptr::null_mut(),
+                    ptr::null_mut(),
+                    ptr::null_mut(),
+                    name.as_mut_ptr(),
+                    NAME_LEN as u32,
+                ) != 0
+        };
+        if !found {
+            return Err(std::io::Error::last_os_error());
+        }
+        let length = name.iter().position(|&c| c == 0).unwrap_or(0);
+        Ok(String::from_utf16_lossy(&name[..length]))
     }
 
     fn drive(letter: char) -> Option<Drive> {
@@ -128,6 +160,13 @@ pub fn free_space(folder: &std::path::Path) -> std::io::Result<u64> {
     native::free_space(folder)
 }
 
+/// The file system of the drive that holds `folder`, as Windows names it:
+/// "NTFS", "exFAT", "FAT32", "FAT", "ReFS" and so on.
+#[cfg(windows)]
+pub fn file_system(folder: &std::path::Path) -> std::io::Result<String> {
+    native::file_system(folder)
+}
+
 /// The removable and fixed drives that are ready, in letter order. Network
 /// drives, optical drives and empty card readers are left out.
 #[cfg(windows)]
@@ -142,7 +181,7 @@ pub fn list() -> Vec<Drive> {
 
 #[cfg(all(test, windows))]
 mod tests {
-    use super::{free_space, list};
+    use super::{file_system, free_space, list};
 
     #[test]
     fn free_space_is_reported_for_a_folder_and_not_for_a_missing_one() {
@@ -159,6 +198,22 @@ mod tests {
             assert!(free.abs_diff(drive.free) < 1024 * 1024 * 1024);
         }
         assert!(free_space(std::path::Path::new("Q:\\no such folder here")).is_err());
+    }
+
+    #[test]
+    fn the_file_system_is_named_for_a_folder_and_not_for_a_missing_drive() {
+        // Windows itself is installed on NTFS.
+        let system = std::env::var("SystemRoot").unwrap_or_else(|_| r"C:\Windows".into());
+        assert_eq!(file_system(std::path::Path::new(&system)).unwrap(), "NTFS");
+        // The folder need not exist: the drive it would be on is asked.
+        let temp = std::env::temp_dir().join("no such folder here");
+        assert!(!file_system(&temp).unwrap().is_empty());
+        assert!(
+            file_system(std::path::Path::new(
+                r"\\?\Volume{00000000-0000-0000-0000-000000000000}\"
+            ))
+            .is_err()
+        );
     }
 
     #[test]

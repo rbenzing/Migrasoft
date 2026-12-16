@@ -12,9 +12,9 @@ Turn a selection of profiles, other folders and documents into one backup, and p
 2. **Count.** The sources are walked with the same rules the backup uses, without opening any file. This gives the files and bytes the backup is expected to hold.
 3. **Check the room.** A backup that would not fit is refused with both numbers ("needs about 61.5 GB and the drive has 40.0 GB free").
 4. **Take a snapshot,** if the app has administrator rights. See [snapshots](snapshots-and-elevation.md). A source is then read from the snapshot, while the backup still records where it lives.
-5. **Write.** A folder named `<name>.partial` is created on the drive. The description is written, then the documents, then each source: directories and files in the order they are found.
+5. **Write.** A folder named `<name>.partial` is created on the drive. The description is written, then the documents, then each source: directories and files in the order they are found. The backup is one file on NTFS, exFAT and ReFS, and parts of 2 GiB on any other drive. It reaches the drive in pieces of 8 MiB, each starting at a multiple of 8 MiB: a USB stick takes that several times faster than pieces of a block's odd size.
 6. **Rename** the folder to its real name. If that is refused, as a virus scanner reading the last part can cause, it is tried again for a few seconds; after that the backup is kept under its temporary name and the result says where it is.
-7. **Read back.** The backup is read from the drive from start to end and every file checked against its digest. The person can skip this.
+7. **Read back.** The backup is read from the drive from start to end and every file checked against its digest. It is read past Windows' cache, in pieces of 8 MiB, so that what is checked is what the drive gives back. The person can skip this.
 
 ### What a profile backup leaves out
 
@@ -72,7 +72,8 @@ A file that is already there is kept or replaced as the person chose. Files in a
 - No file permissions, alternate data streams or extended attributes are carried.
 - The count is an estimate: files change, and compression may make the backup smaller.
 - A backup records only its expected total, not the size of each root. The warning that a drive may be too small compares each drive with the whole backup.
-- Throughput on real drives has been measured once: see the [readiness review](../prr.md).
+- The engine seals and compresses on one processor, at about 200 MB/s on the development PC. A drive faster than that waits for it.
+- Throughput on real drives has been measured on one USB stick: see the [readiness review](../prr.md#performance).
 
 ## How it is tested
 

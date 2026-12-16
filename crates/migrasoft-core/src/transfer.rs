@@ -57,6 +57,10 @@ const SENDER: &[u8] = b"migrasoft old PC";
 const RECEIVER: &[u8] = b"migrasoft new PC";
 
 const CONNECT_TIMEOUT: Duration = Duration::from_secs(5);
+/// Tries at reaching the new PC before giving up. Wi-Fi drops the first
+/// packets to a PC it has not seen for a while, and a laptop's adapter may be
+/// waking up.
+const CONNECT_TRIES: u32 = 3;
 /// How long the old PC gives the new one to answer while the two agree on a key.
 const HANDSHAKE_TIMEOUT: Duration = Duration::from_secs(20);
 /// How long the new PC gives one connection to show that it knows the code.
@@ -137,9 +141,55 @@ pub fn tidy_code(typed: &str) -> Option<String> {
     (digits.len() == CODE_DIGITS && digits.bytes().all(|b| b.is_ascii_digit())).then_some(digits)
 }
 
-/// True for an address on a private network, a direct cable link or this PC.
+/// True for an address on a private network, a direct cable link, one of the
+/// networks this PC is on, or this PC.
 fn nearby(ip: Ipv4Addr) -> bool {
-    ip.is_private() || ip.is_link_local() || ip.is_loopback()
+    ip.is_private()
+        || ip.is_link_local()
+        || ip.is_loopback()
+        || crate::network::on_a_network_of_this_pc(ip)
+}
+
+/// Connects with `attempt`, trying again while the new PC does not answer, and
+/// says in the person's terms why it could not be reached. `keep_going` returns
+/// false to stop between tries.
+fn reach<T>(
+    ip: Ipv4Addr,
+    keep_going: &dyn Fn() -> bool,
+    mut attempt: impl FnMut() -> io::Result<T>,
+) -> Result<T> {
+    let mut tries = 0;
+    loop {
+        tries += 1;
+        let failed = match attempt() {
+            Ok(connected) => return Ok(connected),
+            Err(e) => e,
+        };
+        if failed.kind() == io::ErrorKind::ConnectionRefused {
+            return Err(Error::Io(io::Error::new(
+                failed.kind(),
+                format!(
+                    "Nothing is waiting at {ip}. On the new PC, choose Restore, then \
+                     \"Receive from another PC\", and type the address it shows."
+                ),
+            )));
+        }
+        if !keep_going() {
+            return Err(Error::Cancelled);
+        }
+        if tries >= CONNECT_TRIES {
+            return Err(Error::Io(io::Error::new(
+                failed.kind(),
+                format!(
+                    "The new PC at {ip} did not answer ({failed}). Check that it still shows its \
+                     code and that both PCs are on the same network. Some Wi-Fi networks, such as \
+                     guest and office networks, keep the devices on them from reaching each other: \
+                     then connect the PCs with a cable, or use a drive."
+                ),
+            )));
+        }
+        std::thread::sleep(Duration::from_secs(1));
+    }
 }
 
 /// The keys both sides derive from what SPAKE2 gives them.
@@ -396,13 +446,22 @@ impl Incoming {
 }
 
 /// Connects to the new PC at `address` and proves knowledge of `code`.
-pub fn connect(address: SocketAddrV4, code: &str) -> Result<Outgoing> {
+/// `keep_going` returns false to stop trying to reach it.
+pub fn connect(
+    address: SocketAddrV4,
+    code: &str,
+    keep_going: &dyn Fn() -> bool,
+) -> Result<Outgoing> {
     if !nearby(*address.ip()) {
-        return Err(Error::Io(io::Error::other(
-            "the other PC must be on the same private network or cable",
-        )));
+        return Err(Error::Io(io::Error::other(format!(
+            "{} is not on a network this PC is on. Type the address the new PC shows, \
+             with both PCs on the same network or cable.",
+            address.ip()
+        ))));
     }
-    let mut stream = TcpStream::connect_timeout(&SocketAddr::V4(address), CONNECT_TIMEOUT)?;
+    let mut stream = reach(*address.ip(), keep_going, || {
+        TcpStream::connect_timeout(&SocketAddr::V4(address), CONNECT_TIMEOUT)
+    })?;
     let deadline = Instant::now() + HANDSHAKE_TIMEOUT;
     stream.set_write_timeout(Some(HANDSHAKE_TIMEOUT))?;
     let (exchange, from_sender) = Spake2::<Ed25519Group>::start_a(
@@ -604,7 +663,7 @@ mod tests {
             }
         });
 
-        let outgoing = connect(address, &code).unwrap();
+        let outgoing = connect(address, &code, &forever).unwrap();
         let plan = Plan {
             computer: "OLD-PC".into(),
             created: 1_800_000_000,
@@ -645,14 +704,14 @@ mod tests {
         let (listener, address) = listener();
         let receiver = thread::spawn(move || listener.accept("12345678", &forever).map(|_| ()));
         assert!(matches!(
-            connect(address, "00000000"),
+            connect(address, "00000000", &forever),
             Err(Error::WrongCode)
         ));
         assert!(matches!(
-            connect(address, "12345679"),
+            connect(address, "12345679", &forever),
             Err(Error::WrongCode)
         ));
-        let outgoing = connect(address, "12345678").unwrap();
+        let outgoing = connect(address, "12345678", &forever).unwrap();
         receiver.join().unwrap().unwrap();
         drop(outgoing);
     }
@@ -662,14 +721,20 @@ mod tests {
         let (listener, address) = listener();
         let receiver = thread::spawn(move || listener.accept("12345678", &forever).map(|_| ()));
         for guess in ["00000001", "00000002", "00000003"] {
-            assert!(matches!(connect(address, guess), Err(Error::WrongCode)));
+            assert!(matches!(
+                connect(address, guess, &forever),
+                Err(Error::WrongCode)
+            ));
         }
         assert!(matches!(
             receiver.join().unwrap(),
             Err(Error::TooManyWrongCodes)
         ));
         // The listener is gone, so even the right code now finds nobody.
-        assert!(matches!(connect(address, "12345678"), Err(Error::Io(_))));
+        assert!(matches!(
+            connect(address, "12345678", &forever),
+            Err(Error::Io(_))
+        ));
     }
 
     #[test]
@@ -683,7 +748,7 @@ mod tests {
                 .unwrap();
         }
         drop(TcpStream::connect(address).unwrap());
-        let outgoing = connect(address, "12345678").unwrap();
+        let outgoing = connect(address, "12345678", &forever).unwrap();
         receiver.join().unwrap().unwrap();
         drop(outgoing);
     }
@@ -725,7 +790,7 @@ mod tests {
             stream.write_all(&[0u8; PROOF_LEN]).unwrap();
         });
         assert!(matches!(
-            connect(address, "12345678"),
+            connect(address, "12345678", &forever),
             Err(Error::NotTrusted)
         ));
         impostor.join().unwrap();
@@ -741,7 +806,7 @@ mod tests {
                 let mut incoming = listener.accept("12345678", &forever).unwrap();
                 incoming.stream.write_all(&forged).unwrap();
             });
-            let outgoing = connect(address, "12345678").unwrap();
+            let outgoing = connect(address, "12345678", &forever).unwrap();
             receiver.join().unwrap();
             assert!(matches!(outgoing.finish(), Err(Error::Io(_))));
         }
@@ -763,7 +828,7 @@ mod tests {
             stopper.stop();
             assert!(waiting.join().unwrap().is_err());
         });
-        let outgoing = connect(address, "12345678").unwrap();
+        let outgoing = connect(address, "12345678", &forever).unwrap();
         receiver.join().unwrap();
         drop(outgoing);
     }
@@ -772,7 +837,7 @@ mod tests {
     fn a_pc_waiting_for_the_receipt_is_stopped_at_once() {
         let (listener, address) = listener();
         let receiver = thread::spawn(move || listener.accept("12345678", &forever).unwrap());
-        let outgoing = connect(address, "12345678").unwrap();
+        let outgoing = connect(address, "12345678", &forever).unwrap();
         // The new PC holds the connection and says nothing: its user is "still choosing".
         let held = receiver.join().unwrap();
         let stopper = outgoing.stopper().unwrap();
@@ -790,7 +855,7 @@ mod tests {
     fn a_pc_waiting_to_send_more_is_stopped_at_once() {
         let (listener, address) = listener();
         let receiver = thread::spawn(move || listener.accept("12345678", &forever).unwrap());
-        let outgoing = connect(address, "12345678").unwrap();
+        let outgoing = connect(address, "12345678", &forever).unwrap();
         let held = receiver.join().unwrap();
         let stopper = outgoing.stopper().unwrap();
         let mut connection = outgoing.stream.try_clone().unwrap();
@@ -825,7 +890,7 @@ mod tests {
         });
         let started = Instant::now();
         // Queued behind the dawdler; answered once the dawdler's allowance is spent.
-        let outgoing = connect(address, "12345678").unwrap();
+        let outgoing = connect(address, "12345678", &forever).unwrap();
         assert!(started.elapsed() < HANDSHAKE_TIMEOUT);
         receiver.join().unwrap().unwrap();
         drop(outgoing);
@@ -881,11 +946,78 @@ mod tests {
     }
 
     #[test]
+    fn a_pc_that_does_not_answer_is_tried_again_then_reported_in_plain_words() {
+        let ip = Ipv4Addr::new(192, 168, 1, 20);
+        let silent = || io::Error::new(io::ErrorKind::TimedOut, "timed out");
+        // Answers at the third try.
+        let mut tries = 0;
+        let reached = reach(ip, &forever, || {
+            tries += 1;
+            if tries < 3 { Err(silent()) } else { Ok(tries) }
+        });
+        assert_eq!(reached.unwrap(), 3);
+        // Never answers: tried as often as allowed, then explained.
+        let mut tries = 0;
+        let Err(Error::Io(e)) = reach(ip, &forever, || -> io::Result<()> {
+            tries += 1;
+            Err(silent())
+        }) else {
+            panic!("a PC that never answers was reached");
+        };
+        assert_eq!(tries, CONNECT_TRIES);
+        let said = e.to_string();
+        assert!(said.contains("192.168.1.20 did not answer"), "{said}");
+        assert!(said.contains("guest and office networks"), "{said}");
+        // Stopped between tries: no more are made.
+        let mut tries = 0;
+        let stopped = reach(ip, &|| false, || -> io::Result<()> {
+            tries += 1;
+            Err(silent())
+        });
+        assert!(matches!(stopped, Err(Error::Cancelled)));
+        assert_eq!(tries, 1);
+    }
+
+    #[test]
+    fn an_address_where_nothing_waits_is_reported_at_once() {
+        // A port that was just given up, so nothing listens on it.
+        let address = {
+            let (listener, address) = listener();
+            drop(listener);
+            address
+        };
+        let started = Instant::now();
+        let Err(Error::Io(e)) = connect(address, "12345678", &forever) else {
+            panic!("connected to a port where nothing listens");
+        };
+        assert!(
+            e.to_string()
+                .starts_with("Nothing is waiting at 127.0.0.1."),
+            "{e}"
+        );
+        // Refused is an answer: it is not tried again. Windows takes about two
+        // seconds to report it; three tries with pauses would take over eight.
+        assert!(
+            started.elapsed() < Duration::from_secs(4),
+            "{:?}",
+            started.elapsed()
+        );
+    }
+
+    #[test]
     fn a_pc_outside_the_private_network_is_never_connected_to() {
         let public = SocketAddrV4::new(Ipv4Addr::new(93, 184, 216, 34), PORT);
-        assert!(matches!(connect(public, "12345678"), Err(Error::Io(_))));
+        assert!(matches!(
+            connect(public, "12345678", &forever),
+            Err(Error::Io(_))
+        ));
         assert!(nearby(Ipv4Addr::new(192, 168, 1, 20)));
         assert!(nearby(Ipv4Addr::new(169, 254, 7, 7)), "a cable link");
         assert!(!nearby(Ipv4Addr::new(8, 8, 8, 8)));
+        // Whatever range this PC's own networks use, an address on them counts.
+        #[cfg(windows)]
+        for ip in crate::network::addresses().unwrap() {
+            assert!(nearby(ip), "{ip}, one of this PC's own addresses");
+        }
     }
 }

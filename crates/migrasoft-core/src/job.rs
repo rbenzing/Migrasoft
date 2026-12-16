@@ -64,6 +64,23 @@ pub struct Plan {
     pub expected: Size,
 }
 
+/// The most one part of a backup may hold on a drive with `file_system`, as
+/// Windows names it. FAT drives cannot hold a file of 4 GiB, so a backup is
+/// split into parts there, and on a drive whose file system is not known.
+/// Elsewhere it is one file. Every released version reads parts of any size.
+pub fn part_bytes(file_system: Option<&str>) -> u64 {
+    match file_system {
+        Some(name)
+            if ["NTFS", "exFAT", "ReFS"]
+                .iter()
+                .any(|whole| name.eq_ignore_ascii_case(whole)) =>
+        {
+            u64::MAX
+        }
+        _ => PART_BYTES,
+    }
+}
+
 /// Room a backup needs beyond its files: part headers, block framing and the
 /// file list. One part in a hundred plus 16 MiB is far more than it uses.
 fn overhead(bytes: u64) -> u64 {
@@ -199,12 +216,14 @@ impl Plan {
         writer.finish()
     }
 
-    /// Writes the backup as a new folder called `name` inside `parent`, and
-    /// returns that folder. If the backup fails or is cancelled, nothing is left.
+    /// Writes the backup as a new folder called `name` inside `parent`, in
+    /// parts of at most `part_bytes` (see [`part_bytes`]), and returns that
+    /// folder. If the backup fails or is cancelled, nothing is left.
     pub fn run_to_folder(
         &self,
         parent: &Path,
         name: &str,
+        part_bytes: u64,
         protection: &Protection,
         progress: &mut dyn FnMut(&Progress) -> bool,
     ) -> Result<(PathBuf, Totals)> {
@@ -230,7 +249,7 @@ impl Plan {
         // Left by an earlier run that was interrupted.
         remove_parts(&partial)?;
         fs::create_dir(&partial)?;
-        let sink = FolderSink::new(&partial, PART_BYTES);
+        let sink = FolderSink::new(&partial, part_bytes);
         let totals = match self.run(sink, protection, progress) {
             Ok(totals) => totals,
             Err(e) => {
@@ -416,6 +435,44 @@ mod tests {
         }
     }
 
+    #[test]
+    fn a_backup_is_split_into_parts_only_where_a_drive_needs_it() {
+        for whole in ["NTFS", "exFAT", "ReFS", "ntfs", "EXFAT"] {
+            assert_eq!(part_bytes(Some(whole)), u64::MAX, "{whole}");
+        }
+        // FAT cannot hold a file of 4 GiB; a drive that does not say may be FAT.
+        for split in [Some("FAT32"), Some("FAT"), Some("UDF"), Some(""), None] {
+            assert_eq!(part_bytes(split), PART_BYTES, "{split:?}");
+        }
+    }
+
+    #[test]
+    fn a_backup_in_one_part_reads_back_as_one_split_into_many_does() {
+        let (old_pc, drive) = (tempfile::tempdir().unwrap(), tempfile::tempdir().unwrap());
+        let folder = old_pc.path().join("Projects");
+        fs::create_dir_all(&folder).unwrap();
+        // Several blocks' worth that does not compress, so that small parts split it.
+        let mut noise = vec![0u8; 3 * 1024 * 1024];
+        let mut state = 0x2545_f491_4f6c_dd1d_u64;
+        for byte in &mut noise {
+            state ^= state << 13;
+            state ^= state >> 7;
+            state ^= state << 17;
+            *byte = state as u8;
+        }
+        fs::write(folder.join("photo.raw"), &noise).unwrap();
+        let plan = plan(vec![source(RootKind::Folder, "Projects", &folder)], &[]);
+        let parts = |name: &str, bytes: u64| {
+            let (written, totals) = plan
+                .run_to_folder(drive.path(), name, bytes, &Protection::None, &mut |_| true)
+                .unwrap();
+            check_folder(&written, None, &totals, &mut |_| true).unwrap();
+            fs::read_dir(&written).unwrap().count()
+        };
+        assert_eq!(parts("One", part_bytes(Some("NTFS"))), 1);
+        assert!(parts("Many", 1024 * 1024) >= 3);
+    }
+
     fn source(kind: RootKind, label: &str, path: &Path) -> Source {
         Source {
             kind,
@@ -450,7 +507,13 @@ mod tests {
         let mut with_app = source(RootKind::Profile, "Alice", &alice);
         with_app.app_data = vec![names(&["AppData", "Roaming", "App"])];
         let (folder, totals) = plan(vec![with_app], &[])
-            .run_to_folder(drive.path(), "Backup", &Protection::None, &mut |_| true)
+            .run_to_folder(
+                drive.path(),
+                "Backup",
+                PART_BYTES,
+                &Protection::None,
+                &mut |_| true,
+            )
             .unwrap();
         // letter.txt, state.db and history.db.
         assert_eq!((totals.files, totals.skipped), (3, 0));
@@ -494,6 +557,7 @@ mod tests {
             let refused = plan(vec![chosen], &[]).run_to_folder(
                 drive.path(),
                 "Backup",
+                PART_BYTES,
                 &Protection::None,
                 &mut |_| true,
             );
@@ -526,6 +590,7 @@ mod tests {
             .run_to_folder(
                 drive.path(),
                 "Migrasoft Backup OLD-PC",
+                PART_BYTES,
                 &Protection::Password(b"pw"),
                 &mut |_| true,
             )
@@ -600,6 +665,7 @@ mod tests {
             .run_to_folder(
                 drive.path(),
                 "Backup",
+                PART_BYTES,
                 &Protection::Password(b"pw"),
                 &mut |_| true,
             )
@@ -622,7 +688,13 @@ mod tests {
         // A backup with no documents describes itself too.
         let bare = self::plan(vec![source(RootKind::Profile, "Alice", &alice)], &[]);
         let (folder, _) = bare
-            .run_to_folder(drive.path(), "Bare", &Protection::None, &mut |_| true)
+            .run_to_folder(
+                drive.path(),
+                "Bare",
+                PART_BYTES,
+                &Protection::None,
+                &mut |_| true,
+            )
             .unwrap();
         assert!(describe(&folder, None).unwrap().1.is_empty());
     }
@@ -648,7 +720,13 @@ mod tests {
 
         plan.expected = expected;
         let (folder, totals) = plan
-            .run_to_folder(drive.path(), "Backup", &Protection::None, &mut |_| true)
+            .run_to_folder(
+                drive.path(),
+                "Backup",
+                PART_BYTES,
+                &Protection::None,
+                &mut |_| true,
+            )
             .unwrap();
         assert_eq!(
             (totals.files, totals.bytes),
@@ -678,7 +756,13 @@ mod tests {
         let plan = plan(vec![mail], &[]);
         assert_eq!(plan.measure(&mut || true).unwrap().bytes, 9);
         let (folder, _) = plan
-            .run_to_folder(drive.path(), "Backup", &Protection::None, &mut |_| true)
+            .run_to_folder(
+                drive.path(),
+                "Backup",
+                PART_BYTES,
+                &Protection::None,
+                &mut |_| true,
+            )
             .unwrap();
 
         let mut reader = open_folder(&folder, None).unwrap();
@@ -760,7 +844,13 @@ mod tests {
         let alice = profile(pc.path());
         let plan = plan(vec![source(RootKind::Profile, "Alice", &alice)], &[]);
         let (folder, totals) = plan
-            .run_to_folder(drive.path(), "Open", &Protection::None, &mut |_| true)
+            .run_to_folder(
+                drive.path(),
+                "Open",
+                PART_BYTES,
+                &Protection::None,
+                &mut |_| true,
+            )
             .unwrap();
         assert!(!folder_needs_password(&folder).unwrap());
         assert_eq!(
@@ -774,14 +864,25 @@ mod tests {
         let (pc, drive) = (tempfile::tempdir().unwrap(), tempfile::tempdir().unwrap());
         let alice = profile(pc.path());
         let plan = plan(vec![source(RootKind::Profile, "Alice", &alice)], &[]);
-        let cancelled =
-            plan.run_to_folder(drive.path(), "Backup", &Protection::None, &mut |_| false);
+        let cancelled = plan.run_to_folder(
+            drive.path(),
+            "Backup",
+            PART_BYTES,
+            &Protection::None,
+            &mut |_| false,
+        );
         assert!(matches!(cancelled, Err(Error::Cancelled)));
         assert_eq!(fs::read_dir(drive.path()).unwrap().count(), 0);
 
         // The same name can then be used again.
-        plan.run_to_folder(drive.path(), "Backup", &Protection::None, &mut |_| true)
-            .unwrap();
+        plan.run_to_folder(
+            drive.path(),
+            "Backup",
+            PART_BYTES,
+            &Protection::None,
+            &mut |_| true,
+        )
+        .unwrap();
     }
 
     #[test]
@@ -789,9 +890,21 @@ mod tests {
         let (pc, drive) = (tempfile::tempdir().unwrap(), tempfile::tempdir().unwrap());
         let alice = profile(pc.path());
         let plan = plan(vec![source(RootKind::Profile, "Alice", &alice)], &[]);
-        plan.run_to_folder(drive.path(), "Backup", &Protection::None, &mut |_| true)
-            .unwrap();
-        let again = plan.run_to_folder(drive.path(), "Backup", &Protection::None, &mut |_| true);
+        plan.run_to_folder(
+            drive.path(),
+            "Backup",
+            PART_BYTES,
+            &Protection::None,
+            &mut |_| true,
+        )
+        .unwrap();
+        let again = plan.run_to_folder(
+            drive.path(),
+            "Backup",
+            PART_BYTES,
+            &Protection::None,
+            &mut |_| true,
+        );
         assert!(matches!(again, Err(Error::Invalid(_))));
         verify(
             &mut open_folder(&drive.path().join("Backup"), None).unwrap(),
@@ -808,14 +921,26 @@ mod tests {
         let partial = drive.path().join("Backup.partial");
         fs::create_dir(&partial).unwrap();
         fs::write(partial.join("backup-0001.msb"), b"half a backup").unwrap();
-        plan.run_to_folder(drive.path(), "Backup", &Protection::None, &mut |_| true)
-            .unwrap();
+        plan.run_to_folder(
+            drive.path(),
+            "Backup",
+            PART_BYTES,
+            &Protection::None,
+            &mut |_| true,
+        )
+        .unwrap();
         assert!(!partial.exists());
 
         let partial = drive.path().join("Other.partial");
         fs::create_dir(&partial).unwrap();
         fs::write(partial.join("holiday.jpg"), b"not ours").unwrap();
-        let refused = plan.run_to_folder(drive.path(), "Other", &Protection::None, &mut |_| true);
+        let refused = plan.run_to_folder(
+            drive.path(),
+            "Other",
+            PART_BYTES,
+            &Protection::None,
+            &mut |_| true,
+        );
         assert!(matches!(refused, Err(Error::Io(_))));
         assert_eq!(fs::read(partial.join("holiday.jpg")).unwrap(), b"not ours");
     }
@@ -825,7 +950,8 @@ mod tests {
         let (pc, drive) = (tempfile::tempdir().unwrap(), tempfile::tempdir().unwrap());
         let alice = profile(pc.path());
         let run = |plan: Plan, parent: &Path, name: &str| {
-            let result = plan.run_to_folder(parent, name, &Protection::None, &mut |_| true);
+            let result =
+                plan.run_to_folder(parent, name, PART_BYTES, &Protection::None, &mut |_| true);
             assert_eq!(fs::read_dir(drive.path()).unwrap().count(), 0);
             result
         };
@@ -874,6 +1000,7 @@ mod tests {
         let inside = plan(vec![alice_source()], &[]).run_to_folder(
             &alice.join("Documents"),
             "Backup",
+            PART_BYTES,
             &Protection::None,
             &mut |_| true,
         );
@@ -889,7 +1016,7 @@ mod tests {
         fs::write(alice.join("Documents/big.bin"), vec![5u8; 600_000]).unwrap();
         let password = Protection::Password(b"correct horse");
         let (folder, written) = plan(vec![source(RootKind::Profile, "Alice", &alice)], &[])
-            .run_to_folder(drive.path(), "Backup", &password, &mut |_| true)
+            .run_to_folder(drive.path(), "Backup", PART_BYTES, &password, &mut |_| true)
             .unwrap();
 
         let mut seen = Vec::new();

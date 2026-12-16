@@ -51,8 +51,14 @@ fn back_up(folder: &Path, drive: &Path) -> (PathBuf, Totals) {
         documents: Vec::new(),
         expected: Size::default(),
     };
-    plan.run_to_folder(drive, "Backup", &Protection::None, &mut |_| true)
-        .unwrap()
+    plan.run_to_folder(
+        drive,
+        "Backup",
+        migrasoft_core::backup::PART_BYTES,
+        &Protection::None,
+        &mut |_| true,
+    )
+    .unwrap()
 }
 
 fn restore_to(backup: &Path, destination: &Path) -> RestoreReport {
@@ -242,10 +248,16 @@ fn a_finished_backup_whose_folder_cannot_be_renamed_is_kept_and_named() {
     // Windows will not rename a folder while a file in it is open.
     let part = drive.path().join("Backup.partial").join("backup-0001.msb");
     let mut held = None;
-    let failed = plan.run_to_folder(drive.path(), "Backup", &Protection::None, &mut |_| {
-        held.get_or_insert_with(|| fs::File::open(&part).unwrap());
-        true
-    });
+    let failed = plan.run_to_folder(
+        drive.path(),
+        "Backup",
+        migrasoft_core::backup::PART_BYTES,
+        &Protection::None,
+        &mut |_| {
+            held.get_or_insert_with(|| fs::File::open(&part).unwrap());
+            true
+        },
+    );
     let message = failed.unwrap_err().to_string();
     assert!(
         message.contains("complete") && message.contains("Backup.partial"),
