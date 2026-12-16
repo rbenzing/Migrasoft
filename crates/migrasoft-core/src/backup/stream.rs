@@ -30,7 +30,7 @@ use hkdf::Hkdf;
 use sha2::Sha256;
 use std::{
     fs::File,
-    io::{self, BufReader, BufWriter, Read, Write},
+    io::{self, BufRead, Read, Write},
     path::{Path, PathBuf},
 };
 use subtle::ConstantTimeEq;
@@ -60,6 +60,15 @@ const ZSTD_LEVEL: i32 = 3;
 
 /// Default size of a part file. FAT32 drives cannot hold a file of 4 GiB or more.
 pub const PART_BYTES: u64 = 2 * 1024 * 1024 * 1024;
+
+/// Bytes handed to a drive, or asked of it, at a time. A USB stick that has
+/// used up its fast cache took a backup at 19 MB/s in pieces of this size, each
+/// starting at a multiple of it, and at 4 MB/s in pieces of a block's odd size.
+const PIECE: usize = 8 * 1024 * 1024;
+
+/// Where in memory a piece read from a drive must start, when the file is read
+/// past Windows' cache: a multiple of the drive's sector size.
+const ALIGN: usize = 4096;
 
 /// How a new backup is protected.
 pub enum Protection<'a> {
@@ -112,7 +121,13 @@ pub fn is_part_name(name: &str) -> bool {
 
 /// Whether the backup in `folder` asks for a password, without opening it.
 pub fn folder_needs_password(folder: &Path) -> Result<bool> {
-    let header = FolderSource::new(folder).header()?;
+    // Only the header: this is asked of every backup on every drive.
+    let mut header = [0; HEADER_LEN];
+    match File::open(folder.join(part_name(0))) {
+        Ok(mut file) => read_or_incomplete(&mut file, &mut header)?,
+        Err(e) if e.kind() == io::ErrorKind::NotFound => return Err(Error::Incomplete),
+        Err(e) => return Err(e.into()),
+    }
     if &header[..4] != MAGIC {
         return Err(Error::Damaged("not a Migrasoft backup"));
     }
@@ -120,6 +135,122 @@ pub fn folder_needs_password(folder: &Path) -> Result<bool> {
         return Err(Error::Unsupported);
     }
     Ok(header[6] & FLAG_PASSWORD != 0)
+}
+
+/// Hands bytes on to `out` in pieces of exactly `size`, but for the last.
+struct Pieces<W: Write> {
+    out: W,
+    pending: Vec<u8>,
+    size: usize,
+}
+
+impl<W: Write> Pieces<W> {
+    fn new(out: W, size: usize) -> Self {
+        Self {
+            out,
+            pending: Vec::with_capacity(size),
+            size,
+        }
+    }
+
+    fn write_all(&mut self, mut bytes: &[u8]) -> io::Result<()> {
+        while !bytes.is_empty() {
+            let take = (self.size - self.pending.len()).min(bytes.len());
+            self.pending.extend_from_slice(&bytes[..take]);
+            bytes = &bytes[take..];
+            if self.pending.len() == self.size {
+                self.out.write_all(&self.pending)?;
+                self.pending.clear();
+            }
+        }
+        Ok(())
+    }
+
+    /// Hands on what is left and returns `out`.
+    fn finish(mut self) -> io::Result<W> {
+        self.out.write_all(&self.pending)?;
+        self.out.flush()?;
+        Ok(self.out)
+    }
+}
+
+/// Reads `inner` in pieces of `size` bytes, into memory that starts at a
+/// multiple of [`ALIGN`], as a file read past Windows' cache requires.
+struct PieceReader<R: Read> {
+    inner: R,
+    memory: Vec<u8>,
+    /// Where the aligned piece starts in `memory`.
+    at: usize,
+    size: usize,
+    start: usize,
+    end: usize,
+}
+
+impl<R: Read> PieceReader<R> {
+    fn new(inner: R, size: usize) -> Self {
+        let memory = vec![0u8; size + ALIGN];
+        let at = memory.as_ptr().align_offset(ALIGN);
+        Self {
+            inner,
+            memory,
+            at,
+            size,
+            start: 0,
+            end: 0,
+        }
+    }
+}
+
+impl<R: Read> BufRead for PieceReader<R> {
+    fn fill_buf(&mut self) -> io::Result<&[u8]> {
+        if self.start == self.end {
+            let piece = &mut self.memory[self.at..self.at + self.size];
+            let read = loop {
+                match self.inner.read(piece) {
+                    Err(e) if e.kind() == io::ErrorKind::Interrupted => {}
+                    other => break other?,
+                }
+            };
+            (self.start, self.end) = (0, read);
+        }
+        Ok(&self.memory[self.at + self.start..self.at + self.end])
+    }
+
+    fn consume(&mut self, amount: usize) {
+        self.start = (self.start + amount).min(self.end);
+    }
+}
+
+impl<R: Read> Read for PieceReader<R> {
+    fn read(&mut self, into: &mut [u8]) -> io::Result<usize> {
+        let available = self.fill_buf()?;
+        let take = available.len().min(into.len());
+        into[..take].copy_from_slice(&available[..take]);
+        self.consume(take);
+        Ok(take)
+    }
+}
+
+/// Opens a part to read it from the drive itself, not from what Windows still
+/// holds of it in memory: the check after a backup must see what the drive
+/// gives back. A file system that cannot be read that way is read as usual.
+fn open_from_drive(path: &Path) -> io::Result<File> {
+    #[cfg(windows)]
+    {
+        use std::os::windows::fs::OpenOptionsExt;
+        const FILE_FLAG_NO_BUFFERING: u32 = 0x2000_0000;
+        const ERROR_INVALID_PARAMETER: i32 = 87;
+        match File::options()
+            .read(true)
+            .custom_flags(FILE_FLAG_NO_BUFFERING)
+            .open(path)
+        {
+            Err(e) if e.raw_os_error() == Some(ERROR_INVALID_PARAMETER) => File::open(path),
+            opened => opened,
+        }
+    }
+    #[cfg(not(windows))]
+    File::open(path)
 }
 
 fn with_part(header: &[u8; HEADER_LEN], index: u32) -> [u8; HEADER_LEN] {
@@ -135,7 +266,7 @@ pub struct FolderSink {
     header: [u8; HEADER_LEN],
     part: u32,
     written: u64,
-    file: Option<BufWriter<File>>,
+    file: Option<Pieces<File>>,
 }
 
 impl FolderSink {
@@ -154,7 +285,8 @@ impl FolderSink {
 
     fn open_part(&mut self) -> io::Result<()> {
         let path = self.folder.join(part_name(self.part));
-        let mut file = BufWriter::new(File::options().write(true).create_new(true).open(path)?);
+        let file = File::options().write(true).create_new(true).open(path)?;
+        let mut file = Pieces::new(file, PIECE);
         file.write_all(&with_part(&self.header, self.part))?;
         self.written = HEADER_LEN as u64;
         self.file = Some(file);
@@ -162,9 +294,8 @@ impl FolderSink {
     }
 
     fn close_part(&mut self) -> io::Result<()> {
-        if let Some(mut file) = self.file.take() {
-            file.flush()?;
-            file.get_ref().sync_all()?;
+        if let Some(file) = self.file.take() {
+            file.finish()?.sync_all()?;
         }
         Ok(())
     }
@@ -202,7 +333,7 @@ pub struct FolderSource {
     folder: PathBuf,
     header: Option<[u8; HEADER_LEN]>,
     part: u32,
-    file: Option<BufReader<File>>,
+    file: Option<PieceReader<File>>,
 }
 
 impl FolderSource {
@@ -218,12 +349,12 @@ impl FolderSource {
     /// Opens part `index` and checks that it belongs to this backup.
     fn open_part(&mut self, index: u32) -> Result<[u8; HEADER_LEN]> {
         let path = self.folder.join(part_name(index));
-        let file = match File::open(path) {
+        let file = match open_from_drive(&path) {
             Ok(f) => f,
             Err(e) if e.kind() == io::ErrorKind::NotFound => return Err(Error::Incomplete),
             Err(e) => return Err(e.into()),
         };
-        let mut file = BufReader::new(file);
+        let mut file = PieceReader::new(file, PIECE);
         let mut header = [0; HEADER_LEN];
         read_or_incomplete(&mut file, &mut header)?;
         if let Some(first) = &self.header
@@ -249,7 +380,7 @@ impl Source for FolderSource {
             .file
             .as_mut()
             .ok_or(Error::Invalid("backup not opened"))?;
-        if start && file.fill_buf_is_empty()? {
+        if start && file.fill_buf()?.is_empty() {
             self.open_part(self.part + 1)?;
         }
         let file = self
@@ -257,17 +388,6 @@ impl Source for FolderSource {
             .as_mut()
             .ok_or(Error::Invalid("backup not opened"))?;
         read_or_incomplete(file, into)
-    }
-}
-
-/// `BufRead::fill_buf` without borrowing the buffer past the call.
-trait AtEnd {
-    fn fill_buf_is_empty(&mut self) -> io::Result<bool>;
-}
-
-impl<R: Read> AtEnd for BufReader<R> {
-    fn fill_buf_is_empty(&mut self) -> io::Result<bool> {
-        io::BufRead::fill_buf(self).map(<[u8]>::is_empty)
     }
 }
 
@@ -840,6 +960,124 @@ mod tests {
         assert!(matches!(
             read_all(StreamSource(&foreign[..]), None, 1),
             Err(Error::Damaged(_))
+        ));
+    }
+
+    /// Records each write it is given.
+    #[derive(Default)]
+    struct Writes(Vec<Vec<u8>>);
+
+    impl Write for Writes {
+        fn write(&mut self, bytes: &[u8]) -> io::Result<usize> {
+            self.0.push(bytes.to_vec());
+            Ok(bytes.len())
+        }
+        fn flush(&mut self) -> io::Result<()> {
+            Ok(())
+        }
+    }
+
+    #[test]
+    fn a_drive_is_written_in_whole_pieces_however_the_blocks_fall() {
+        let data = noise(10_000);
+        // Writes of a block's odd sizes, as the backup makes them.
+        let mut pieces = Pieces::new(Writes::default(), 1024);
+        for chunk in data.chunks(1024 + 21) {
+            pieces.write_all(chunk).unwrap();
+        }
+        let writes = pieces.finish().unwrap().0;
+        let (last, whole) = writes.split_last().unwrap();
+        assert_eq!(whole.len(), 9);
+        assert!(whole.iter().all(|w| w.len() == 1024));
+        assert_eq!(last.len(), 10_000 - 9 * 1024);
+        assert_eq!(writes.concat(), data);
+
+        // Nothing written, nothing handed on.
+        let none = Pieces::new(Writes::default(), 1024).finish().unwrap().0;
+        assert_eq!(none.concat(), b"");
+    }
+
+    /// Records the size and place in memory of each read asked of it.
+    struct Reads<'a> {
+        data: &'a [u8],
+        asked: Vec<(usize, usize)>,
+    }
+
+    impl Read for Reads<'_> {
+        fn read(&mut self, into: &mut [u8]) -> io::Result<usize> {
+            self.asked
+                .push((into.len(), into.as_ptr() as usize % ALIGN));
+            let take = into.len().min(self.data.len());
+            into[..take].copy_from_slice(&self.data[..take]);
+            self.data = &self.data[take..];
+            Ok(take)
+        }
+    }
+
+    #[test]
+    fn a_drive_is_read_in_whole_aligned_pieces_and_every_byte_arrives() {
+        for length in [0, 1, 4095, 4096, 4096 * 2 + 7] {
+            let data = noise(length);
+            let mut reader = PieceReader::new(
+                Reads {
+                    data: &data,
+                    asked: Vec::new(),
+                },
+                4096,
+            );
+            let mut back = Vec::new();
+            // In the small reads the backup makes: a block's length, then the block.
+            let mut small = [0u8; 5];
+            loop {
+                let read = reader.read(&mut small).unwrap();
+                if read == 0 {
+                    break;
+                }
+                back.extend_from_slice(&small[..read]);
+            }
+            assert_eq!(back, data, "{length} bytes");
+            assert!(reader.fill_buf().unwrap().is_empty());
+            assert!(
+                reader.inner.asked.iter().all(|&asked| asked == (4096, 0)),
+                "{length} bytes: {:?}",
+                reader.inner.asked
+            );
+        }
+    }
+
+    #[test]
+    fn a_part_is_read_from_the_drive_whole_however_long_it_is() {
+        // Not a multiple of anything, so that the last read is a short one.
+        let data = noise(2 * PIECE + 12_345);
+        let dir = tempfile::tempdir().unwrap();
+        let file = dir.path().join("part");
+        fs::write(&file, &data).unwrap();
+        let mut back = Vec::new();
+        PieceReader::new(open_from_drive(&file).unwrap(), PIECE)
+            .read_to_end(&mut back)
+            .unwrap();
+        assert!(back == data, "{} bytes read of {}", back.len(), data.len());
+        assert!(open_from_drive(&dir.path().join("missing")).is_err());
+    }
+
+    #[test]
+    fn whether_a_backup_needs_its_password_is_read_from_its_header_alone() {
+        let dir = tempfile::tempdir().unwrap();
+        assert!(matches!(
+            folder_needs_password(dir.path()),
+            Err(Error::Incomplete)
+        ));
+        write(
+            FolderSink::new(dir.path(), PART_BYTES),
+            &Protection::Password(b"pw"),
+            b"x",
+        );
+        assert!(folder_needs_password(dir.path()).unwrap());
+        // A first part cut short of its header is not a backup to offer.
+        fs::write(dir.path().join(part_name(0)), b"MSBK").unwrap();
+        assert!(matches!(
+            folder_needs_password(dir.path()),
+            Err(Error::Incomplete)
         ));
     }
 }

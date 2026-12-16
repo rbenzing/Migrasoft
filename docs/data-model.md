@@ -20,14 +20,14 @@ A backup is one stream, read in order. The same stream is written to a drive or 
 ```text
 D:\
   Migrasoft Backup OFFICE-PC 2026-12-14\      the backup
-    backup-0001.msb                            part 1, at most 2 GiB
+    backup-0001.msb                            part 1: the whole backup, or at most 2 GiB on FAT
     backup-0002.msb                            part 2
     ...
 ```
 
 - The folder is named `Migrasoft Backup <PC name> <date>`, with the date by the PC's own clock. Characters in the PC's name that a folder name cannot hold become `-`. A second backup on the same day gets ` (2)`, up to ` (99)`.
 - While it is being written the folder is named `<name>.partial`. It takes its real name only when the backup is whole, so a folder with a backup's name always holds a whole backup. The restore screen does not offer `.partial` folders.
-- A part ends only between blocks. Parts are 2 GiB so that FAT32 drives, which cannot hold a file of 4 GiB, work.
+- A part ends only between blocks. A backup is split into parts of 2 GiB on a FAT drive, which cannot hold a file of 4 GiB, and on a drive that does not say what it is; on NTFS, exFAT and ReFS it is one part. A reader takes parts of any size, so the size is not recorded. See [ADR-0015](adr/0015-size-parts-by-the-drive-and-write-in-whole-pieces.md).
 
 ## Part header
 

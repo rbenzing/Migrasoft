@@ -755,6 +755,20 @@ fn free_space(destination: &Path) -> Option<u64> {
     }
 }
 
+/// The file system of the drive `destination` is on, such as "NTFS" or "FAT32",
+/// or nothing if Windows does not say.
+fn file_system(destination: &Path) -> Option<String> {
+    #[cfg(windows)]
+    {
+        migrasoft_winfs::drives::file_system(destination).ok()
+    }
+    #[cfg(not(windows))]
+    {
+        let _ = destination;
+        None
+    }
+}
+
 /// Points the plan at a Windows snapshot of its folders, if one can be taken,
 /// so that files in use are read too. The snapshot lasts as long as the value
 /// returned; the text says why there is none.
@@ -891,7 +905,7 @@ pub fn wizard_start_send(
         move || {
             // Connect first: a wrong code is found out in a moment, not after counting.
             // The new PC waits, for as long as the counting takes, for the backup to start.
-            let outgoing = transfer::connect(address, &code)?;
+            let outgoing = transfer::connect(address, &code, &|| !cancelled())?;
             cancel_ends(outgoing.stopper())?;
             let (snapshot, snapshot_note) = snapshot_for(&mut plan);
             measure(&mut plan)?;
@@ -960,8 +974,10 @@ pub fn wizard_start_backup(request: BackupRequest) -> CommandResult<()> {
             if let Some(free) = free_space(&destination) {
                 job::check_room(plan.expected, free)?;
             }
+            // One file on NTFS and exFAT; parts that a FAT drive can hold anywhere else.
+            let part_bytes = job::part_bytes(file_system(&destination).as_deref());
             let (folder, totals) =
-                plan.run_to_folder(&destination, &name, &protection, &mut report)?;
+                plan.run_to_folder(&destination, &name, part_bytes, &protection, &mut report)?;
             let from_snapshot = snapshot_held(snapshot).inspect_err(|_| {
                 // A backup with files missing must not look like a whole one.
                 let _ = job::remove_parts(&folder);
@@ -1526,7 +1542,8 @@ fn own_addresses() -> Vec<String> {
         .map(|addresses| {
             addresses
                 .into_iter()
-                .filter(|ip| (ip.is_private() || ip.is_link_local()) && !ip.is_loopback())
+                // Every address but this PC's own loopback: the old PC accepts any on its networks.
+                .filter(|ip| !ip.is_loopback() && !ip.is_unspecified())
                 .map(|ip| ip.to_string())
                 .collect()
         })
@@ -1728,7 +1745,7 @@ mod tests {
                 documents: Vec::new(),
                 expected: backup::Size::default(),
             };
-            let outgoing = transfer::connect(address, &code).unwrap();
+            let outgoing = transfer::connect(address, &code, &|| true).unwrap();
             let sink = outgoing.sink().unwrap();
             let totals = plan
                 .run(sink, &Protection::Key(outgoing.key()), &mut |_| true)
@@ -2252,8 +2269,14 @@ mod tests {
             "Migrasoft Backup OLD-PC 2026-12-14",
             "Migrasoft Backup OLD-PC 2026-12-13.partial",
         ] {
-            plan.run_to_folder(drive.path(), name, &Protection::None, &mut |_| true)
-                .unwrap();
+            plan.run_to_folder(
+                drive.path(),
+                name,
+                backup::PART_BYTES,
+                &Protection::None,
+                &mut |_| true,
+            )
+            .unwrap();
         }
         let found: Vec<String> = backups_in(drive.path())
             .into_iter()
@@ -2271,6 +2294,25 @@ mod tests {
             ))),
             "did not finish. There is not enough space on the disk."
         );
+    }
+
+    #[test]
+    fn the_installer_lets_in_the_port_and_the_addresses_a_transfer_uses() {
+        let hooks = include_str!("../windows/hooks.nsh");
+        let port = format!("localport={}", transfer::PORT);
+        assert_eq!(hooks.matches(&port).count(), 2, "TCP and UDP on {port}");
+        // The ranges the app itself accepts, besides the networks this PC is on.
+        for range in [
+            "localsubnet",
+            "10.0.0.0/8",
+            "172.16.0.0/12",
+            "192.168.0.0/16",
+            "169.254.0.0/16",
+        ] {
+            assert!(hooks.contains(range), "{range}");
+        }
+        // What it adds on install it takes away on uninstall.
+        assert!(hooks.contains("!macro NSIS_HOOK_PREUNINSTALL"));
     }
 
     #[test]

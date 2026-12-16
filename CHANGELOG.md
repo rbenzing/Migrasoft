@@ -1,3 +1,12 @@
+## 1.0.0-rc.2 — Faster to USB drives, and a transfer that gets through
+
+- Write a backup to the drive in whole pieces of 8 MiB. A USB stick that took a 3.2 GB backup in seven minutes now takes it in about two, at the stick's own speed.
+- Write a backup as one file on NTFS, exFAT and ReFS drives, and as 2 GB parts only on FAT drives, which cannot hold a larger file. Earlier versions read either.
+- Read a backup back from the drive itself after writing it, not from what Windows still held in memory, so that the check finds a drive that loses data.
+- Let a direct transfer through Windows Firewall when Migrasoft is installed, on any kind of network but only from nearby addresses, and remove the rules when it is uninstalled.
+- Accept a new PC whose address is on the same network as the old one, whatever range the network uses, and list every address of the new PC on its screen.
+- Try a new PC that does not answer three times before giving up, and say what to check: the code still showing, the same network, and Wi-Fi that keeps its devices apart. Say at once when nothing is waiting at a typed address.
+
 ## 1.0.0-rc.1 — First release candidate
 
 - Save a report of a backup on the desktop, as a restore's already is: `Migrasoft backup report.txt` says where the backup went, what was carried, and what was skipped and why.

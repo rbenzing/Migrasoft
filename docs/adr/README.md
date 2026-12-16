@@ -18,6 +18,8 @@ Each record is one decision that shaped Migrasoft: what was decided, why, and wh
 | [0012](0012-accept-the-curve-library-advisory.md) | Accept the curve library's advisory until `spake2` moves on | Accepted |
 | [0013](0013-release-from-a-tag-as-a-pre-release.md) | Release from a tag; stay a pre-release until run on real hardware | Accepted; what the product says of itself is replaced by 0014 |
 | [0014](0014-release-candidates-and-a-plain-notice.md) | Number the candidates for 1.0.0, and say plainly who is responsible | Accepted |
+| [0015](0015-size-parts-by-the-drive-and-write-in-whole-pieces.md) | Size a backup's parts by the drive, and write and read them in whole pieces | Accepted |
+| [0016](0016-the-installer-lets-a-transfer-through-the-firewall.md) | The installer lets a direct transfer through Windows Firewall | Accepted |
 
 ## Adding one
 
