@@ -1938,7 +1938,7 @@ dependencies = [
 
 [[package]]
 name = "migrasoft"
-version = "1.0.0-rc.2"
+version = "1.0.0-rc.3"
 dependencies = [
  "migrasoft-core",
  "migrasoft-winfs",
@@ -1952,7 +1952,7 @@ dependencies = [
 
 [[package]]
 name = "migrasoft-core"
-version = "1.0.0-rc.2"
+version = "1.0.0-rc.3"
 dependencies = [
  "aes-gcm",
  "argon2",
@@ -1972,7 +1972,7 @@ dependencies = [
 
 [[package]]
 name = "migrasoft-winfs"
-version = "1.0.0-rc.2"
+version = "1.0.0-rc.3"
 dependencies = [
  "cc",
 ]
