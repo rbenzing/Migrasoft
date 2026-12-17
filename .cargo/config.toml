@@ -1,6 +1,14 @@
+# Cargo uses [build] rustflags only when no [target] rustflags match, but it joins the rustflags of
+# every [target] table that does. So each setting below is in a [target] table, and none in [build].
+
 # curve25519-dalek 4.1.3, which spake2 uses for the code exchange in a direct transfer, has a bug
 # in its AVX-512 backend (RUSTSEC-2026-0620). That version can only select the backend on a nightly
 # compiler; this forces the portable backend on every compiler, as the advisory recommends.
 # Remove this together with the advisory's entry in deny.toml.
-[build]
+[target.'cfg(all())']
 rustflags = ["--cfg", 'curve25519_dalek_backend="serial"']
+
+# Links the C and C++ runtime into the program (cc builds the snapshot requester with /MT), so it
+# does not need MSVCP140.dll and runs on a new PC that has never had the Visual C++ Redistributable.
+[target.'cfg(all(windows, target_env = "msvc"))']
+rustflags = ["-C", "target-feature=+crt-static"]
