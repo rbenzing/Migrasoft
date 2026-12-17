@@ -1,3 +1,7 @@
+## 1.0.0-rc.3 — Starts on a new PC
+
+- Start on a PC that has never had the Visual C++ Redistributable. Versions since 0.11.0 would not open there, because they needed `MSVCP140.dll`; Migrasoft now carries what it needs inside the program.
+
 ## 1.0.0-rc.2 — Faster to USB drives, and a transfer that gets through
 
 - Write a backup to the drive in whole pieces of 8 MiB. A USB stick that took a 3.2 GB backup in seven minutes now takes it in about two, at the stick's own speed.
