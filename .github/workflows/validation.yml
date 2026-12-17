@@ -75,6 +75,18 @@ jobs:
       # The installer that a release publishes: built and checked here, not built a second time.
       - name: Build the NSIS installer
         run: npm run tauri -- build -- --locked
+      # A new PC may never have had the Visual C++ Redistributable, so the program must not need
+      # its DLLs. .cargo/config.toml links that runtime in; this fails if a change brings a DLL back.
+      - name: Check the program needs no Visual C++ runtime DLL
+        shell: pwsh
+        run: |
+          $dumpbin = & "${env:ProgramFiles(x86)}\Microsoft Visual Studio\Installer\vswhere.exe" -latest -products * -requires Microsoft.VisualStudio.Component.VC.Tools.x86.x64 -find 'VC\Tools\MSVC\*\bin\Hostx64\x64\dumpbin.exe' | Select-Object -First 1
+          if (-not $dumpbin) { Write-Output '::error::dumpbin.exe was not found.'; exit 1 }
+          $dependents = & $dumpbin /nologo /dependents src-tauri/target/release/migrasoft.exe
+          if ($LASTEXITCODE -ne 0) { $dependents; exit 1 }
+          $runtime = $dependents | Where-Object { $_ -match '^\s*(msvcp|vcruntime|concrt|vcomp)\d+\S*\.dll\s*$' } | ForEach-Object Trim
+          if ($runtime) { Write-Output "::error::migrasoft.exe needs $($runtime -join ', '), which a new PC may not have."; exit 1 }
+          Write-Output 'migrasoft.exe needs no Visual C++ runtime DLL.'
       - uses: actions/upload-artifact@v7
         with:
           name: installer
